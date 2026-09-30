@@ -1,0 +1,615 @@
+#!/usr/bin/env python3
+"""
+md2pdf - Convert Markdown to PDF via pandoc, rendering embedded DOT diagrams
+and ASCII trees as images, and adding a linked table of contents.
+
+Usage: md2pdf [OPTIONS] input.md [output.pdf|output_dir]
+
+If the output argument is an existing directory, the PDF is written to
+<output_dir>/<input basename>.pdf and the derived path is printed.
+
+Embedded DOT diagrams are detected as fenced code blocks with the 'dot' language tag:
+
+    ```dot
+    digraph G { A -> B; }
+    ```
+
+Fenced code blocks containing an ASCII directory/hierarchy tree (lines with ├──, └──, │)
+are automatically detected and converted to a Graphviz tree diagram:
+
+    ```
+    project/
+    ├── src/
+    │   ├── main.c
+    │   └── utils.c
+    └── Makefile
+    ```
+
+If graphviz `dot` is available, each diagram is rendered to PNG and embedded as
+a base64 data-URI in the markdown before the pandoc conversion.
+
+Pages are numbered "page N / total" in the bottom-right margin, with the
+document title repeated as a running head; the title/TOC page carries neither.
+Pass --no-page-numbers to drop both. Note that this relies on CSS @page margin
+boxes, which weasyprint supports and wkhtmltopdf does not.
+
+PDF generation goes through pandoc, with weasyprint as the default --pdf-engine:
+weasyprint resolves same-document `[text](#anchor)` links and manual `<a id="...">`
+anchors into real PDF named destinations (/Dest), so internal navigation and the
+generated table of contents (--toc) actually work when opened in a PDF viewer.
+wkhtmltopdf, by contrast, turns those same links into external file:// URIs
+pointing at a temporary HTML file that no longer exists once conversion is done
+-- broken as soon as the PDF is opened. Pass --pdf-engine=wkhtmltopdf to opt into
+that anyway (a warning is printed).
+"""
+
+import argparse
+import base64
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+DOT_BLOCK_RE = re.compile(
+    r"^```dot[ \t]*\n(.*?)\n```",
+    re.MULTILINE | re.DOTALL,
+)
+
+# Matches any fenced code block (with or without a language tag)
+FENCED_BLOCK_RE = re.compile(
+    r"^```(\w*)[ \t]*\n(.*?)\n```",
+    re.MULTILINE | re.DOTALL,
+)
+
+_IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE)
+_SRC_ATTR_RE = re.compile(r'\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
+
+CSS_TEMPLATE = """\
+body {
+  font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+  font-size: 11pt;
+  line-height: 1.5;
+  color: #222;
+}
+h1 { font-size: 20pt; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
+h2 { font-size: 16pt; border-bottom: 1px solid #eee; }
+h3 { font-size: 13pt; }
+pre, code {
+  font-family: DejaVu Sans Mono, Courier, monospace;
+  font-size: 9pt;
+  background: #f4f4f4;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+pre { padding: 8px; white-space: pre-wrap; word-wrap: break-word; }
+blockquote {
+  border-left: 3px solid #aaa;
+  margin-left: 0;
+  padding-left: 12px;
+  color: #555;
+}
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #ccc; padding: 4px 8px; }
+/* Une ligne de tableau ne se coupe pas entre deux pages : sans cela
+   weasyprint scinde la ligne et ses cellules se retrouvent orphelines en
+   tete de page suivante, rattachees visuellement a rien. */
+tr { break-inside: avoid; page-break-inside: avoid; }
+thead { display: table-header-group; }
+th { background: #eee; }
+img { max-width: 100%; height: auto; }
+.dot-diagram { text-align: center; margin: 16px 0; }
+nav#TOC, nav[role="doc-toc"] {
+  border: 1px solid #ddd;
+  background: #fafafa;
+  padding: 12px 20px;
+  margin-bottom: 24px;
+}
+nav#TOC > p, nav[role="doc-toc"] > p { font-weight: bold; margin-top: 0; }
+nav#TOC ul, nav[role="doc-toc"] ul { list-style: none; padding-left: 1.2em; }
+nav#TOC a, nav[role="doc-toc"] a { text-decoration: none; color: #1a5fb4; }
+a { color: #1a5fb4; }
+@page { margin: 2cm; }
+"""
+
+# Page numbering lives in a separate constant so --no-page-numbers can simply
+# drop it. WeasyPrint resolves counter(page)/counter(pages) inside @page margin
+# boxes; wkhtmltopdf ignores them entirely (it has its own --footer-* options),
+# so the footer silently disappears on that engine -- warned about in convert().
+PAGE_NUMBER_CSS = """\
+
+/* --- page numbering ------------------------------------------------------ */
+@page {
+  @bottom-right {
+    content: "page " counter(page) " / " counter(pages);
+    font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+    font-size: 9pt;
+    color: #666;
+  }
+}
+/* The running head repeats the document title, set from the first <h1>. */
+h1 { string-set: doctitle content(); }
+@page {
+  @top-left {
+    content: string(doctitle);
+    font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+    font-size: 8pt;
+    color: #999;
+  }
+}
+/* Title/TOC page: no running head, no folio. */
+@page :first {
+  @top-left { content: none; }
+  @bottom-right { content: none; }
+}
+"""
+
+# Pandoc's built-in HTML template unconditionally embeds its own default
+# stylesheet (via $styles.html()$) alongside our --css. That default
+# stylesheet uses modern CSS (gap, user-select, overflow-x on flex columns)
+# that WeasyPrint doesn't support, producing harmless but noisy "unknown
+# property" warnings on every run. Since CSS_TEMPLATE above already covers
+# all the styling we need, use a trimmed copy of pandoc's html5 template
+# with the $styles.html()$ block removed instead of suppressing warnings.
+HTML_TEMPLATE = """\
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="$lang$" xml:lang="$lang$"$if(dir)$ dir="$dir$"$endif$>
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+$for(author-meta)$
+  <meta name="author" content="$author-meta$" />
+$endfor$
+$if(date-meta)$
+  <meta name="dcterms.date" content="$date-meta$" />
+$endif$
+$if(keywords)$
+  <meta name="keywords" content="$for(keywords)$$keywords$$sep$, $endfor$" />
+$endif$
+$if(description-meta)$
+  <meta name="description" content="$description-meta$" />
+$endif$
+  <title>$if(title-prefix)$$title-prefix$ – $endif$$pagetitle$</title>
+$for(css)$
+  <link rel="stylesheet" href="$css$" />
+$endfor$
+$for(header-includes)$
+  $header-includes$
+$endfor$
+$if(math)$
+$if(mathjax)$
+  <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+$endif$
+  $math$
+$endif$
+</head>
+<body>
+$for(include-before)$
+$include-before$
+$endfor$
+$if(title)$
+<header id="title-block-header">
+<h1 class="title">$title$</h1>
+$if(subtitle)$
+<p class="subtitle">$subtitle$</p>
+$endif$
+$for(author)$
+<p class="author">$author$</p>
+$endfor$
+$if(date)$
+<p class="date">$date$</p>
+$endif$
+$if(abstract)$
+<div class="abstract">
+<div class="abstract-title">$abstract-title$</div>
+$abstract$
+</div>
+$endif$
+</header>
+$endif$
+$if(toc)$
+<nav id="$idprefix$TOC" role="doc-toc">
+$if(toc-title)$
+<h2 id="$idprefix$toc-title">$toc-title$</h2>
+$endif$
+$table-of-contents$
+</nav>
+$endif$
+$body$
+$for(include-after)$
+$include-after$
+$endfor$
+</body>
+</html>
+"""
+
+
+def is_tree_content(text: str) -> bool:
+    """Return True if the text looks like an ASCII directory/hierarchy tree."""
+    return any("├──" in line or "└──" in line for line in text.split("\n"))
+
+
+def parse_tree_to_dot(text: str) -> str:
+    """Convert an ASCII directory/hierarchy tree to a Graphviz DOT source string."""
+    lines = [line for line in text.split("\n") if line.strip()]
+    node_counter = [0]
+
+    def next_id() -> str:
+        node_counter[0] += 1
+        return f"n{node_counter[0]}"
+
+    nodes: list[tuple[str, str, bool]] = []   # (id, label, is_dir)
+    edges: list[tuple[str, str]] = []
+    stack: list[tuple[int, str]] = []          # (depth, node_id)
+
+    for line in lines:
+        remaining = line
+        depth = 0
+
+        # Consume indentation units: "│   " or "    " (4 chars each)
+        while remaining.startswith("│   ") or remaining.startswith("    "):
+            remaining = remaining[4:]
+            depth += 1
+
+        # Consume branch indicator (├── or └──, possibly single-dash variant)
+        if remaining.startswith("├── ") or remaining.startswith("└── "):
+            remaining = remaining[4:]
+            depth += 1
+        elif remaining.startswith("├─ ") or remaining.startswith("└─ "):
+            remaining = remaining[3:]
+            depth += 1
+
+        label = remaining.strip()
+        if not label:
+            continue
+
+        is_dir = label.endswith("/")
+        node_id = next_id()
+        nodes.append((node_id, label, is_dir))
+
+        while stack and stack[-1][0] >= depth:
+            stack.pop()
+        if stack:
+            edges.append((stack[-1][1], node_id))
+        stack.append((depth, node_id))
+
+    if not nodes:
+        return ""
+
+    dot_lines = [
+        "digraph tree {",
+        '  rankdir=TB;',
+        '  node [fontname="DejaVu Sans", fontsize=10];',
+        '  edge [arrowsize=0.6, color="#555555"];',
+    ]
+    for nid, label, is_dir in nodes:
+        escaped = label.replace("\\", "\\\\").replace('"', '\\"')
+        if is_dir:
+            dot_lines.append(
+                f'  {nid} [label="{escaped}", shape=folder,'
+                ' style=filled, fillcolor="#cce5ff", color="#336699"];'
+            )
+        else:
+            dot_lines.append(
+                f'  {nid} [label="{escaped}", shape=box,'
+                ' style=filled, fillcolor="#f5f5f5", color="#888888"];'
+            )
+    for src, dst in edges:
+        dot_lines.append(f"  {src} -> {dst};")
+    dot_lines.append("}")
+    return "\n".join(dot_lines)
+
+
+def dot_available():
+    return shutil.which("dot") is not None
+
+
+def render_dot_to_png_datauri(dot_source: str, dpi: int = 150) -> str | None:
+    """Render a DOT diagram to a base64-encoded PNG data URI."""
+    try:
+        result = subprocess.run(
+            ["dot", f"-Gdpi={dpi}", "-Tpng"],
+            input=dot_source.encode(),
+            capture_output=True,
+            timeout=30,
+        )
+        if result.returncode != 0:
+            print(
+                f"Warning: dot rendering failed:\n{result.stderr.decode().strip()}",
+                file=sys.stderr,
+            )
+            return None
+        b64 = base64.b64encode(result.stdout).decode()
+        return f"data:image/png;base64,{b64}"
+    except Exception as exc:
+        print(f"Warning: dot execution error: {exc}", file=sys.stderr)
+        return None
+
+
+def preprocess_dot_blocks(text: str, use_dot: bool, dpi: int) -> str:
+    """Replace ```dot ... ``` blocks with rendered images or a fallback code block."""
+
+    def replace(m: re.Match) -> str:
+        dot_src = m.group(1)
+        if use_dot:
+            uri = render_dot_to_png_datauri(dot_src, dpi=dpi)
+            if uri:
+                return f'<div class="dot-diagram"><img src="{uri}" alt="DOT diagram"/></div>'
+        # Fallback: keep as a fenced code block
+        return f"```dot\n{dot_src}\n```"
+
+    return DOT_BLOCK_RE.sub(replace, text)
+
+
+def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int) -> str:
+    """Replace fenced code blocks whose content looks like an ASCII tree with rendered images."""
+
+    def replace(m: re.Match) -> str:
+        lang = m.group(1)
+        content = m.group(2)
+        # Skip explicit dot blocks (already handled) and non-tree blocks
+        if lang.lower() == "dot" or not is_tree_content(content):
+            return m.group(0)
+        dot_src = parse_tree_to_dot(content)
+        if not dot_src:
+            return m.group(0)
+        if use_dot:
+            uri = render_dot_to_png_datauri(dot_src, dpi=dpi)
+            if uri:
+                return (
+                    f'<div class="dot-diagram">'
+                    f'<img src="{uri}" alt="Directory tree diagram"/>'
+                    f"</div>"
+                )
+        # Fallback: keep original code block
+        return m.group(0)
+
+    return FENCED_BLOCK_RE.sub(replace, text)
+
+
+def warn_oversized_images(text: str, md_dir: str, page_width_px: int = 643) -> None:
+    """Warn (stderr only) about <img> tags wider than the page content area.
+
+    Purely informational: the CSS already forces max-width:100% so nothing
+    overflows the page, but a very large source image will look soft/blurry
+    once downscaled -- worth flagging so the source can be shrunk instead.
+    """
+    try:
+        from PIL import Image as PILImage
+    except ImportError:
+        return
+
+    for m in _IMG_TAG_RE.finditer(text):
+        src_m = _SRC_ATTR_RE.search(m.group(1))
+        if not src_m:
+            continue
+        src = src_m.group(1)
+        try:
+            if src.startswith("data:image/"):
+                _, b64data = src.split(",", 1)
+                import io
+                img_bytes = base64.b64decode(b64data)
+                with PILImage.open(io.BytesIO(img_bytes)) as img:
+                    w, h = img.size
+                src_display = src if len(src) <= 80 else src[:77] + "…"
+            else:
+                path = src if os.path.isabs(src) else os.path.join(md_dir, src)
+                if not os.path.isfile(path):
+                    continue
+                with PILImage.open(path) as img:
+                    w, h = img.size
+                src_display = src
+        except Exception:
+            continue
+        if w > page_width_px:
+            print(
+                f"Note: image wider than the page content area "
+                f"({w}×{h} px, page ≈{page_width_px} px), will be downscaled: {src_display}",
+                file=sys.stderr,
+            )
+
+
+def extract_title(md_text: str, fallback: str) -> str:
+    """Return the text of the first level-1 heading, or *fallback* if none is found."""
+    m = re.search(r"^#\s+(.+?)\s*$", md_text, re.MULTILINE)
+    if m:
+        # Strip inline markdown emphasis/code markers for a clean --metadata title
+        return re.sub(r"[`*_]", "", m.group(1)).strip()
+    return fallback
+
+
+def pandoc_available() -> bool:
+    return shutil.which("pandoc") is not None
+
+
+def pdf_engine_available(engine: str) -> bool:
+    return shutil.which(engine) is not None
+
+
+def convert(
+    input_path: str,
+    output_path: str,
+    dpi: int = 150,
+    use_dot: bool = True,
+    pdf_engine: str = "weasyprint",
+    toc_depth: int = 3,
+    page_numbers: bool = True,
+) -> bool:
+    with open(input_path, encoding="utf-8") as f:
+        source = f.read()
+
+    if use_dot and not dot_available():
+        print("Warning: graphviz 'dot' not found — DOT blocks will be kept as code.", file=sys.stderr)
+        use_dot = False
+
+    # Pre-process DOT blocks and ASCII trees before pandoc sees them (pandoc has
+    # no notion of either; they must become images in the markdown source).
+    preprocessed = preprocess_dot_blocks(source, use_dot, dpi)
+    preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi)
+
+    md_dir = os.path.dirname(os.path.abspath(input_path))
+    warn_oversized_images(preprocessed, md_dir)
+
+    title = extract_title(source, fallback=os.path.splitext(os.path.basename(input_path))[0])
+
+    if page_numbers and pdf_engine == "wkhtmltopdf":
+        print(
+            "Warning: wkhtmltopdf ignores CSS @page margin boxes, so the page "
+            "numbers will be missing. Use weasyprint (the default), or pass "
+            "wkhtmltopdf's own --footer-right option.",
+            file=sys.stderr,
+        )
+    if pdf_engine == "wkhtmltopdf":
+        print(
+            "Warning: --pdf-engine=wkhtmltopdf turns internal '#anchor' links "
+            "(TOC entries, cross-references) into broken file:// links pointing "
+            "at a temporary HTML file. Use weasyprint (the default) for a PDF "
+            "with working internal navigation.",
+            file=sys.stderr,
+        )
+    if not pdf_engine_available(pdf_engine):
+        sys.exit(
+            f"Error: pdf-engine '{pdf_engine}' not found on PATH. "
+            f"Install it, or pass --pdf-engine to select an available one."
+        )
+
+    # Write the preprocessed markdown next to the original file so any
+    # relative image/link paths in the source still resolve, and the CSS
+    # to a temp file passed to pandoc by absolute path.
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".md", dir=md_dir, delete=False, encoding="utf-8"
+    ) as md_tmp:
+        md_tmp.write(preprocessed)
+        md_tmp_path = md_tmp.name
+
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".css", delete=False, encoding="utf-8"
+    ) as css_tmp:
+        css_tmp.write(CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else ""))
+        css_tmp_path = css_tmp.name
+
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".html", delete=False, encoding="utf-8"
+    ) as template_tmp:
+        template_tmp.write(HTML_TEMPLATE)
+        template_tmp_path = template_tmp.name
+
+    # pandoc — and the HTML pdf-engine it spawns — resolve relative image and
+    # link paths against the PROCESS working directory, not against the input
+    # file. Running `md2pdf docs/spec.md` from a parent directory therefore
+    # produced a PDF with every image missing, reporting the failures on stderr
+    # while still exiting 0. Run pandoc with the markdown's own directory as
+    # cwd so `![](diagrams/x.svg)` means what the author wrote; the output path
+    # is made absolute first, since it is relative to the caller's cwd.
+    output_path = os.path.abspath(output_path)
+
+    try:
+        cmd = [
+            "pandoc", md_tmp_path,
+            "-o", output_path,
+            "--standalone",
+            f"--template={template_tmp_path}",
+            "--toc",
+            f"--toc-depth={toc_depth}",
+            f"--css={css_tmp_path}",
+            f"--pdf-engine={pdf_engine}",
+            "--metadata", f"title={title}",
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, cwd=md_dir)
+        if result.returncode != 0:
+            print(f"Error: pandoc failed:\n{result.stderr}", file=sys.stderr)
+            return False
+        if result.stderr.strip():
+            # pandoc prints non-fatal warnings (e.g. missing title) to stderr
+            print(result.stderr.strip(), file=sys.stderr)
+        return True
+    finally:
+        os.unlink(md_tmp_path)
+        os.unlink(css_tmp_path)
+        os.unlink(template_tmp_path)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Convert a Markdown file to PDF via pandoc, with a linked "
+                     "table of contents and rendered DOT diagrams.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    parser.add_argument("input", help="Input Markdown file")
+    parser.add_argument(
+        "output", nargs="?",
+        help="Output PDF file (default: <input>.pdf). If a directory is given, "
+             "the PDF is written to <output>/<input basename>.pdf.",
+    )
+    parser.add_argument(
+        "--dpi",
+        type=int,
+        default=150,
+        help="DPI for DOT diagram PNG rendering (default: 150)",
+    )
+    parser.add_argument(
+        "--no-dot",
+        action="store_true",
+        help="Disable DOT rendering even if graphviz is available",
+    )
+    parser.add_argument(
+        "--pdf-engine",
+        default="weasyprint",
+        help="pandoc --pdf-engine to use (default: weasyprint; it resolves "
+             "internal '#anchor' links correctly, unlike wkhtmltopdf)",
+    )
+    parser.add_argument(
+        "--no-page-numbers",
+        action="store_true",
+        help="Omit the 'page N / total' footer and the running head "
+             "(both are on by default)",
+    )
+    parser.add_argument(
+        "--toc-depth",
+        type=int,
+        default=3,
+        help="Deepest heading level included in the table of contents (default: 3)",
+    )
+    args = parser.parse_args()
+
+    if not pandoc_available():
+        sys.exit(
+            "Error: 'pandoc' not found on PATH. Install it, e.g.: "
+            "sudo apt install pandoc"
+        )
+
+    if not os.path.isfile(args.input):
+        sys.exit(f"Error: '{args.input}' not found.")
+
+    output = args.output or os.path.splitext(args.input)[0] + ".pdf"
+
+    # A directory as target is a convenience, not a mistake: derive the PDF
+    # name from the input and say so, rather than failing later inside pandoc
+    # with an opaque error.
+    if os.path.isdir(output):
+        derived = os.path.join(
+            output, os.path.splitext(os.path.basename(args.input))[0] + ".pdf"
+        )
+        print(f"Note: '{output}' is a directory → writing to '{derived}'.")
+        output = derived
+
+    print(f"Converting '{args.input}' → '{output}' (pdf-engine: {args.pdf_engine}) …")
+    ok = convert(
+        args.input, output,
+        dpi=args.dpi,
+        use_dot=not args.no_dot,
+        pdf_engine=args.pdf_engine,
+        toc_depth=args.toc_depth,
+        page_numbers=not args.no_page_numbers,
+    )
+    if ok:
+        print(f"Done: {output}")
+    else:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
