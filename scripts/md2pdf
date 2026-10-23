@@ -5,8 +5,12 @@ and ASCII trees as images, and adding a linked table of contents.
 
 Usage: md2pdf [OPTIONS] input.md [output.pdf|output_dir]
 
-If the output argument is an existing directory, the PDF is written to
-<output_dir>/<input basename>.pdf and the derived path is printed.
+If the output argument is a directory -- an existing one, or a path ending
+with '/' or without any extension -- the PDF is written to
+<output_dir>/<input basename>.pdf and the derived path is printed. A missing
+directory (or a missing parent of an explicit '.pdf') is created. Without an
+output argument, the PDF is written beside the input. Any other extension
+than '.pdf' is refused.
 
 Embedded DOT diagrams are detected as fenced code blocks with the 'dot' language tag:
 
@@ -531,6 +535,58 @@ def convert(
         os.unlink(template_tmp_path)
 
 
+def resolve_output(input_path: str, output: str | None) -> str:
+    """Turn the optional output argument into the path of a .pdf to write.
+
+    A directory as target is a convenience, not a mistake: the PDF name is
+    derived from the input. That used to work only for a directory that
+    already existed. For a missing one, pandoc got the bare path, could not
+    deduce a format from it, wrote an HTML file under that name and reported
+    success; and a missing parent of a `.pdf` failed with pandoc's opaque
+    `withBinaryFile: does not exist`. A target is now a directory when it
+    exists as one, ends with a separator, or has no extension at all, and any
+    missing directory is created.
+    """
+    pdf_name = os.path.splitext(os.path.basename(input_path))[0] + ".pdf"
+    if not output:
+        return os.path.splitext(input_path)[0] + ".pdf"
+
+    is_dir = (
+        os.path.isdir(output)
+        or output.endswith(os.sep)
+        or (os.altsep is not None and output.endswith(os.altsep))
+        or not os.path.splitext(output)[1]
+    )
+    if is_dir:
+        # 'file/' does not "exist" for os.path: test the path without it.
+        bare = output.rstrip(os.sep + (os.altsep or "")) or output
+        if os.path.exists(bare) and not os.path.isdir(bare):
+            sys.exit(
+                f"Error: '{output}' exists and is not a directory; give a "
+                f"'.pdf' file name or a directory as output."
+            )
+        derived = os.path.join(output, pdf_name)
+        if not os.path.isdir(output):
+            os.makedirs(output)
+            print(f"Note: created directory '{output}'.")
+        print(f"Note: '{output}' is a directory → writing to '{derived}'.")
+        return derived
+
+    if os.path.splitext(output)[1].lower() != ".pdf":
+        # pandoc picks the format from the extension: 'x.html' would silently
+        # produce HTML from a tool that promises a PDF.
+        sys.exit(
+            f"Error: output '{output}' must end in '.pdf' (or be a directory)."
+        )
+    parent = os.path.dirname(output)
+    if parent and not os.path.isdir(parent):
+        if os.path.exists(parent):
+            sys.exit(f"Error: '{parent}' exists and is not a directory.")
+        os.makedirs(parent)
+        print(f"Note: created directory '{parent}'.")
+    return output
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Convert a Markdown file to PDF via pandoc, with a linked "
@@ -541,8 +597,9 @@ def main():
     parser.add_argument("input", help="Input Markdown file")
     parser.add_argument(
         "output", nargs="?",
-        help="Output PDF file (default: <input>.pdf). If a directory is given, "
-             "the PDF is written to <output>/<input basename>.pdf.",
+        help="Output PDF file (default: <input>.pdf). If a directory is given "
+             "(existing, ending with '/' or without extension; created if "
+             "missing), the PDF is written to <output>/<input basename>.pdf.",
     )
     parser.add_argument(
         "--dpi",
@@ -584,17 +641,7 @@ def main():
     if not os.path.isfile(args.input):
         sys.exit(f"Error: '{args.input}' not found.")
 
-    output = args.output or os.path.splitext(args.input)[0] + ".pdf"
-
-    # A directory as target is a convenience, not a mistake: derive the PDF
-    # name from the input and say so, rather than failing later inside pandoc
-    # with an opaque error.
-    if os.path.isdir(output):
-        derived = os.path.join(
-            output, os.path.splitext(os.path.basename(args.input))[0] + ".pdf"
-        )
-        print(f"Note: '{output}' is a directory → writing to '{derived}'.")
-        output = derived
+    output = resolve_output(args.input, args.output)
 
     print(f"Converting '{args.input}' → '{output}' (pdf-engine: {args.pdf_engine}) …")
     ok = convert(
