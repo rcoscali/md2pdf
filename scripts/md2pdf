@@ -4,6 +4,7 @@ md2pdf - Convert Markdown to PDF via pandoc, rendering embedded DOT diagrams
 and ASCII trees as images, and adding a linked table of contents.
 
 Usage: md2pdf [OPTIONS] input.md [output.pdf|output_dir]
+       md2pdf [OPTIONS] input1.md input2.md ... output_dir
 
 If the output argument is a directory -- an existing one, or a path ending
 with '/' or without any extension -- the PDF is written to
@@ -11,6 +12,12 @@ with '/' or without any extension -- the PDF is written to
 directory (or a missing parent of an explicit '.pdf') is created. Without an
 output argument, the PDF is written beside the input. Any other extension
 than '.pdf' is refused.
+
+With several inputs, the last argument MUST be such a directory: each input
+gives <output_dir>/<its basename>.pdf. Two inputs sharing a basename are
+refused before anything is converted, since one PDF would overwrite the
+other. A failed conversion does not stop the others; the exit status is 1
+if any of them failed, and the failures are listed at the end.
 
 Embedded DOT diagrams are detected as fenced code blocks with the 'dot' language tag:
 
@@ -535,6 +542,16 @@ def convert(
         os.unlink(template_tmp_path)
 
 
+def is_dir_target(output: str) -> bool:
+    """True when *output* designates a directory (see resolve_output)."""
+    return (
+        os.path.isdir(output)
+        or output.endswith(os.sep)
+        or (os.altsep is not None and output.endswith(os.altsep))
+        or not os.path.splitext(output)[1]
+    )
+
+
 def resolve_output(input_path: str, output: str | None) -> str:
     """Turn the optional output argument into the path of a .pdf to write.
 
@@ -551,13 +568,7 @@ def resolve_output(input_path: str, output: str | None) -> str:
     if not output:
         return os.path.splitext(input_path)[0] + ".pdf"
 
-    is_dir = (
-        os.path.isdir(output)
-        or output.endswith(os.sep)
-        or (os.altsep is not None and output.endswith(os.altsep))
-        or not os.path.splitext(output)[1]
-    )
-    if is_dir:
+    if is_dir_target(output):
         # 'file/' does not "exist" for os.path: test the path without it.
         bare = output.rstrip(os.sep + (os.altsep or "")) or output
         if os.path.exists(bare) and not os.path.isdir(bare):
@@ -593,13 +604,16 @@ def main():
                      "table of contents and rendered DOT diagrams.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
+        usage="%(prog)s [OPTIONS] input.md [output.pdf|output_dir]\n"
+              "       %(prog)s [OPTIONS] input.md [input.md ...] output_dir",
     )
-    parser.add_argument("input", help="Input Markdown file")
     parser.add_argument(
-        "output", nargs="?",
-        help="Output PDF file (default: <input>.pdf). If a directory is given "
-             "(existing, ending with '/' or without extension; created if "
-             "missing), the PDF is written to <output>/<input basename>.pdf.",
+        "paths", nargs="+", metavar="input.md [... output]",
+        help="Input Markdown file, then optionally the output PDF file "
+             "(default: <input>.pdf). If a directory is given (existing, "
+             "ending with '/' or without extension; created if missing), the "
+             "PDF is written to <output>/<input basename>.pdf. With several "
+             "inputs, the last argument must be such a directory.",
     )
     parser.add_argument(
         "--dpi",
@@ -638,23 +652,66 @@ def main():
             "sudo apt install pandoc"
         )
 
-    if not os.path.isfile(args.input):
-        sys.exit(f"Error: '{args.input}' not found.")
-
-    output = resolve_output(args.input, args.output)
-
-    print(f"Converting '{args.input}' → '{output}' (pdf-engine: {args.pdf_engine}) …")
-    ok = convert(
-        args.input, output,
-        dpi=args.dpi,
-        use_dot=not args.no_dot,
-        pdf_engine=args.pdf_engine,
-        toc_depth=args.toc_depth,
-        page_numbers=not args.no_page_numbers,
-    )
-    if ok:
-        print(f"Done: {output}")
+    # One or two arguments keep their historical meaning (input [output]).
+    # From three on, the last one is the destination directory of every PDF;
+    # anything else would be ambiguous ('a.md b.md c.pdf'), so it is refused.
+    if len(args.paths) <= 2:
+        inputs = args.paths[:1]
+        output = args.paths[1] if len(args.paths) == 2 else None
     else:
+        inputs, output = args.paths[:-1], args.paths[-1]
+        if not is_dir_target(output):
+            sys.exit(
+                f"Error: with several inputs, the last argument must be a "
+                f"directory (existing, ending with '/' or without extension), "
+                f"not '{output}'."
+            )
+
+    # Check everything before converting anything: a typo in the 7th name
+    # should not be discovered after six PDFs were (re)written.
+    missing = [p for p in inputs if not os.path.isfile(p)]
+    if missing:
+        sys.exit("Error: not found: " + ", ".join(f"'{p}'" for p in missing))
+    if len(inputs) > 1:
+        by_pdf: dict[str, list[str]] = {}
+        for p in inputs:
+            by_pdf.setdefault(os.path.splitext(os.path.basename(p))[0] + ".pdf", []).append(p)
+        clashes = {k: v for k, v in by_pdf.items() if len(v) > 1}
+        if clashes:
+            sys.exit(
+                "Error: several inputs would write the same PDF in '"
+                + output + "': "
+                + "; ".join(f"{k} ← {', '.join(v)}" for k, v in clashes.items())
+            )
+
+    failed = []
+    for input_path in inputs:
+        pdf = resolve_output(input_path, output)
+        print(f"Converting '{input_path}' → '{pdf}' (pdf-engine: {args.pdf_engine}) …")
+        try:
+            ok = convert(
+                input_path, pdf,
+                dpi=args.dpi,
+                use_dot=not args.no_dot,
+                pdf_engine=args.pdf_engine,
+                toc_depth=args.toc_depth,
+                page_numbers=not args.no_page_numbers,
+            )
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"Error: '{input_path}': {exc}", file=sys.stderr)
+            ok = False
+        if ok:
+            print(f"Done: {pdf}")
+        else:
+            failed.append(input_path)
+
+    if failed:
+        if len(inputs) > 1:
+            print(
+                f"Error: {len(failed)}/{len(inputs)} conversion(s) failed: "
+                + ", ".join(failed),
+                file=sys.stderr,
+            )
         sys.exit(1)
 
 
