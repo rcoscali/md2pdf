@@ -52,10 +52,22 @@ wkhtmltopdf, by contrast, turns those same links into external file:// URIs
 pointing at a temporary HTML file that no longer exists once conversion is done
 -- broken as soon as the PDF is opened. Pass --pdf-engine=wkhtmltopdf to opt into
 that anyway (a warning is printed).
+
+The default engine is a PINNED weasyprint (WEASYPRINT_VERSION below), installed
+in a venv of its own the first time md2pdf needs it:
+${XDG_DATA_HOME:-~/.local/share}/md2pdf/weasyprint-<version>/
+(MD2PDF_VENV overrides the location). It is created with `uv` when available,
+with `python3 -m venv` + pip otherwise, and needs network access (through the
+usual proxy variables) only that once. The weasyprint found on the PATH is
+never used for the default: two versions lay out the same table differently,
+and 61.1 pushed a whole wide table off the page
+where 67.0 fits it. To use another weasyprint anyway, pass its path:
+--pdf-engine=/usr/bin/weasyprint.
 """
 
 import argparse
 import base64
+import fcntl
 import os
 import re
 import shutil
@@ -439,6 +451,88 @@ def pdf_engine_available(engine: str) -> bool:
     return shutil.which(engine) is not None
 
 
+# The weasyprint every PDF is rendered with. Change it here, and
+# only here: the venv directory carries the version, so a new pin builds a new
+# venv beside the old one instead of upgrading it in place.
+WEASYPRINT_VERSION = "67.0"
+
+
+def weasyprint_venv_dir() -> str:
+    override = os.environ.get("MD2PDF_VENV")
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(data_home, "md2pdf", f"weasyprint-{WEASYPRINT_VERSION}")
+
+
+def weasyprint_version(exe: str) -> str | None:
+    """Return the version *exe* reports ("WeasyPrint version 67.0"), or None."""
+    if not os.access(exe, os.X_OK):
+        return None
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"version\s+(\S+)", out.stdout)
+    return m.group(1) if out.returncode == 0 and m else None
+
+
+def pinned_weasyprint() -> str:
+    """Return the path of the pinned weasyprint, building its venv if needed.
+
+    Never falls back to the weasyprint on the PATH: that fallback is how two
+    machines produced different PDFs from the same Markdown.
+    """
+    venv = weasyprint_venv_dir()
+    exe = os.path.join(venv, "bin", "weasyprint")
+    if weasyprint_version(exe) == WEASYPRINT_VERSION:
+        return exe
+
+    os.makedirs(os.path.dirname(venv), exist_ok=True)
+    # A venv cannot be built elsewhere and moved (its scripts carry absolute
+    # paths), so concurrent md2pdf runs serialise on a lock and the second one
+    # finds the venv the first one built.
+    with open(venv + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if weasyprint_version(exe) == WEASYPRINT_VERSION:
+            return exe
+        print(
+            f"md2pdf: installing weasyprint {WEASYPRINT_VERSION} in {venv} (once) …",
+            file=sys.stderr,
+        )
+        shutil.rmtree(venv, ignore_errors=True)
+        python = os.path.join(venv, "bin", "python")
+        spec = f"weasyprint=={WEASYPRINT_VERSION}"
+        uv = shutil.which("uv")
+        if uv:
+            steps = [
+                [uv, "venv", "--quiet", "--python", sys.executable, venv],
+                [uv, "pip", "install", "--quiet", "--python", python, spec],
+            ]
+        else:
+            steps = [
+                [sys.executable, "-m", "venv", venv],
+                [python, "-m", "pip", "install", "--quiet", spec],
+            ]
+        for step in steps:
+            result = subprocess.run(step, capture_output=True, text=True)
+            if result.returncode != 0:
+                shutil.rmtree(venv, ignore_errors=True)
+                sys.exit(
+                    f"Error: could not install weasyprint {WEASYPRINT_VERSION} "
+                    f"({' '.join(step[:3])} … failed):\n{result.stderr.strip()}\n"
+                    "Check the network/proxy, or pass --pdf-engine=<path> to "
+                    "render with another weasyprint (the PDF may then differ)."
+                )
+        found = weasyprint_version(exe)
+        if found != WEASYPRINT_VERSION:
+            sys.exit(
+                f"Error: {exe} reports version {found!r} after installation, "
+                f"expected {WEASYPRINT_VERSION}."
+            )
+        return exe
+
+
 def convert(
     input_path: str,
     output_path: str,
@@ -465,14 +559,15 @@ def convert(
 
     title = extract_title(source, fallback=os.path.splitext(os.path.basename(input_path))[0])
 
-    if page_numbers and pdf_engine == "wkhtmltopdf":
+    engine_name = os.path.basename(pdf_engine)
+    if page_numbers and engine_name == "wkhtmltopdf":
         print(
             "Warning: wkhtmltopdf ignores CSS @page margin boxes, so the page "
             "numbers will be missing. Use weasyprint (the default), or pass "
             "wkhtmltopdf's own --footer-right option.",
             file=sys.stderr,
         )
-    if pdf_engine == "wkhtmltopdf":
+    if engine_name == "wkhtmltopdf":
         print(
             "Warning: --pdf-engine=wkhtmltopdf turns internal '#anchor' links "
             "(TOC entries, cross-references) into broken file:// links pointing "
@@ -629,8 +724,10 @@ def main():
     parser.add_argument(
         "--pdf-engine",
         default="weasyprint",
-        help="pandoc --pdf-engine to use (default: weasyprint; it resolves "
-             "internal '#anchor' links correctly, unlike wkhtmltopdf)",
+        help="pandoc --pdf-engine to use (default: weasyprint, pinned to "
+             f"{WEASYPRINT_VERSION} in md2pdf's own venv; it resolves "
+             "internal '#anchor' links correctly, unlike wkhtmltopdf). A path "
+             "selects that exact executable.",
     )
     parser.add_argument(
         "--no-page-numbers",
@@ -684,16 +781,24 @@ def main():
                 + "; ".join(f"{k} ← {', '.join(v)}" for k, v in clashes.items())
             )
 
+    # The default engine is the pinned weasyprint, never whatever the PATH
+    # holds: resolved once, before the first conversion.
+    if args.pdf_engine == "weasyprint":
+        pdf_engine = pinned_weasyprint()
+        engine_label = f"weasyprint {WEASYPRINT_VERSION}"
+    else:
+        pdf_engine = engine_label = args.pdf_engine
+
     failed = []
     for input_path in inputs:
         pdf = resolve_output(input_path, output)
-        print(f"Converting '{input_path}' → '{pdf}' (pdf-engine: {args.pdf_engine}) …")
+        print(f"Converting '{input_path}' → '{pdf}' (pdf-engine: {engine_label}) …")
         try:
             ok = convert(
                 input_path, pdf,
                 dpi=args.dpi,
                 use_dot=not args.no_dot,
-                pdf_engine=args.pdf_engine,
+                pdf_engine=pdf_engine,
                 toc_depth=args.toc_depth,
                 page_numbers=not args.no_page_numbers,
             )
