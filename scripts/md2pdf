@@ -392,6 +392,61 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int) -> str:
     return FENCED_BLOCK_RE.sub(replace, text)
 
 
+def preprocess_horizontal_rules(text: str) -> str:
+    """Rewrite `---` horizontal rules as `***`, except a leading YAML frontmatter.
+
+    WHY THIS EXISTS, measured 2026-11-10. pandoc's `yaml_metadata_block`
+    extension does NOT require the block to be at the top of the document: any
+    line that is exactly `---` can OPEN a metadata block. A Markdown document
+    that uses `---` as a horizontal rule therefore gets one of two wrong outcomes, and the Markdown
+    is valid in both: pandoc fails with "YAML parse exception" and md2pdf leaves
+    the PREVIOUS pdf in place, or the
+    swallowed span happens to BE valid YAML — a `#` line is a YAML comment, a
+    `- item` a sequence — and the content silently DISAPPEARS from the pdf.
+
+    `***` renders as the same horizontal rule and carries no YAML meaning.
+
+    Two things are deliberately left alone:
+
+    - **a leading frontmatter block.** It is legitimate document metadata;
+      neutralising it would print it as body text in the pdf.
+    - **a setext heading underline** (`Title` on one line, `---` on the next).
+      That is a level-2 heading, not a rule, and rewriting it would destroy the
+      heading and the table of contents with it. It is told apart by the
+      preceding line carrying text.
+
+    Fenced code blocks are skipped too: a `---` inside ``` is content — a YAML
+    or diff excerpt the document means to show — not a rule.
+    """
+    lines = text.split("\n")
+    start = 0
+    # A leading frontmatter: `---` on line 1, up to its closing `---`.
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() in ("---", "..."):
+                start = i + 1
+                break
+    fence = None
+    for i in range(start, len(lines)):
+        stripped = lines[i].strip()
+        if fence is None:
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                fence = stripped[:3]
+                continue
+        else:
+            if stripped.startswith(fence):
+                fence = None
+            continue
+        if stripped != "---":
+            continue
+        # Setext underline: the previous line carries text, so this is a
+        # heading, not a rule.
+        if i > start and lines[i - 1].strip():
+            continue
+        lines[i] = lines[i].replace("---", "***", 1)
+    return "\n".join(lines)
+
+
 def warn_oversized_images(text: str, md_dir: str, page_width_px: int = 643) -> None:
     """Warn (stderr only) about <img> tags wider than the page content area.
 
@@ -553,6 +608,11 @@ def convert(
     # no notion of either; they must become images in the markdown source).
     preprocessed = preprocess_dot_blocks(source, use_dot, dpi)
     preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi)
+    # AVANT pandoc, et sans toucher au document : voir
+    # `preprocess_horizontal_rules` pour le defaut mesure (un `---` isole lu
+    # comme un bloc de metadonnees YAML, qui fait echouer la conversion ou
+    # AVALER le contenu en silence).
+    preprocessed = preprocess_horizontal_rules(preprocessed)
 
     md_dir = os.path.dirname(os.path.abspath(input_path))
     warn_oversized_images(preprocessed, md_dir)
