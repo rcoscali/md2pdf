@@ -483,16 +483,18 @@ def layout_dot(dot_source: str, opts: DotOptions, dpi: int) -> bytes | None:
     be shrunk to fit the page, also try a flipped rankdir and `unflatten`, and
     keep the candidate shown largest if it gains at least AUTO_MIN_GAIN."""
     engine = opts.engine or "dot"
-    base = render_dot_png(apply_graph_attrs(dot_source, opts.attrs), dpi, engine)
+    # A layout= set in the graph beats -K, so force it when an engine is chosen.
+    forced = {**opts.attrs, "layout": opts.engine} if opts.engine else opts.attrs
+    base = render_dot_png(apply_graph_attrs(dot_source, forced), dpi, engine)
     size = png_size(base) if base else None
     if not opts.auto or size is None:
         return base
     base_scale = display_scale(*size)
-    if base_scale >= 1:
+    if base_scale >= 1 or engine != "dot":
         return base
 
     flip = None if "rankdir" in opts.attrs else {"rankdir": _flipped_rankdir(dot_source)}
-    unflat = unflatten_source(dot_source) if engine == "dot" else None
+    unflat = unflatten_source(dot_source)
     candidates = []
     if flip:
         candidates.append((dot_source, flip))
@@ -503,7 +505,7 @@ def layout_dot(dot_source: str, opts: DotOptions, dpi: int) -> bytes | None:
 
     best, best_scale = base, base_scale
     for src, extra in candidates:
-        png = render_dot_png(apply_graph_attrs(src, {**extra, **opts.attrs}), dpi, engine)
+        png = render_dot_png(apply_graph_attrs(src, {**extra, **forced}), dpi, engine)
         size = png_size(png) if png else None
         if size and display_scale(*size) > best_scale:
             best, best_scale = png, display_scale(*size)
@@ -921,6 +923,9 @@ def _dot_attr(text: str) -> tuple[str, str]:
     key, sep, value = text.partition("=")
     if not sep or not _DOT_KEY_RE.match(key):
         raise argparse.ArgumentTypeError(f"expected KEY=VALUE, got '{text}'")
+    if key in ("engine", "auto"):
+        flag = "--dot-engine" if key == "engine" else "--dot-auto-layout"
+        raise argparse.ArgumentTypeError(f"'{key}' is not a graph attribute; use {flag}")
     return key, value
 
 
@@ -996,7 +1001,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--dot-auto-layout", action="store_true",
-        help="Re-lay out diagrams too wide for the page (flipped rankdir, "
+        help="Re-lay out diagrams too large for the page (flipped rankdir, "
              "unflatten) and keep the one shown largest",
     )
     parser.add_argument(

@@ -119,10 +119,10 @@ def test_layout_auto_keeps_forced_rankdir(fake_render):
     assert all('rankdir="LR"' in src for src, _ in fake_render)
 
 
-def test_layout_auto_no_unflatten_for_other_engines(fake_render):
+def test_layout_auto_only_for_dot_engine(fake_render):
     png = cli.layout_dot(LR, DotOptions(engine="neato", auto=True), 150)
-    assert cli.png_size(png) == (100, 1500)
-    assert all("UNFLAT" not in src and eng == "neato" for src, eng in fake_render)
+    assert cli.png_size(png) == (4000, 100)
+    assert len(fake_render) == 1
 
 
 def test_layout_auto_skips_fitting_diagram(monkeypatch):
@@ -162,6 +162,14 @@ def test_real_default_rendering_unchanged():
     direct = subprocess.run(["dot", "-Gdpi=150", "-Tpng"], input=CHAIN.encode(),
                             capture_output=True, check=True).stdout
     assert cli.layout_dot(CHAIN, DotOptions(), 150) == direct
+
+
+@needs_dot
+def test_real_engine_overrides_graph_layout():
+    forced = cli.layout_dot("digraph G { layout=circo; a -> b -> c -> d -> a }",
+                            DotOptions(engine="dot"), 150)
+    plain = cli.layout_dot("digraph G { a -> b -> c -> d -> a }", DotOptions(), 150)
+    assert forced == plain
 
 
 def test_dot_block_regex_with_and_without_options():
@@ -207,7 +215,8 @@ def test_cli_dot_options_default():
 
 
 @pytest.mark.parametrize("argv", [["--dot-attr", "rankdir"], ["--dot-attr", "=x"],
-                                  ["--dot-engine", "bogus"]])
+                                  ["--dot-engine", "bogus"], ["--dot-attr", "engine=neato"],
+                                  ["--dot-attr", "auto=yes"], ["--dot-rankdir", "bogus"]])
 def test_cli_dot_options_errors(argv):
     with pytest.raises(SystemExit) as exc:
         cli.build_parser().parse_args(argv + ["in.md"])

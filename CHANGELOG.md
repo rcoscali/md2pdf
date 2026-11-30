@@ -10,8 +10,10 @@ uses [Semantic Versioning](https://semver.org/).
   (`https://rcoscali.github.io/md2pdf/`), rebuilt on every release.
 - Diagram layout control: `--dot-engine`, `--dot-attr`, `--dot-rankdir`,
   per-block options on the ` ```dot ` line, and an opt-in
-  `--dot-auto-layout` that re-lays out diagrams too wide for the page.
+  `--dot-auto-layout` that re-lays out diagrams too large for the page.
 - Diagrams taller than the page are scaled down instead of being clipped.
+- ` ```dot ` opening lines with extra words are now read as layout options;
+  previously such blocks were left as code.
 
 ## [1.0.1] - 2026-11-30
 

@@ -169,7 +169,7 @@ others, and the exit status is 1 if any failed.
 | `--dot-engine NAME` | `dot` | Layout engine: `dot`, `neato`, `fdp`, `sfdp`, `circo`, `twopi`, `osage` |
 | `--dot-attr KEY=VALUE` | | Graph attribute forced on every diagram (repeatable) |
 | `--dot-rankdir DIR` | | `TB`, `LR`, `BT` or `RL`; shortcut for `--dot-attr rankdir=DIR` |
-| `--dot-auto-layout` | off | Re-lay out diagrams too wide for the page |
+| `--dot-auto-layout` | off | Re-lay out diagrams too large for the page |
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
 | `--toc-depth N` | 3 | Depth of the table of contents |
@@ -206,9 +206,10 @@ Words after `dot` on the opening line set the layout of that block:
     digraph G { ... }
     ```
 
-`engine` picks the graphviz layout engine, `auto` (`yes`/`no`) switches the
+`engine` picks the graphviz layout engine, `auto` (`yes`/`no`, also `true`/`false`, `1`/`0`) switches the
 auto layout on or off, and any other `KEY=VALUE` is a graph attribute. Quote
-values that contain spaces (`label="My graph"`). The command-line options
+values that contain spaces (`label="My graph"`). An invalid option prints a
+warning and is ignored. The command-line options
 `--dot-engine`, `--dot-attr`, `--dot-rankdir` and `--dot-auto-layout` apply
 the same settings to every diagram, ASCII trees included. A block's options
 win over the command line, which wins over attributes written in the graph.
@@ -216,8 +217,9 @@ win over the command line, which wins over attributes written in the graph.
 The auto layout is off by default. When a diagram is too large for the page
 and would be shrunk, md2pdf also renders it with the opposite direction
 (`LR` ↔ `TB`, unless `rankdir` was set by an option), through graphviz
-`unflatten` (`dot` engine only), and with both. It keeps the version shown
-largest on the page, if it is at least 10% larger than the original.
+`unflatten`, and with both. These variants are tried with the `dot` engine
+only; other engines keep their layout. It keeps the version shown largest on
+the page, if it is at least 10% larger than the original.
 
 ## Why a pinned WeasyPrint
 
