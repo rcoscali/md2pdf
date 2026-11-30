@@ -626,70 +626,76 @@ def _mmdc_version(exe: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _check_node() -> None:
+def _check_node(error: type[Exception] = MermaidError) -> None:
     need = "Node.js >= {}.{} and npm are required".format(*MERMAID_NODE_MIN)
     try:
         result = subprocess.run(["node", "--version"], capture_output=True, text=True,
                                 timeout=30)
     except (OSError, subprocess.TimeoutExpired):
-        raise MermaidError(need) from None
+        raise error(need) from None
     found = re.match(r"v(\d+)\.(\d+)\.(\d+)", result.stdout.strip())
     if result.returncode != 0 or not found:
-        raise MermaidError(need)
+        raise error(need)
     if tuple(int(n) for n in found.groups()[:2]) < MERMAID_NODE_MIN:
-        raise MermaidError("Node.js >= {}.{} required (found {})".format(
+        raise error("Node.js >= {}.{} required (found {})".format(
             *MERMAID_NODE_MIN, result.stdout.strip().lstrip("v")))
+
+
+def _npm_pinned(root: str, package: str, label: str, version: str, installed,
+                error: type[Exception], env_extra: dict, timeout: int) -> None:
+    """Install *package*@*version* with npm under *root*, unless installed()
+    already reports *version* once the lock is held; raise *error* on failure.
+
+    Same locking as pinned_weasyprint: concurrent runs wait for one install.
+    """
+    npm = shutil.which("npm")
+    if npm is None:
+        raise error("npm not found (install Node.js >= {}.{} and npm)".format(*MERMAID_NODE_MIN))
+    _check_node(error)
+
+    try:
+        os.makedirs(os.path.dirname(root), exist_ok=True)
+        lock = open(root + ".lock", "w")
+    except OSError as exc:
+        raise error(f"cannot install {label}: {exc}") from None
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError as exc:
+            raise error(f"cannot install {label}: {exc}") from None
+        if installed() == version:
+            return
+        print(f"md2pdf: installing {label} {version} in {root} (once) …", file=sys.stderr)
+        shutil.rmtree(root, ignore_errors=True)
+        cmd = [npm, "install", "--prefix", root, "--no-audit", "--no-fund",
+               "--loglevel=error", f"{package}@{version}"]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True,
+                                    env={**os.environ, **env_extra}, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            shutil.rmtree(root, ignore_errors=True)
+            raise error("npm install timed out") from None
+        except OSError as exc:
+            shutil.rmtree(root, ignore_errors=True)
+            raise error(f"cannot install {label}: {exc}") from None
+        if result.returncode != 0:
+            shutil.rmtree(root, ignore_errors=True)
+            raise error(f"npm install failed: {_mermaid_reason(result.stderr)}")
+        found = installed()
+        if found != version:
+            shutil.rmtree(root, ignore_errors=True)
+            raise error(f"{label} in {root} reports version {found!r}, expected {version}")
 
 
 def pinned_mmdc() -> str:
     """Return the pinned mmdc, installing it with npm on first use."""
     root = mermaid_dir()
     exe = os.path.join(root, "node_modules", ".bin", "mmdc")
-    if _mmdc_version(exe) == MERMAID_CLI_VERSION:
-        return exe
-    npm = shutil.which("npm")
-    if npm is None:
-        raise MermaidError("npm not found (install Node.js >= 18.19 and npm)")
-    _check_node()
-
-    try:
-        os.makedirs(os.path.dirname(root), exist_ok=True)
-        lock = open(root + ".lock", "w")
-    except OSError as exc:
-        raise MermaidError(f"cannot install mermaid-cli: {exc}") from None
-    # Same locking as pinned_weasyprint: concurrent runs wait for one install.
-    with lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        except OSError as exc:
-            raise MermaidError(f"cannot install mermaid-cli: {exc}") from None
-        if _mmdc_version(exe) == MERMAID_CLI_VERSION:
-            return exe
-        print(f"md2pdf: installing mermaid-cli {MERMAID_CLI_VERSION} in {root} (once) …",
-              file=sys.stderr)
-        shutil.rmtree(root, ignore_errors=True)
-        env = dict(os.environ)
-        if mermaid_browser():
-            env["PUPPETEER_SKIP_DOWNLOAD"] = "1"
-        cmd = [npm, "install", "--prefix", root, "--no-audit", "--no-fund",
-               "--loglevel=error", f"@mermaid-js/mermaid-cli@{MERMAID_CLI_VERSION}"]
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True, env=env,
-                                    timeout=MERMAID_INSTALL_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            shutil.rmtree(root, ignore_errors=True)
-            raise MermaidError("npm install timed out") from None
-        except OSError as exc:
-            shutil.rmtree(root, ignore_errors=True)
-            raise MermaidError(f"cannot install mermaid-cli: {exc}") from None
-        if result.returncode != 0:
-            shutil.rmtree(root, ignore_errors=True)
-            raise MermaidError(f"npm install failed: {_mermaid_reason(result.stderr)}")
-        found = _mmdc_version(exe)
-        if found != MERMAID_CLI_VERSION:
-            shutil.rmtree(root, ignore_errors=True)
-            raise MermaidError(f"{exe} reports version {found!r}, expected {MERMAID_CLI_VERSION}")
-        return exe
+    if _mmdc_version(exe) != MERMAID_CLI_VERSION:
+        env = {"PUPPETEER_SKIP_DOWNLOAD": "1"} if mermaid_browser() else {}
+        _npm_pinned(root, "@mermaid-js/mermaid-cli", "mermaid-cli", MERMAID_CLI_VERSION,
+                    lambda: _mmdc_version(exe), MermaidError, env, MERMAID_INSTALL_TIMEOUT)
+    return exe
 
 
 MERMAID_BLOCK_RE = re.compile(
@@ -1075,6 +1081,126 @@ def replace_math(ast, rendered: dict[MathItem, str | None]):
         return {"t": "RawInline", "c": ["html", snippet]}
 
     return _walk_math(ast, swap)
+
+
+MATHJAX_VERSION = "3.2.2"
+
+# Reads [{"tex", "display"}] on stdin, writes [{"svg"} | {"error"}] on stdout.
+# 'noundefined' is left out so an unknown macro is an error, not red text;
+# fontCache "none" makes every SVG self-contained.
+MATHJAX_SCRIPT = r"""
+const {mathjax} = require('mathjax-full/js/mathjax.js');
+const {TeX} = require('mathjax-full/js/input/tex.js');
+const {SVG} = require('mathjax-full/js/output/svg.js');
+const {liteAdaptor} = require('mathjax-full/js/adaptors/liteAdaptor.js');
+const {RegisterHTMLHandler} = require('mathjax-full/js/handlers/html.js');
+const {AllPackages} = require('mathjax-full/js/input/tex/AllPackages.js');
+const adaptor = liteAdaptor();
+RegisterHTMLHandler(adaptor);
+const doc = mathjax.document('', {
+  InputJax: new TeX({
+    packages: AllPackages.filter(p => !['bussproofs', 'noundefined'].includes(p)),
+    formatError: (jax, err) => { throw err; },
+  }),
+  OutputJax: new SVG({fontCache: 'none'}),
+});
+let input = '';
+process.stdin.on('data', d => input += d);
+process.stdin.on('end', () => {
+  const out = JSON.parse(input).map(({tex, display}) => {
+    try {
+      return {svg: adaptor.innerHTML(doc.convert(tex, {display}))};
+    } catch (e) {
+      return {error: String(e.message || e)};
+    }
+  });
+  process.stdout.write(JSON.stringify(out));
+});
+"""
+
+
+def mathjax_dir() -> str:
+    data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(data_home, "md2pdf", f"mathjax-{MATHJAX_VERSION}")
+
+
+def _mathjax_version(root: str) -> str | None:
+    try:
+        with open(os.path.join(root, "node_modules", "mathjax-full", "package.json"),
+                  encoding="utf-8") as f:
+            return json.load(f).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def pinned_mathjax() -> str:
+    """Return the pinned mathjax-full's install root, installing it on first use."""
+    root = mathjax_dir()
+    if _mathjax_version(root) != MATHJAX_VERSION:
+        _npm_pinned(root, "mathjax-full", "mathjax-full", MATHJAX_VERSION,
+                    lambda: _mathjax_version(root), MathError, {}, MERMAID_INSTALL_TIMEOUT)
+    return root
+
+
+_mathjax_resolved: list = []  # [root] or [MathError], resolved once per process
+
+
+def get_mathjax() -> str:
+    if not _mathjax_resolved:
+        try:
+            _mathjax_resolved.append(pinned_mathjax())
+        except MathError as exc:
+            _mathjax_resolved.append(exc)
+    if isinstance(_mathjax_resolved[0], MathError):
+        raise _mathjax_resolved[0]
+    return _mathjax_resolved[0]
+
+
+def _mathjax_img(svg: str, tex: str, display: bool) -> str | None:
+    """The <img> for a MathJax SVG, sized from its root element; None if unsized."""
+    root = svg[:svg.find(">") + 1]
+    width = re.search(r'\bwidth="([\d.]+)ex"', root)
+    height = re.search(r'\bheight="([\d.]+)ex"', root)
+    if not (width and height):
+        return None
+    align = re.search(r"vertical-align:\s*(-?[\d.]+)ex", root)
+    depth = -float(align[1]) if align else 0.0
+    return math_img_html(svg, tex, display, float(width[1]), float(height[1]), depth)
+
+
+def render_mathjax(items: list[MathItem]) -> dict[MathItem, str | None]:
+    """Render formulas with MathJax; None for a formula MathJax rejects.
+
+    Raises MathError when MathJax itself cannot run.
+    """
+    root = get_mathjax()
+    payload = json.dumps([{"tex": tex, "display": display} for tex, display in items])
+    try:
+        result = subprocess.run(
+            ["node", "-e", MATHJAX_SCRIPT], input=payload, capture_output=True, text=True,
+            timeout=MATH_TIMEOUT,
+            env={**os.environ, "NODE_PATH": os.path.join(root, "node_modules")})
+    except subprocess.TimeoutExpired:
+        raise MathError(f"MathJax timed out after {MATH_TIMEOUT} s") from None
+    except OSError as exc:
+        raise MathError(f"cannot run node: {exc}") from None
+    if result.returncode != 0:
+        raise MathError(f"MathJax failed: {_mermaid_reason(result.stderr)}")
+    try:
+        answers = json.loads(result.stdout)
+    except ValueError:
+        answers = None
+    if not isinstance(answers, list) or len(answers) != len(items):
+        raise MathError("MathJax returned unexpected output")
+    rendered: dict[MathItem, str | None] = {}
+    for (tex, display), answer in zip(items, answers):
+        answer = answer if isinstance(answer, dict) else {}
+        svg = answer.get("svg")
+        snippet = _mathjax_img(svg, tex, display) if isinstance(svg, str) else None
+        if snippet is None:
+            _warn_bad_formula(tex, answer.get("error") or "no SVG from MathJax")
+        rendered[(tex, display)] = snippet
+    return rendered
 
 
 def preprocess_horizontal_rules(text: str) -> str:
