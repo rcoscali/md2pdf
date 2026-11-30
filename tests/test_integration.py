@@ -84,3 +84,34 @@ def test_mermaid_block_becomes_an_image(tmp_path):
     reader = pypdf.PdfReader(str(out))
     assert sum(len(p.images) for p in reader.pages) == 1
     assert "graph TD" not in "".join(p.extract_text() for p in reader.pages)
+
+
+PYGMENTS_PREPROCESSOR_FILL = b"0.737255 0.478431 0 rg"  # #bc7a00
+
+
+def _convert_untagged_c(tmp_path, *options):
+    md = tmp_path / "hl.md"
+    md.write_text("# Code\n\n```\n#include <stdio.h>\n\nint main(void)\n{\n"
+                  "    return 0;\n}\n```\n", encoding="utf-8")
+    out = tmp_path / "hl.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    res = subprocess.run([sys.executable, "-m", "md2pdf", *options, str(md), str(out)],
+                         capture_output=True, text=True, env=env, timeout=900)
+    assert res.returncode == 0, res.stderr
+    streams = b"".join(p.get_contents().get_data() for p in pypdf.PdfReader(str(out)).pages)
+    return res, streams
+
+
+def test_untagged_code_block_is_highlighted(tmp_path):
+    _, streams = _convert_untagged_c(tmp_path)
+    assert PYGMENTS_PREPROCESSOR_FILL in streams
+
+
+def test_no_highlight_leaves_code_uncoloured(tmp_path):
+    _, streams = _convert_untagged_c(tmp_path, "--no-highlight")
+    assert PYGMENTS_PREPROCESSOR_FILL not in streams
+
+
+def test_dark_style_converts_without_weasyprint_warnings(tmp_path):
+    res, _ = _convert_untagged_c(tmp_path, "--highlight-style", "breezedark")
+    assert "WARNING" not in res.stderr.upper(), res.stderr

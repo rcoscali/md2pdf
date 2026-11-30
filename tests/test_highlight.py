@@ -213,3 +213,109 @@ def test_closing_fence_is_not_read_as_an_opening():
 
 def test_empty_untagged_block_is_untouched():
     assert cli.preprocess_code_languages("```\n```\n") == "```\n```\n"
+
+
+# --- convert() and CLI wiring ---
+
+UNTAGGED_C = "# T\n\n```\n#include <stdio.h>\n```\n"
+
+
+def capture_pandoc(monkeypatch, css="code span.kw { color: #007020; }\n"):
+    """Run convert() up to pandoc; record the command, markdown and CSS it got."""
+    seen = {}
+
+    def fake_css(style):
+        seen["style"] = style
+        if isinstance(css, BaseException):
+            raise css
+        return css
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        with open(cmd[1], encoding="utf-8") as f:
+            seen["markdown"] = f.read()
+        css_path = next(a for a in cmd if a.startswith("--css=")).split("=", 1)[1]
+        with open(css_path, encoding="utf-8") as f:
+            seen["css"] = f.read()
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(cli, "highlight_css", fake_css)
+    monkeypatch.setattr(cli, "pdf_engine_available", lambda engine: True)
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    return seen
+
+
+def convert(tmp_path, **kw):
+    md = tmp_path / "doc.md"
+    md.write_text(UNTAGGED_C, encoding="utf-8")
+    return cli.convert(str(md), str(tmp_path / "doc.pdf"),
+                       use_dot=False, use_mermaid=False, **kw)
+
+
+def test_convert_highlights_by_default(monkeypatch, tmp_path):
+    seen = capture_pandoc(monkeypatch)
+    assert convert(tmp_path)
+    assert seen["style"] == "pygments"
+    assert "--highlight-style=pygments" in seen["cmd"]
+    assert "```c\n#include <stdio.h>\n```" in seen["markdown"]
+    assert seen["css"].endswith("code span.kw { color: #007020; }\n")
+
+
+def test_convert_passes_the_chosen_style(monkeypatch, tmp_path):
+    seen = capture_pandoc(monkeypatch)
+    assert convert(tmp_path, highlight_style="breezedark")
+    assert seen["style"] == "breezedark"
+    assert "--highlight-style=breezedark" in seen["cmd"]
+
+
+def test_no_highlight_skips_guessing_and_css(monkeypatch, tmp_path):
+    seen = capture_pandoc(monkeypatch)
+    assert convert(tmp_path, use_highlight=False)
+    assert "style" not in seen
+    assert "--no-highlight" in seen["cmd"]
+    assert not any(a.startswith("--highlight-style") for a in seen["cmd"])
+    assert "```\n#include <stdio.h>\n```" in seen["markdown"]
+    assert "span.kw" not in seen["css"]
+
+
+def test_css_failure_warns_once_and_converts(monkeypatch, tmp_path, capsys):
+    seen = capture_pandoc(monkeypatch, css=HighlightError("pandoc is too old"))
+    assert convert(tmp_path)
+    err = capsys.readouterr().err
+    assert err.count("Warning: syntax highlighting disabled: pandoc is too old") == 1
+    assert "span.kw" not in seen["css"]
+
+
+def test_parser_highlight_defaults():
+    args = cli.build_parser().parse_args(["in.md"])
+    assert args.highlight_style == "pygments"
+    assert args.no_highlight is False
+
+
+def test_parser_rejects_unknown_style(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.build_parser().parse_args(["--highlight-style", "solarized", "in.md"])
+    assert exc.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_main_passes_highlight_options(monkeypatch, tmp_path):
+    md = tmp_path / "doc.md"
+    md.write_text("# T\n", encoding="utf-8")
+    seen = {}
+
+    def fake_convert(input_path, pdf, **kw):
+        seen.update(kw)
+        return True
+
+    monkeypatch.setattr(cli, "pandoc_available", lambda: True)
+    monkeypatch.setattr(cli, "convert", fake_convert)
+    monkeypatch.setattr(cli.sys, "argv", ["md2pdf", "--pdf-engine", "wkhtmltopdf",
+                                          "--no-highlight", "--highlight-style", "kate",
+                                          str(md), str(tmp_path / "o.pdf")])
+    try:
+        cli.main()
+    except SystemExit as exc:
+        assert not exc.code
+    assert seen["use_highlight"] is False
+    assert seen["highlight_style"] == "kate"

@@ -37,6 +37,11 @@ use; a system Chrome/Chromium is used when found. ```mermaid theme=forest
 sets a block's theme, --mermaid-theme every block's; --no-mermaid keeps them
 as code, as does any failure (with a warning).
 
+Code blocks are syntax-highlighted by pandoc. A fenced block without a
+language tag gets one guessed from strong clues (diff, xml, html, cmake,
+makefile, bash, cpp, c, javascript), or stays plain. --highlight-style picks
+one of pandoc's styles (HIGHLIGHT_STYLES); --no-highlight turns both off.
+
 Fenced code blocks containing an ASCII directory/hierarchy tree (lines with ├──, └──, │)
 are automatically detected and converted to a Graphviz tree diagram:
 
@@ -1167,6 +1172,8 @@ def convert(
     dot_options: DotOptions | None = None,
     use_mermaid: bool = True,
     mermaid_theme: str | None = None,
+    use_highlight: bool = True,
+    highlight_style: str = HIGHLIGHT_DEFAULT_STYLE,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -1180,6 +1187,10 @@ def convert(
     preprocessed = preprocess_dot_blocks(source, use_dot, dpi, dot_options)
     preprocessed = preprocess_mermaid_blocks(preprocessed, use_mermaid, dpi, mermaid_theme)
     preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi, dot_options)
+    # Untagged blocks left after the diagram passes get a guessed language so
+    # pandoc highlights them too.
+    if use_highlight:
+        preprocessed = preprocess_code_languages(preprocessed)
     # BEFORE pandoc, without touching the document: see
     # `preprocess_horizontal_rules` for the defect (a lone `---` read as a
     # YAML metadata block, which fails the conversion or silently SWALLOWS
@@ -1213,6 +1224,13 @@ def convert(
             f"Install it, or pass --pdf-engine to select an available one."
         )
 
+    highlight_rules = ""
+    if use_highlight:
+        try:
+            highlight_rules = highlight_css(highlight_style)
+        except HighlightError as exc:
+            print(f"Warning: syntax highlighting disabled: {exc}", file=sys.stderr)
+
     # Write the preprocessed markdown next to the original file so any
     # relative image/link paths in the source still resolve, and the CSS
     # to a temp file passed to pandoc by absolute path.
@@ -1225,7 +1243,8 @@ def convert(
     with tempfile.NamedTemporaryFile(
         "w", suffix=".css", delete=False, encoding="utf-8"
     ) as css_tmp:
-        css_tmp.write(CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else ""))
+        css_tmp.write(CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
+                      + highlight_rules)
         css_tmp_path = css_tmp.name
 
     with tempfile.NamedTemporaryFile(
@@ -1254,6 +1273,7 @@ def convert(
             f"--css={css_tmp_path}",
             f"--pdf-engine={pdf_engine}",
             "--metadata", f"title={title}",
+            f"--highlight-style={highlight_style}" if use_highlight else "--no-highlight",
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=md_dir)
         if result.returncode != 0:
@@ -1347,7 +1367,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="md2pdf",
         description="Convert a Markdown file to PDF via pandoc, with a linked "
-                     "table of contents and rendered DOT and Mermaid diagrams.",
+                     "table of contents, rendered DOT and Mermaid diagrams and "
+                     "highlighted code.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
         usage="%(prog)s [OPTIONS] input.md [output.pdf|output_dir]\n"
@@ -1419,6 +1440,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Mermaid theme for every diagram (a block's theme= wins)",
     )
     parser.add_argument(
+        "--highlight-style", choices=HIGHLIGHT_STYLES, default=HIGHLIGHT_DEFAULT_STYLE,
+        help="Colour scheme of the code blocks (default: %(default)s); dark "
+             "styles also colour the block background",
+    )
+    parser.add_argument(
+        "--no-highlight", action="store_true",
+        help="No syntax highlighting, and no guessing of untagged blocks' language",
+    )
+    parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}",
     )
     return parser
@@ -1488,6 +1518,8 @@ def main():
                 dot_options=dot_options_from_args(args),
                 use_mermaid=not args.no_mermaid,
                 mermaid_theme=args.mermaid_theme,
+                use_highlight=not args.no_highlight,
+                highlight_style=args.highlight_style,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)
