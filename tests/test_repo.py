@@ -79,7 +79,7 @@ def test_rpm_is_signed(site, tmp_path):
     db = str(tmp_path / "rpmdb")
     _run("rpmkeys", "--dbpath", db, "--import", str(site / "md2pdf.asc"))
     out = _run("rpmkeys", "--dbpath", db, "-Kv", str(site / "rpm" / RPM)).stdout
-    assert re.search(r"Signature, key ID [0-9a-f]+: OK", out), out
+    assert re.search(r"(?i)signature, key (?:id|fingerprint:) [0-9a-f]+: OK", out), out
 
 
 def test_base_url_and_fingerprint(site, keyring):
