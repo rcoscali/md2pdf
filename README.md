@@ -34,22 +34,76 @@ library.
 
 ## Install
 
-From the signed package repository (Debian/Ubuntu, Fedora/RHEL 10), which
-tracks every release:
+### From the apt repository (Debian, Ubuntu)
 
-```sh
-# Debian, Ubuntu
-sudo install -d /etc/apt/keyrings
-sudo curl -fsSL https://rcoscali.github.io/md2pdf/md2pdf.asc -o /etc/apt/keyrings/md2pdf.asc
-echo "deb [signed-by=/etc/apt/keyrings/md2pdf.asc] https://rcoscali.github.io/md2pdf/apt ./" \
-  | sudo tee /etc/apt/sources.list.d/md2pdf.list
-sudo apt update && sudo apt install md2pdf
-# Fedora, RHEL/Rocky/Alma 10 (enable EPEL first for pandoc)
-sudo curl -fsSL https://rcoscali.github.io/md2pdf/rpm/md2pdf.repo -o /etc/yum.repos.d/md2pdf.repo
-sudo dnf install md2pdf
-```
+The signed repository at <https://rcoscali.github.io/md2pdf/> tracks every
+release. Its key fingerprint is
+`4A6E 4096 F9BE 0B04 0883 D408 F8BE DAAC 9AB6 67D2`.
 
-Repository key fingerprint: `4A6E 4096 F9BE 0B04 0883 D408 F8BE DAAC 9AB6 67D2`.
+1. Download the repository key and check its fingerprint:
+
+   ```sh
+   sudo install -d -m 0755 /etc/apt/keyrings
+   sudo curl -fsSL https://rcoscali.github.io/md2pdf/md2pdf.asc -o /etc/apt/keyrings/md2pdf.asc
+   gpg --show-keys /etc/apt/keyrings/md2pdf.asc
+   ```
+
+2. Add the repository and install:
+
+   ```sh
+   echo "deb [signed-by=/etc/apt/keyrings/md2pdf.asc] https://rcoscali.github.io/md2pdf/apt ./" \
+     | sudo tee /etc/apt/sources.list.d/md2pdf.list
+   sudo apt update
+   sudo apt install md2pdf
+   ```
+
+3. Upgrade with the rest of the system (`sudo apt update && sudo apt upgrade`),
+   or md2pdf alone:
+
+   ```sh
+   sudo apt update && sudo apt install --only-upgrade md2pdf
+   ```
+
+4. Uninstall:
+
+   ```sh
+   sudo apt remove md2pdf
+   sudo rm /etc/apt/sources.list.d/md2pdf.list /etc/apt/keyrings/md2pdf.asc
+   ```
+
+### From the dnf/yum repository (Fedora, RHEL/Rocky/Alma 10)
+
+On RHEL-compatible systems, enable EPEL first: pandoc comes from there.
+EL9 is not supported, because its python3 is 3.9.
+
+1. Add the repository:
+
+   ```sh
+   sudo curl -fsSL https://rcoscali.github.io/md2pdf/rpm/md2pdf.repo -o /etc/yum.repos.d/md2pdf.repo
+   ```
+
+2. Install. On first use, dnf shows the repository key; accept it only if the
+   fingerprint is `4A6E4096F9BE0B040883D408F8BEDAAC9AB667D2`:
+
+   ```sh
+   sudo dnf install md2pdf
+   ```
+
+3. Upgrade with the rest of the system (`sudo dnf upgrade`), or md2pdf alone:
+
+   ```sh
+   sudo dnf upgrade md2pdf
+   ```
+
+4. Uninstall, and remove the repository and its key:
+
+   ```sh
+   sudo dnf remove md2pdf
+   sudo rm /etc/yum.repos.d/md2pdf.repo
+   sudo rpm -e $(rpm -q gpg-pubkey --qf '%{nvr} %{summary}\n' | awk '/md2pdf repository/ {print $1}')
+   ```
+
+### Other methods
 
 With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
 
