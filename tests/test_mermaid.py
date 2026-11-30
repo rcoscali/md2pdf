@@ -314,3 +314,55 @@ def test_render_failure_only_affects_that_block(monkeypatch, capsys):
     out = cli.preprocess_mermaid_blocks(bad + "\n\n" + BLOCK.format(info=""), True, 150)
     assert out.startswith(bad + "\n\n<div class=\"dot-diagram mermaid-diagram\">")
     assert "left as code: mmdc failed: Error: Parse error" in capsys.readouterr().err
+
+
+# --- OS errors must become MermaidError (code-block fallback) ---
+
+def test_pinned_mmdc_wrong_version_removes_install_dir(monkeypatch, data_home):
+    def handler(cmd, kw):
+        if cmd[1] == "install":
+            exe = mmdc_path(data_home)
+            exe.parent.mkdir(parents=True)
+            exe.write_text("")
+            return done()
+        return done(out="10.0.0\n")
+    monkeypatch.setattr(cli.subprocess, "run", FakeRun(handler))
+    fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
+    with pytest.raises(MermaidError):
+        cli.pinned_mmdc()
+    assert not os.path.exists(cli.mermaid_dir())
+
+
+def test_pinned_mmdc_npm_oserror_raises_and_cleans(monkeypatch, data_home):
+    def handler(cmd, kw):
+        os.makedirs(cli.mermaid_dir(), exist_ok=True)
+        raise FileNotFoundError(2, "No such file or directory", cmd[0])
+    monkeypatch.setattr(cli.subprocess, "run", FakeRun(handler))
+    fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
+    with pytest.raises(MermaidError, match="cannot install mermaid-cli"):
+        cli.pinned_mmdc()
+    assert not os.path.exists(cli.mermaid_dir())
+
+
+def test_pinned_mmdc_unwritable_data_home_raises(monkeypatch, tmp_path):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "file" / "x"))
+    fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
+    with pytest.raises(MermaidError, match="cannot install mermaid-cli"):
+        cli.pinned_mmdc()
+
+
+def test_render_oserror_from_run_raises(monkeypatch):
+    def handler(cmd, kw):
+        raise FileNotFoundError(2, "No such file or directory", cmd[0])
+    monkeypatch.setattr(cli.subprocess, "run", FakeRun(handler))
+    fake_which(monkeypatch, {})
+    with pytest.raises(MermaidError, match="mmdc failed"):
+        cli.render_mermaid_png("/x/mmdc", "graph TD", 150, None)
+
+
+def test_render_success_without_output_file_raises(monkeypatch):
+    monkeypatch.setattr(cli.subprocess, "run", FakeRun(lambda cmd, kw: done()))
+    fake_which(monkeypatch, {})
+    with pytest.raises(MermaidError, match="mmdc failed"):
+        cli.render_mermaid_png("/x/mmdc", "graph TD", 150, None)

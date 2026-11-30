@@ -620,9 +620,13 @@ def pinned_mmdc() -> str:
     if npm is None:
         raise MermaidError("npm not found (install Node.js >= 18.19 and npm)")
 
-    os.makedirs(os.path.dirname(root), exist_ok=True)
+    try:
+        os.makedirs(os.path.dirname(root), exist_ok=True)
+        lock = open(root + ".lock", "w")
+    except OSError as exc:
+        raise MermaidError(f"cannot install mermaid-cli: {exc}") from None
     # Same locking as pinned_weasyprint: concurrent runs wait for one install.
-    with open(root + ".lock", "w") as lock:
+    with lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if _mmdc_version(exe) == MERMAID_CLI_VERSION:
             return exe
@@ -640,11 +644,15 @@ def pinned_mmdc() -> str:
         except subprocess.TimeoutExpired:
             shutil.rmtree(root, ignore_errors=True)
             raise MermaidError("npm install timed out") from None
+        except OSError as exc:
+            shutil.rmtree(root, ignore_errors=True)
+            raise MermaidError(f"cannot install mermaid-cli: {exc}") from None
         if result.returncode != 0:
             shutil.rmtree(root, ignore_errors=True)
             raise MermaidError(f"npm install failed: {_mermaid_reason(result.stderr)}")
         found = _mmdc_version(exe)
         if found != MERMAID_CLI_VERSION:
+            shutil.rmtree(root, ignore_errors=True)
             raise MermaidError(f"{exe} reports version {found!r}, expected {MERMAID_CLI_VERSION}")
         return exe
 
@@ -684,29 +692,32 @@ def parse_mermaid_block_options(info: str | None) -> str | None:
 
 def render_mermaid_png(mmdc: str, source: str, dpi: int, theme: str | None) -> bytes:
     """Render one diagram with mmdc; raise MermaidError on failure."""
-    with tempfile.TemporaryDirectory(prefix="md2pdf-mermaid-") as tmp:
-        src = os.path.join(tmp, "in.mmd")
-        out = os.path.join(tmp, "out.png")
-        with open(src, "w", encoding="utf-8") as f:
-            f.write(source)
-        cmd = [mmdc, "-i", src, "-o", out, "-s", f"{dpi / 96:g}", "-b", "white", "-q"]
-        if theme:
-            cmd += ["-t", theme]
-        browser = mermaid_browser()
-        if browser:
-            config = os.path.join(tmp, "puppeteer.json")
-            with open(config, "w", encoding="utf-8") as f:
-                json.dump({"executablePath": browser}, f)
-            cmd += ["-p", config]
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True,
-                                    timeout=MERMAID_RENDER_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            raise MermaidError(f"mmdc timed out after {MERMAID_RENDER_TIMEOUT} s") from None
-        if result.returncode != 0 or not os.path.isfile(out):
-            raise MermaidError(f"mmdc failed: {_mermaid_reason(result.stderr)}")
-        with open(out, "rb") as f:
-            return f.read()
+    try:
+        with tempfile.TemporaryDirectory(prefix="md2pdf-mermaid-") as tmp:
+            src = os.path.join(tmp, "in.mmd")
+            out = os.path.join(tmp, "out.png")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(source)
+            cmd = [mmdc, "-i", src, "-o", out, "-s", f"{dpi / 96:g}", "-b", "white", "-q"]
+            if theme:
+                cmd += ["-t", theme]
+            browser = mermaid_browser()
+            if browser:
+                config = os.path.join(tmp, "puppeteer.json")
+                with open(config, "w", encoding="utf-8") as f:
+                    json.dump({"executablePath": browser}, f)
+                cmd += ["-p", config]
+            try:
+                result = subprocess.run(cmd, capture_output=True, text=True,
+                                        timeout=MERMAID_RENDER_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                raise MermaidError(f"mmdc timed out after {MERMAID_RENDER_TIMEOUT} s") from None
+            if result.returncode != 0 or not os.path.isfile(out):
+                raise MermaidError(f"mmdc failed: {_mermaid_reason(result.stderr)}")
+            with open(out, "rb") as f:
+                return f.read()
+    except OSError as exc:
+        raise MermaidError(f"mmdc failed: {exc}") from None
 
 
 def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
