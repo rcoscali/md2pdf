@@ -87,6 +87,7 @@ __version__ = "1.0.1"
 import argparse
 import base64
 import fcntl
+import html
 import json
 import os
 import re
@@ -214,6 +215,8 @@ th { background: #eee; }
 img { max-width: 100%; height: auto; }
 .dot-diagram { text-align: center; margin: 16px 0; }
 .dot-diagram img { max-height: 257mm; }
+span.math.display { display: block; text-align: center; margin: 0.6em 0; }
+code.math-source { white-space: pre-wrap; }
 nav#TOC, nav[role="doc-toc"] {
   border: 1px solid #ddd;
   background: #fafafa;
@@ -994,6 +997,84 @@ def preprocess_code_languages(text: str) -> str:
         end = len(m.group("fence"))
         return m.group("fence") + language + m.group(0)[end + len(m.group("info")):]
     return FENCE_BLOCK_RE.sub(replace, text)
+
+
+# --- Math formulas ---
+#
+# pandoc parses $…$ and $$…$$ as Math nodes. WeasyPrint runs no JavaScript,
+# so md2pdf renders them itself: the markdown goes through pandoc's JSON AST,
+# the distinct formulas are rendered in one batch (MathJax, or latex +
+# dvisvgm) and each Math node becomes an <img> holding the SVG, sized in ex
+# so it follows the surrounding font. Any failure leaves the formula as TeX
+# source, with a warning.
+
+MATH_ENGINES = ("mathjax", "latex", "none")
+MATH_DEFAULT_ENGINE = "mathjax"
+MATH_TIMEOUT = 120
+
+MathItem = tuple[str, bool]  # (TeX source, display)
+
+
+class MathError(Exception):
+    """Why an engine could not render the formulas."""
+
+
+def _warn_bad_formula(tex: str, reason: str) -> None:
+    print(f"Warning: formula left as TeX source ({reason}): {tex.strip()}", file=sys.stderr)
+
+
+def _walk_math(node, fn):
+    """Return *node* with every pandoc Math element replaced by fn(element)."""
+    if isinstance(node, dict):
+        if node.get("t") == "Math":
+            return fn(node)
+        return {key: _walk_math(value, fn) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_walk_math(value, fn) for value in node]
+    return node
+
+
+def _math_item(node: dict) -> MathItem:
+    kind, tex = node["c"]
+    return tex, kind["t"] == "DisplayMath"
+
+
+def collect_math(ast) -> list[MathItem]:
+    """The distinct formulas of a pandoc JSON AST, in document order."""
+    found: dict[MathItem, None] = {}
+
+    def visit(node):
+        found.setdefault(_math_item(node), None)
+        return node
+
+    _walk_math(ast, visit)
+    return list(found)
+
+
+def math_source_html(tex: str, display: bool) -> str:
+    code = f'<code class="math-source">{html.escape(tex.strip())}</code>'
+    return f'<span class="math display">{code}</span>' if display else code
+
+
+def math_img_html(svg: str, tex: str, display: bool,
+                  width_ex: float, height_ex: float, depth_ex: float) -> str:
+    data = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    img = (f'<img class="math" src="data:image/svg+xml;base64,{data}" '
+           f'alt="{html.escape(tex.strip())}" '
+           f'style="width:{width_ex:.3f}ex;height:{height_ex:.3f}ex;'
+           f'vertical-align:{-depth_ex:.3f}ex">')
+    return f'<span class="math display">{img}</span>' if display else img
+
+
+def replace_math(ast, rendered: dict[MathItem, str | None]):
+    """Return *ast* with each Math element replaced by raw HTML: its
+    rendering, or its TeX source when it has none."""
+    def swap(node):
+        item = _math_item(node)
+        snippet = rendered.get(item) or math_source_html(*item)
+        return {"t": "RawInline", "c": ["html", snippet]}
+
+    return _walk_math(ast, swap)
 
 
 def preprocess_horizontal_rules(text: str) -> str:
