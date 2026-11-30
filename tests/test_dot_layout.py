@@ -162,3 +162,53 @@ def test_real_default_rendering_unchanged():
     direct = subprocess.run(["dot", "-Gdpi=150", "-Tpng"], input=CHAIN.encode(),
                             capture_output=True, check=True).stdout
     assert cli.layout_dot(CHAIN, DotOptions(), 150) == direct
+
+
+def test_dot_block_regex_with_and_without_options():
+    m = cli.DOT_BLOCK_RE.search("```dot rankdir=TB auto=yes\ndigraph{a}\n```")
+    assert m.group(1) == "rankdir=TB auto=yes" and m.group(2) == "digraph{a}"
+    m = cli.DOT_BLOCK_RE.search("```dot\ndigraph{a}\n```")
+    assert m.group(1) is None and m.group(2) == "digraph{a}"
+    assert cli.DOT_BLOCK_RE.search("```dotty\nx\n```") is None
+
+
+def test_fallback_drops_block_options():
+    out = cli.preprocess_dot_blocks("```dot rankdir=TB\ndigraph{a}\n```", False, 150)
+    assert out == "```dot\ndigraph{a}\n```"
+
+
+def test_block_options_override_cli(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "layout_dot", lambda src, opts, dpi: seen.append(opts) or fake_png(1, 1))
+    cli.preprocess_dot_blocks("```dot engine=fdp auto=no\ndigraph{a}\n```", True, 150,
+                              DotOptions(engine="neato", attrs={"rankdir": "LR"}, auto=True))
+    assert seen == [DotOptions(engine="fdp", attrs={"rankdir": "LR"}, auto=False)]
+
+
+def test_tree_blocks_use_cli_options(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "layout_dot", lambda src, opts, dpi: seen.append(opts) or fake_png(1, 1))
+    tree = "```\nproject/\n├── src/\n│   ├── main.c\n│   └── utils.c\n└── Makefile\n```"
+    out = cli.preprocess_tree_blocks(tree, True, 150, DotOptions(auto=True))
+    assert seen == [DotOptions(auto=True)] and "data:image/png;base64," in out
+
+
+def test_cli_dot_options():
+    args = cli.build_parser().parse_args(
+        ["--dot-engine", "neato", "--dot-attr", "rankdir=LR", "--dot-attr", "nodesep=0.3",
+         "--dot-rankdir", "TB", "--dot-auto-layout", "in.md"])
+    assert cli.dot_options_from_args(args) == DotOptions(
+        engine="neato", attrs={"rankdir": "TB", "nodesep": "0.3"}, auto=True)
+
+
+def test_cli_dot_options_default():
+    args = cli.build_parser().parse_args(["in.md"])
+    assert cli.dot_options_from_args(args) == DotOptions()
+
+
+@pytest.mark.parametrize("argv", [["--dot-attr", "rankdir"], ["--dot-attr", "=x"],
+                                  ["--dot-engine", "bogus"]])
+def test_cli_dot_options_errors(argv):
+    with pytest.raises(SystemExit) as exc:
+        cli.build_parser().parse_args(argv + ["in.md"])
+    assert exc.value.code == 2

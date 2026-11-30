@@ -81,7 +81,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 DOT_BLOCK_RE = re.compile(
-    r"^```dot[ \t]*\n(.*?)\n```",
+    r"^```dot(?:[ \t]+([^\n]*?))?[ \t]*\n(.*?)\n```",
     re.MULTILINE | re.DOTALL,
 )
 
@@ -504,23 +504,27 @@ def layout_dot(dot_source: str, opts: DotOptions, dpi: int) -> bytes | None:
     return best if best_scale >= AUTO_MIN_GAIN * base_scale else base
 
 
-def preprocess_dot_blocks(text: str, use_dot: bool, dpi: int) -> str:
+def preprocess_dot_blocks(text: str, use_dot: bool, dpi: int,
+                          cli_opts: DotOptions | None = None) -> str:
     """Replace ```dot ... ``` blocks with rendered images or a fallback code block."""
+    cli_opts = cli_opts or DotOptions()
 
     def replace(m: re.Match) -> str:
-        dot_src = m.group(1)
+        info, dot_src = m.group(1), m.group(2)
         if use_dot:
-            uri = render_dot_to_png_datauri(dot_src, dpi=dpi)
-            if uri:
-                return f'<div class="dot-diagram"><img src="{uri}" alt="DOT diagram"/></div>'
-        # Fallback: keep as a fenced code block
+            png = layout_dot(dot_src, cli_opts.merge(parse_block_options(info)), dpi)
+            if png:
+                return f'<div class="dot-diagram"><img src="{png_datauri(png)}" alt="DOT diagram"/></div>'
+        # Fallback: keep as a fenced code block (block options dropped)
         return f"```dot\n{dot_src}\n```"
 
     return DOT_BLOCK_RE.sub(replace, text)
 
 
-def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int) -> str:
+def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
+                           cli_opts: DotOptions | None = None) -> str:
     """Replace fenced code blocks whose content looks like an ASCII tree with rendered images."""
+    cli_opts = cli_opts or DotOptions()
 
     def replace(m: re.Match) -> str:
         lang = m.group(1)
@@ -532,11 +536,11 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int) -> str:
         if not dot_src:
             return m.group(0)
         if use_dot:
-            uri = render_dot_to_png_datauri(dot_src, dpi=dpi)
-            if uri:
+            png = layout_dot(dot_src, cli_opts, dpi)
+            if png:
                 return (
                     f'<div class="dot-diagram">'
-                    f'<img src="{uri}" alt="Directory tree diagram"/>'
+                    f'<img src="{png_datauri(png)}" alt="Directory tree diagram"/>'
                     f"</div>"
                 )
         # Fallback: keep original code block
@@ -749,6 +753,7 @@ def convert(
     pdf_engine: str = "weasyprint",
     toc_depth: int = 3,
     page_numbers: bool = True,
+    dot_options: DotOptions | None = None,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -759,8 +764,8 @@ def convert(
 
     # Pre-process DOT blocks and ASCII trees before pandoc sees them (pandoc has
     # no notion of either; they must become images in the markdown source).
-    preprocessed = preprocess_dot_blocks(source, use_dot, dpi)
-    preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi)
+    preprocessed = preprocess_dot_blocks(source, use_dot, dpi, dot_options)
+    preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi, dot_options)
     # BEFORE pandoc, without touching the document: see
     # `preprocess_horizontal_rules` for the defect (a lone `---` read as a
     # YAML metadata block, which fails the conversion or silently SWALLOWS
@@ -906,7 +911,22 @@ def resolve_output(input_path: str, output: str | None) -> str:
     return output
 
 
-def main():
+def _dot_attr(text: str) -> tuple[str, str]:
+    key, sep, value = text.partition("=")
+    if not sep or not _DOT_KEY_RE.match(key):
+        raise argparse.ArgumentTypeError(f"expected KEY=VALUE, got '{text}'")
+    return key, value
+
+
+def dot_options_from_args(args: argparse.Namespace) -> DotOptions:
+    attrs = dict(args.dot_attr)
+    if args.dot_rankdir:
+        attrs["rankdir"] = args.dot_rankdir
+    return DotOptions(engine=args.dot_engine, attrs=attrs,
+                      auto=True if args.dot_auto_layout else None)
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="md2pdf",
         description="Convert a Markdown file to PDF via pandoc, with a linked "
@@ -956,9 +976,31 @@ def main():
         help="Deepest heading level included in the table of contents (default: 3)",
     )
     parser.add_argument(
+        "--dot-engine", choices=DOT_ENGINES, default=None,
+        help="Graphviz layout engine for diagrams (default: dot)",
+    )
+    parser.add_argument(
+        "--dot-attr", action="append", default=[], type=_dot_attr, metavar="KEY=VALUE",
+        help="Graph attribute forced on every diagram, e.g. nodesep=0.3 "
+             "(repeatable; a block's own options win)",
+    )
+    parser.add_argument(
+        "--dot-rankdir", choices=("TB", "LR", "BT", "RL"),
+        help="Shortcut for --dot-attr rankdir=...",
+    )
+    parser.add_argument(
+        "--dot-auto-layout", action="store_true",
+        help="Re-lay out diagrams too wide for the page (flipped rankdir, "
+             "unflatten) and keep the one shown largest",
+    )
+    parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
 
     if not pandoc_available():
         sys.exit(
@@ -1018,6 +1060,7 @@ def main():
                 pdf_engine=pdf_engine,
                 toc_depth=args.toc_depth,
                 page_numbers=not args.no_page_numbers,
+                dot_options=dot_options_from_args(args),
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)
