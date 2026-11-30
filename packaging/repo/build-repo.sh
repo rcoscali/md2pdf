@@ -65,4 +65,22 @@ cp "${rpms[@]}" "$out/rpm/"
   "${sign[@]}" --armor --detach-sign --output repodata/repomd.xml.asc repodata/repomd.xml
 )
 
+# GitHub Pages has no directory listing: write one per repository directory
+listing() {
+  local dir="$1" name="$2" entry
+  {
+    printf '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>md2pdf %s</title></head>\n' "$name"
+    printf '<body><h1>md2pdf %s</h1>\n<ul>\n<li><a href="../">../</a></li>\n' "$name"
+    for entry in "$dir"/*; do
+      entry="$(basename "$entry")"
+      [ "$entry" = index.html ] && continue
+      [ -d "$dir/$entry" ] && entry="$entry/"
+      printf '<li><a href="%s">%s</a></li>\n' "$entry" "$entry"
+    done
+    printf '</ul></body></html>\n'
+  } > "$dir/index.html"
+}
+listing "$out/apt" apt
+listing "$out/rpm" rpm
+
 echo "repositories built in $out for $base"
