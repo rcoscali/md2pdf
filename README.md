@@ -18,6 +18,8 @@ library.
   (`MD2PDF_VENV` to relocate it); `--pdf-engine` selects another engine.
 - ` ```dot ` blocks and ASCII trees rendered as images with graphviz
   (`--dpi`, `--no-dot`, layout options).
+- Mermaid diagrams (` ```mermaid ` blocks) rendered with a pinned mermaid-cli
+  (`--no-mermaid`, `--mermaid-theme`).
 - Several inputs into one output directory; missing directories are created.
 - Lone `---` rules are no longer read by pandoc as YAML metadata.
 
@@ -27,6 +29,8 @@ library.
 - Python ≥ 3.10.
 - pandoc (required).
 - graphviz `dot` (optional: without it, diagrams and trees stay as code blocks).
+- Node.js ≥ 18.19 and npm (optional: without them, Mermaid blocks stay as
+  code). mermaid-cli is installed once, on first use, with network access.
 - Network access once, the first time WeasyPrint is installed in its venv.
 - WeasyPrint's system libraries; on Debian/Ubuntu:
   `sudo apt install libpango-1.0-0 libpangoft2-1.0-0`.
@@ -170,6 +174,8 @@ others, and the exit status is 1 if any failed.
 | `--dot-attr KEY=VALUE` | | Graph attribute forced on every diagram (repeatable) |
 | `--dot-rankdir DIR` | | `TB`, `LR`, `BT` or `RL`; shortcut for `--dot-attr rankdir=DIR` |
 | `--dot-auto-layout` | off | Re-lay out diagrams too large for the page |
+| `--no-mermaid` | off | Keep Mermaid blocks as code |
+| `--mermaid-theme NAME` | | `default`, `forest`, `dark` or `neutral` for every Mermaid diagram |
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
 | `--toc-depth N` | 3 | Depth of the table of contents |
@@ -220,6 +226,32 @@ and would be shrunk, md2pdf also renders it with the opposite direction
 `unflatten`, and with both. These variants are tried with the `dot` engine
 only; other engines keep their layout. It keeps the version shown largest on
 the page, if it is at least 10% larger than the original.
+
+## Mermaid diagrams
+
+Fenced blocks tagged `mermaid` are rendered to PNG:
+
+    ```mermaid
+    graph TD
+      Start --> Done
+    ```
+
+The first document with a Mermaid block installs mermaid-cli 11.17.1 with
+npm in `${XDG_DATA_HOME:-~/.local/share}/md2pdf/mermaid-cli-11.17.1/`
+(about 480 MB, once). md2pdf uses the first of `google-chrome`,
+`google-chrome-stable`, `chromium` and `chromium-browser` found on the
+`PATH`; without one, puppeteer downloads its own Chromium (about 170 MB, in
+`~/.cache/puppeteer`), which needs the usual Chrome system libraries.
+
+`theme=` on the opening line sets a block's theme, and `--mermaid-theme`
+sets it for every block; the block wins. Themes are `default`, `forest`,
+`dark` and `neutral`. A `%%{init: {...}}%%` directive written in the diagram
+wins over both, as in Mermaid itself.
+
+Without npm, with `--no-mermaid`, or when a diagram cannot be rendered (no
+network for the install, syntax error, timeout), the block stays as code and
+md2pdf prints one warning with the reason. The conversion itself never fails
+because of Mermaid.
 
 ## Why a pinned WeasyPrint
 

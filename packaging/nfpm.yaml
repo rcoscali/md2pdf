@@ -13,8 +13,9 @@ description: |-
   Markdown to PDF through pandoc and a pinned WeasyPrint.
   md2pdf produces a linked table of contents, working internal links and
   "page N / total" footers, and renders dot blocks and ASCII directory trees
-  as diagrams with graphviz. WeasyPrint 67.0 is installed on first use in a
-  per-user venv under ~/.local/share/md2pdf.
+  with graphviz, and mermaid blocks with a mermaid-cli installed by npm on
+  first use. WeasyPrint 67.0 is installed on first use in a per-user venv
+  under ~/.local/share/md2pdf.
 
 contents:
   - src: src/md2pdf/cli.py
@@ -42,6 +43,7 @@ overrides:
       - python3-venv
     recommends:
       - graphviz
+      - npm
       - libpango-1.0-0
       - libpangoft2-1.0-0
   rpm:
@@ -50,4 +52,5 @@ overrides:
       - pandoc
     recommends:
       - graphviz
+      - npm
       - pango

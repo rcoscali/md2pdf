@@ -11,6 +11,9 @@ uses [Semantic Versioning](https://semver.org/).
 - Diagram layout control: `--dot-engine`, `--dot-attr`, `--dot-rankdir`,
   per-block options on the ` ```dot ` line, and an opt-in
   `--dot-auto-layout` that re-lays out diagrams too large for the page.
+- Mermaid diagrams: ` ```mermaid ` blocks are rendered with a pinned
+  mermaid-cli (11.17.1) installed with npm on first use; `--no-mermaid`,
+  `--mermaid-theme` and a per-block `theme=`.
 - Diagrams taller than the page are scaled down instead of being clipped.
 - The first line of code blocks is no longer indented by the inline code
   padding.
