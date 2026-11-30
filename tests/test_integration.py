@@ -118,7 +118,8 @@ def test_dark_style_converts_without_weasyprint_warnings(tmp_path):
 
 
 MATH_DOC = ("# Math\n\nInline $\\frac{a}{b}$ text.\n\n"
-            "$$\\sum_{n=1}^{\\infty} \\frac{1}{n^2}$$\n")
+            "$$\\sum_{n=1}^{\\infty} \\frac{1}{n^2}$$\n\n"
+            "$$E = mc^2 \\tag{1}$$\n")
 
 
 def _convert_math(tmp_path, *options):
@@ -138,7 +139,7 @@ def test_mathjax_renders_formulas(tmp_path):
     res, text = _convert_math(tmp_path)
     assert "WARNING" not in res.stderr.upper(), res.stderr
     assert "Inline" in text
-    assert "\\frac" not in text and "\\sum" not in text
+    assert "\\frac" not in text and "\\sum" not in text and "\\tag" not in text
 
 
 @pytest.mark.skipif(not (shutil.which("latex") and shutil.which("dvisvgm")),
@@ -146,7 +147,7 @@ def test_mathjax_renders_formulas(tmp_path):
 def test_latex_renders_formulas(tmp_path):
     res, text = _convert_math(tmp_path, "--math", "latex")
     assert "WARNING" not in res.stderr.upper(), res.stderr
-    assert "\\frac" not in text and "\\sum" not in text
+    assert "\\frac" not in text and "\\sum" not in text and "\\tag" not in text
 
 
 def test_math_none_keeps_the_tex_source(tmp_path):

@@ -102,18 +102,46 @@ def write_mathjax_package(root, version=cli.MATHJAX_VERSION):
     pkg.write_text(json.dumps({"name": "mathjax-full", "version": version}))
 
 
-def test_mathjax_img_takes_a_tagged_formula_width_from_the_viewbox():
-    svg = ('<svg style="vertical-align: -0.566ex;" xmlns="http://www.w3.org/2000/svg" '
-           'width="100%" height="2.262ex" role="img" focusable="false" '
-           'viewBox="0 -750 4420 1000"></svg>')
-    assert 'style="width:10.000ex;height:2.262ex;vertical-align:-0.566ex"' in cli._mathjax_img(
-        svg, "x \\tag{1}", True)
-
-
-def test_mathjax_img_takes_a_tagged_formula_width_from_min_width():
+def test_mathjax_img_without_an_ex_width_is_none():
     svg = ('<svg style="vertical-align: -0.566ex; min-width: 10.697ex;" '
-           'xmlns="http://www.w3.org/2000/svg" width="100%" height="2.262ex"></svg>')
-    assert "width:10.697ex;height:2.262ex" in cli._mathjax_img(svg, "x", True)
+           'xmlns="http://www.w3.org/2000/svg" width="100%" height="2.262ex" '
+           'viewBox="0 -750 4420 1000"></svg>')
+    assert cli._mathjax_img(svg, "x \\tag{1}", True) is None
+
+
+@pytest.mark.parametrize("tex, expected", [
+    ("x \\tag{1}", ("x ", "(1)")),
+    ("x \\tag*{A}", ("x ", "A")),
+    ("x \\tag{ 2a }", ("x ", "(2a)")),
+    ("x \\tag{1} \\tag{2}", ("x \\tag{1} \\tag{2}", None)),
+    ("x \\tag{$a$}", ("x \\tag{$a$}", None)),
+    ("x", ("x", None)),
+])
+def test_split_tag(tex, expected):
+    assert cli._split_tag(tex) == expected
+
+
+def test_render_math_gives_the_engine_the_body_and_inserts_the_tag(monkeypatch):
+    seen = []
+
+    def mathjax(items):
+        seen.append(items)
+        return {item: f'<span class="math display"><img>{item[0]}</span>' for item in items}
+
+    monkeypatch.setattr(cli, "render_mathjax", mathjax)
+    tagged, same_body, plain = ("E \\tag{1}", True), ("E \\tag*{A}", True), ("y", False)
+    rendered = cli.render_math([tagged, same_body, plain], "mathjax")
+    assert seen == [[("E ", True), ("y", False)]]
+    assert rendered[tagged] == ('<span class="math display"><img>E <span class="math-tag">(1)'
+                                '</span></span>')
+    assert '<span class="math-tag">A</span></span>' in rendered[same_body]
+    assert rendered[plain] == '<span class="math display"><img>y</span>'
+
+
+def test_render_math_tagged_formula_rejected_stays_none(monkeypatch):
+    monkeypatch.setattr(cli, "render_mathjax", lambda items: {items[0]: None})
+    item = ("E \\tag{1}", True)
+    assert cli.render_math([item], "mathjax") == {item: None}
 
 
 def test_pinned_mathjax_already_installed_skips_npm(monkeypatch, data_home):

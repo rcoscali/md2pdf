@@ -314,6 +314,8 @@ $$\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}$$
   formula LaTeX rejects is rendered with MathJax.
 - `--math none`: formulas are kept as TeX source in a code font.
 
+`\tag{…}` on a display formula is shown as a right-aligned label.
+
 A formula that cannot be rendered (TeX error, missing Node.js) stays as TeX
 source and md2pdf prints a warning; the conversion itself never fails
 because of math. A literal dollar next to a digit or a word can be read as a

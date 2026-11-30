@@ -224,7 +224,8 @@ th { background: #eee; }
 img { max-width: 100%; height: auto; }
 .dot-diagram { text-align: center; margin: 16px 0; }
 .dot-diagram img { max-height: 257mm; }
-span.math.display { display: block; text-align: center; margin: 0.6em 0; }
+span.math.display { display: block; position: relative; text-align: center; margin: 0.6em 0; }
+span.math-tag { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
 code.math-source { white-space: pre-wrap; }
 nav#TOC, nav[role="doc-toc"] {
   border: 1px solid #ddd;
@@ -1175,21 +1176,9 @@ def _mathjax_img(svg: str, tex: str, display: bool) -> str | None:
     root = svg[:svg.find(">") + 1]
     width = re.search(r'\bwidth="([\d.]+)ex"', root)
     height = re.search(r'\bheight="([\d.]+)ex"', root)
-    if not height:
+    if not (width and height):
         return None
-    if width:
-        width_ex = float(width[1])
-    else:
-        # A tagged display formula is width="100%": MathJax then gives its
-        # real width as a min-width style, or as the viewBox (1ex = 442 units).
-        floor = re.search(r"min-width:\s*([\d.]+)ex", root)
-        box = re.search(r'\bviewBox="\s*\S+\s+\S+\s+([\d.]+)\s+[\d.]+\s*"', root)
-        if floor:
-            width_ex = float(floor[1])
-        elif box:
-            width_ex = float(box[1]) / 442
-        else:
-            return None
+    width_ex = float(width[1])
     align = re.search(r"vertical-align:\s*(-?[\d.]+)ex", root)
     depth = -float(align[1]) if align else 0.0
     return math_img_html(svg, tex, display, width_ex, float(height[1]), depth)
@@ -1362,7 +1351,45 @@ def render_latex(items: list[MathItem]) -> dict[MathItem, str | None]:
     return rendered
 
 
+_TAG_RE = re.compile(r"\\tag(\*?)\s*\{([^{}$\\]*)\}")
+
+
+def _split_tag(tex: str) -> tuple[str, str | None]:
+    """Split a single \\tag{…} off *tex*: (body, label), or (tex, None)."""
+    found = _TAG_RE.findall(tex)
+    if len(found) != 1:
+        return tex, None
+    star, text = found[0]
+    text = text.strip()
+    return _TAG_RE.sub("", tex), text if star else f"({text})"
+
+
+def _with_tag(snippet: str, label: str) -> str:
+    """Insert the tag label before the closing </span> of a display wrapper."""
+    end = snippet.rfind("</span>")
+    tag = f'<span class="math-tag">{html.escape(label)}</span>'
+    return snippet[:end] + tag + snippet[end:]
+
+
 def render_math(items: list[MathItem], engine: str) -> dict[MathItem, str | None]:
+    """Render formulas with *engine*; tags of display formulas are added here."""
+    bodies: dict[MathItem, tuple[MathItem, str | None]] = {}
+    for item in items:
+        tex, display = item
+        body, label = _split_tag(tex) if display else (tex, None)
+        bodies[item] = ((body, display), label) if label else (item, None)
+    unique = list(dict.fromkeys(body for body, _ in bodies.values()))
+    rendered = _render_math_items(unique, engine)
+    result = {}
+    for item, (body, label) in bodies.items():
+        if body not in rendered:
+            continue
+        snippet = rendered[body]
+        result[item] = _with_tag(snippet, label) if label and snippet else snippet
+    return result
+
+
+def _render_math_items(items: list[MathItem], engine: str) -> dict[MathItem, str | None]:
     """Render formulas with *engine*, falling back latex → MathJax → TeX source."""
     if engine == "none" or not items:
         return {}
