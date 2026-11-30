@@ -1,0 +1,17 @@
+name: setup-nfpm
+description: Install the pinned nfpm that builds the deb and rpm packages.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NFPM_VERSION: "2.49.0"
+        NFPM_SHA256: "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
+      run: |
+        dir="$RUNNER_TEMP/nfpm"
+        tarball="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+        mkdir -p "$dir"
+        curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/${tarball}" -o "$dir/$tarball"
+        echo "${NFPM_SHA256}  $dir/$tarball" | sha256sum -c -
+        tar -xzf "$dir/$tarball" -C "$dir" nfpm
+        echo "$dir" >> "$GITHUB_PATH"

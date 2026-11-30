@@ -24,10 +24,12 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$v" || { echo "tag $GITHUB_REF_NAME != v$v"; exit 1; }
       - run: uv run --extra test pytest -v
       - run: uv build
+      - uses: ./.github/actions/setup-nfpm
+      - run: packaging/build-packages.sh dist
       - name: Single file and checksums
         run: |
           install -m 0755 src/md2pdf/cli.py dist/md2pdf
-          cd dist && sha256sum md2pdf *.whl *.tar.gz > SHA256SUMS && cat SHA256SUMS
+          cd dist && sha256sum md2pdf *.whl *.tar.gz *.deb *.rpm > SHA256SUMS && cat SHA256SUMS
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="${GITHUB_REF_NAME#v}" '/^## \[/{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md
