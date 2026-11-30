@@ -34,6 +34,23 @@ library.
 
 ## Install
 
+From the signed package repository (Debian/Ubuntu, Fedora/RHEL 10), which
+tracks every release:
+
+```sh
+# Debian, Ubuntu
+sudo install -d /etc/apt/keyrings
+sudo curl -fsSL https://rcoscali.github.io/md2pdf/md2pdf.asc -o /etc/apt/keyrings/md2pdf.asc
+echo "deb [signed-by=/etc/apt/keyrings/md2pdf.asc] https://rcoscali.github.io/md2pdf/apt ./" \
+  | sudo tee /etc/apt/sources.list.d/md2pdf.list
+sudo apt update && sudo apt install md2pdf
+# Fedora, RHEL/Rocky/Alma 10 (enable EPEL first for pandoc)
+sudo curl -fsSL https://rcoscali.github.io/md2pdf/rpm/md2pdf.repo -o /etc/yum.repos.d/md2pdf.repo
+sudo dnf install md2pdf
+```
+
+Repository key fingerprint: `4A6E 4096 F9BE 0B04 0883 D408 F8BE DAAC 9AB6 67D2`.
+
 With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
 
 ```sh
@@ -155,6 +172,10 @@ The integration test needs pandoc and installs WeasyPrint on its first run.
 `packaging/build-packages.sh [OUTDIR]` builds the deb and rpm packages with
 [nfpm](https://nfpm.goreleaser.com); `packaging/smoke-test.sh` installs one in
 a Debian or Fedora container and converts a sample.
+`packaging/repo/build-repo.sh PKG_DIR OUT_DIR` builds the signed apt and dnf
+repositories from packages (key in `MD2PDF_REPO_KEY`, base URL in
+`MD2PDF_REPO_URL`); `packaging/repo/check-repo.sh` installs from them in
+containers.
 The tool lives in `src/md2pdf/cli.py`; that file is also published as-is as
 the single-file `md2pdf` release asset.
 
@@ -169,8 +190,16 @@ the single-file `md2pdf` release asset.
    ```
 
 The release workflow checks that the tag matches `__version__`, runs the
-tests, and publishes the single file, the wheel, the sdist, the deb and rpm packages
-and `SHA256SUMS`.
+tests, publishes the single file, the wheel, the sdist, the deb and rpm
+packages and `SHA256SUMS`, then starts the `repo` workflow, which rebuilds
+the apt and dnf repositories from all releases, signs them with the
+repository key (secret `MD2PDF_REPO_SIGNING_KEY`) and deploys them to GitHub
+Pages. Rebuild them by hand with `gh workflow run repo.yml`.
+
+To serve the repositories from a custom domain: point a DNS CNAME to
+`rcoscali.github.io`, set the domain in the Pages settings, set the
+repository variable `MD2PDF_REPO_URL` (e.g. `https://packages.example.org`),
+run `gh workflow run repo.yml`, and update the URLs above.
 
 ## License
 

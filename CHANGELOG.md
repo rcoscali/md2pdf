@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Signed apt and dnf repositories on GitHub Pages
+  (`https://rcoscali.github.io/md2pdf/`), rebuilt on every release.
+
 ## [1.0.1] - 2026-11-30
 
 - Debian (`.deb`) and RPM (`.rpm`) packages attached to each release, built
