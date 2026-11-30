@@ -8,6 +8,13 @@ from md2pdf import cli
 from md2pdf.cli import HighlightError
 
 
+@pytest.fixture(autouse=True)
+def reset_pandoc_version():
+    cli._pandoc_version.clear()
+    yield
+    cli._pandoc_version.clear()
+
+
 def done(rc=0, out="", err=""):
     return subprocess.CompletedProcess([], rc, out, err)
 
@@ -240,6 +247,10 @@ def capture_pandoc(monkeypatch, css="code span.kw { color: #007020; }\n"):
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(cli, "highlight_css", fake_css)
+    monkeypatch.setattr(
+        cli, "pandoc_highlight_args",
+        lambda style: ["--no-highlight"] if style is None
+        else [f"--highlight-style={style}"])
     monkeypatch.setattr(cli, "pdf_engine_available", lambda engine: True)
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     return seen
@@ -319,3 +330,37 @@ def test_main_passes_highlight_options(monkeypatch, tmp_path):
         assert not exc.code
     assert seen["use_highlight"] is False
     assert seen["highlight_style"] == "kate"
+
+
+# --- pandoc_highlight_args ---
+
+@pytest.mark.parametrize("version, on, off", [
+    ("pandoc 3.1.3", ["--highlight-style=tango"], ["--no-highlight"]),
+    ("pandoc 3.8", ["--syntax-highlighting=tango"], ["--syntax-highlighting=none"]),
+    ("pandoc 3.9.0.1", ["--syntax-highlighting=tango"], ["--syntax-highlighting=none"]),
+    ("pandoc.exe 4.0", ["--syntax-highlighting=tango"], ["--syntax-highlighting=none"]),
+])
+def test_highlight_args_follow_the_pandoc_version(monkeypatch, version, on, off):
+    fake_pandoc(monkeypatch, done(out=version + "\nFeatures: +server\n"))
+    assert cli.pandoc_highlight_args("tango") == on
+    assert cli.pandoc_highlight_args(None) == off
+
+
+@pytest.mark.parametrize("result", [
+    OSError("no pandoc"),
+    subprocess.TimeoutExpired("pandoc", 30),
+    done(rc=1, out="pandoc 3.9\n"),
+    done(out="garbage\n"),
+    done(out=""),
+])
+def test_highlight_args_fall_back_to_the_old_flags(monkeypatch, result):
+    fake_pandoc(monkeypatch, result)
+    assert cli.pandoc_highlight_args("tango") == ["--highlight-style=tango"]
+    assert cli.pandoc_highlight_args(None) == ["--no-highlight"]
+
+
+def test_pandoc_version_is_queried_once(monkeypatch):
+    calls = fake_pandoc(monkeypatch, done(out="pandoc 3.8\n"))
+    cli.pandoc_highlight_args("tango")
+    cli.pandoc_highlight_args(None)
+    assert calls == [["pandoc", "--version"]]

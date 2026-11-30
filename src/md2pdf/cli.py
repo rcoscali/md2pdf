@@ -796,6 +796,31 @@ HIGHLIGHT_STYLES = ("pygments", "tango", "espresso", "zenburn", "kate",
                     "monochrome", "breezedark", "haddock")
 HIGHLIGHT_DEFAULT_STYLE = "pygments"
 HIGHLIGHT_TIMEOUT = 30
+HIGHLIGHT_NEW_FLAG_VERSION = (3, 8)  # first pandoc with --syntax-highlighting
+
+_pandoc_version: list = []  # [version tuple or None], read once per process
+
+
+def _read_pandoc_version() -> tuple | None:
+    try:
+        proc = subprocess.run(["pandoc", "--version"], capture_output=True,
+                              text=True, timeout=HIGHLIGHT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    m = re.match(r"\S+\s+(\d+(?:\.\d+)*)", (proc.stdout or "").strip())
+    return tuple(int(n) for n in m.group(1).split(".")) if m else None
+
+
+def pandoc_highlight_args(style: str | None) -> list[str]:
+    """pandoc flags for the style (None = highlighting off), by pandoc version."""
+    if not _pandoc_version:
+        _pandoc_version.append(_read_pandoc_version())
+    version = _pandoc_version[0]
+    if version is not None and version[:2] >= HIGHLIGHT_NEW_FLAG_VERSION:
+        return [f"--syntax-highlighting={style or 'none'}"]
+    return ["--no-highlight"] if style is None else [f"--highlight-style={style}"]
 
 HIGHLIGHT_TOKEN_CLASSES = {
     "Alert": "al", "Annotation": "an", "Attribute": "at", "BaseN": "bn",
@@ -1273,7 +1298,7 @@ def convert(
             f"--css={css_tmp_path}",
             f"--pdf-engine={pdf_engine}",
             "--metadata", f"title={title}",
-            f"--highlight-style={highlight_style}" if use_highlight else "--no-highlight",
+            *pandoc_highlight_args(highlight_style if use_highlight else None),
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=md_dir)
         if result.returncode != 0:
