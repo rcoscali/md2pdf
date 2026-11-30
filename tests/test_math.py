@@ -282,3 +282,136 @@ def test_render_latex_real_batch(capsys):
     err = capsys.readouterr().err
     assert "Warning: formula left as TeX source (LaTeX error): \\undefinedmacro x" in err
     assert "Warning: formula left as TeX source (unbalanced braces): \\frac{a}{" in err
+
+
+# --- Engine chain, convert() and CLI wiring ---
+
+def test_render_math_none_renders_nothing(monkeypatch):
+    monkeypatch.setattr(cli, "render_mathjax", lambda items: pytest.fail("MathJax called"))
+    assert cli.render_math([("a", False)], "none") == {}
+
+
+def test_render_math_latex_falls_back_to_mathjax(monkeypatch, capsys):
+    def no_latex(items):
+        raise cli.MathError("'latex' not found")
+    monkeypatch.setattr(cli, "render_latex", no_latex)
+    monkeypatch.setattr(cli, "render_mathjax", lambda items: {items[0]: "<img>"})
+    assert cli.render_math([("a", False)], "latex") == {("a", False): "<img>"}
+    assert ("Warning: LaTeX math rendering unavailable ('latex' not found), using MathJax"
+            in capsys.readouterr().err)
+
+
+def test_render_math_mathjax_failure_leaves_tex_source(monkeypatch, capsys):
+    def no_node(items):
+        raise cli.MathError("npm not found")
+    monkeypatch.setattr(cli, "render_mathjax", no_node)
+    assert cli.render_math([("a", False)], "mathjax") == {}
+    assert capsys.readouterr().err.count("Warning: math left as TeX source: npm not found") == 1
+
+
+def test_render_math_latex_success_skips_mathjax(monkeypatch):
+    monkeypatch.setattr(cli, "render_latex", lambda items: {items[0]: "<img L>"})
+    monkeypatch.setattr(cli, "render_mathjax", lambda items: pytest.fail("MathJax called"))
+    assert cli.render_math([("a", False)], "latex") == {("a", False): "<img L>"}
+
+
+def capture_math_pandoc(monkeypatch):
+    """Run convert() with real pandoc for the JSON step and a recorded final call."""
+    real_run = subprocess.run
+    seen = {"engines": []}
+
+    def run(cmd, **kw):
+        if cmd[0] == "pandoc" and "-t" in cmd:
+            seen["json_cmd"] = cmd
+            return real_run(cmd, **kw)
+        seen["cmd"] = cmd
+        if "-f" in cmd:
+            with open(cmd[1], encoding="utf-8") as f:
+                seen["ast"] = json.load(f)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def fake_render(items, engine):
+        seen["engines"].append(engine)
+        return {item: f"<img {item[0]}>" for item in items}
+
+    monkeypatch.setattr(cli, "render_math", fake_render)
+    monkeypatch.setattr(cli, "highlight_css", lambda style: "")
+    monkeypatch.setattr(cli, "pandoc_highlight_args", lambda style: [])
+    monkeypatch.setattr(cli, "pdf_engine_available", lambda engine: True)
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    return seen
+
+
+def convert_md(tmp_path, text, **kw):
+    md = tmp_path / "doc.md"
+    md.write_text(text, encoding="utf-8")
+    ok = cli.convert(str(md), str(tmp_path / "doc.pdf"), use_dot=False, use_mermaid=False, **kw)
+    return ok, md
+
+
+@needs_pandoc
+def test_convert_renders_math_through_the_json_ast(monkeypatch, tmp_path):
+    seen = capture_math_pandoc(monkeypatch)
+    ok, md = convert_md(tmp_path, "# T\n\nSee $x^2$.\n")
+    assert ok
+    assert seen["engines"] == ["mathjax"]
+    assert seen["json_cmd"][-2:] == ["-t", "json"]
+    assert seen["cmd"][2:4] == ["-f", "json"]
+    assert seen["cmd"][1].endswith(".json")
+    assert '"<img x^2>"' in json.dumps(seen["ast"])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["doc.md"]  # temp files removed
+
+
+@needs_pandoc
+def test_convert_passes_the_chosen_engine(monkeypatch, tmp_path):
+    seen = capture_math_pandoc(monkeypatch)
+    assert convert_md(tmp_path, "$x$\n", math_engine="latex")[0]
+    assert seen["engines"] == ["latex"]
+
+
+@needs_pandoc
+def test_convert_without_dollar_keeps_a_single_pandoc_call(monkeypatch, tmp_path):
+    seen = capture_math_pandoc(monkeypatch)
+    assert convert_md(tmp_path, "# T\n\nNo math.\n")[0]
+    assert "json_cmd" not in seen and seen["engines"] == []
+    assert seen["cmd"][1].endswith(".md") and "-f" not in seen["cmd"]
+
+
+@needs_pandoc
+def test_convert_with_dollar_but_no_formula_converts_the_markdown(monkeypatch, tmp_path):
+    seen = capture_math_pandoc(monkeypatch)
+    assert convert_md(tmp_path, "A price of 5 $.\n")[0]
+    assert seen["engines"] == []
+    assert seen["cmd"][1].endswith(".md")
+
+
+def test_math_ast_path_failure_warns_and_returns_none(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "pandoc: boom\n"))
+    assert cli.math_ast_path(str(tmp_path / "x.md"), str(tmp_path), "mathjax") is None
+    assert "Warning: math formulas not rendered: pandoc: boom" in capsys.readouterr().err
+
+
+def test_parser_math_default_and_choices(capsys):
+    assert cli.build_parser().parse_args(["in.md"]).math == "mathjax"
+    assert cli.build_parser().parse_args(["--math", "latex", "in.md"]).math == "latex"
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["--math", "katex", "in.md"])
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_main_passes_the_math_engine(monkeypatch, tmp_path):
+    md = tmp_path / "doc.md"
+    md.write_text("# T\n", encoding="utf-8")
+    seen = {}
+
+    def fake_convert(input_path, pdf, **kw):
+        seen.update(kw)
+        return True
+
+    monkeypatch.setattr(cli, "pandoc_available", lambda: True)
+    monkeypatch.setattr(cli, "convert", fake_convert)
+    monkeypatch.setattr(cli.sys, "argv", ["md2pdf", "--pdf-engine", "wkhtmltopdf",
+                                          "--math", "none", str(md), str(tmp_path / "o.pdf")])
+    cli.main()  # returns normally on success
+    assert seen["math_engine"] == "none"

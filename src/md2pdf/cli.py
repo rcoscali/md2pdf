@@ -42,6 +42,13 @@ language tag gets one guessed from strong clues (diff, xml, html, cmake,
 makefile, bash, cpp, c, javascript), or stays plain. --highlight-style picks
 one of pandoc's styles (HIGHLIGHT_STYLES); --no-highlight turns both off.
 
+Math formulas ($…$ and $$…$$) are rendered as images: --math mathjax (the
+default) uses a pinned MathJax (MATHJAX_VERSION) installed with npm in
+${XDG_DATA_HOME:-~/.local/share}/md2pdf/mathjax-<version>/ on first use;
+--math latex uses latex and dvisvgm and falls back to MathJax; --math none
+keeps the TeX source. A formula that cannot be rendered stays as TeX source,
+with a warning.
+
 Fenced code blocks containing an ASCII directory/hierarchy tree (lines with ├──, └──, │)
 are automatically detected and converted to a Graphviz tree diagram:
 
@@ -1314,6 +1321,54 @@ def render_latex(items: list[MathItem]) -> dict[MathItem, str | None]:
     return rendered
 
 
+def render_math(items: list[MathItem], engine: str) -> dict[MathItem, str | None]:
+    """Render formulas with *engine*, falling back latex → MathJax → TeX source."""
+    if engine == "none" or not items:
+        return {}
+    if engine == "latex":
+        try:
+            return render_latex(items)
+        except MathError as exc:
+            print(f"Warning: LaTeX math rendering unavailable ({exc}), using MathJax",
+                  file=sys.stderr)
+    try:
+        return render_mathjax(items)
+    except MathError as exc:
+        print(f"Warning: math left as TeX source: {exc}", file=sys.stderr)
+        return {}
+
+
+def math_ast_path(md_path: str, md_dir: str, engine: str) -> str | None:
+    """Write *md_path* as a pandoc JSON AST whose formulas are rendered and
+    return its path, or None to convert the markdown itself (no formula, or
+    a failure, reported as a warning)."""
+    def give_up(reason: str) -> None:
+        print(f"Warning: math formulas not rendered: {reason}", file=sys.stderr)
+
+    try:
+        result = subprocess.run(["pandoc", md_path, "-t", "json"], capture_output=True,
+                                text=True, cwd=md_dir, timeout=MATH_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return give_up(str(exc))
+    if result.returncode != 0:
+        return give_up(result.stderr.strip() or f"pandoc exited with {result.returncode}")
+    try:
+        ast = json.loads(result.stdout)
+    except ValueError:
+        return give_up("pandoc returned an invalid JSON AST")
+    items = collect_math(ast)
+    if not items:
+        return None
+    ast = replace_math(ast, render_math(items, engine))
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", dir=md_dir, delete=False,
+                                         encoding="utf-8") as f:
+            json.dump(ast, f)
+            return f.name
+    except OSError as exc:
+        return give_up(str(exc))
+
+
 def preprocess_horizontal_rules(text: str) -> str:
     """Rewrite `---` horizontal rules as `***`, except a leading YAML frontmatter.
 
@@ -1523,6 +1578,7 @@ def convert(
     mermaid_theme: str | None = None,
     use_highlight: bool = True,
     highlight_style: str = HIGHLIGHT_DEFAULT_STYLE,
+    math_engine: str = MATH_DEFAULT_ENGINE,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -1611,9 +1667,14 @@ def convert(
     # is made absolute first, since it is relative to the caller's cwd.
     output_path = os.path.abspath(output_path)
 
+    ast_path = None
     try:
+        # Formulas need pandoc's AST: rendered there, then converted from it.
+        if "$" in preprocessed:
+            ast_path = math_ast_path(md_tmp_path, md_dir, math_engine)
         cmd = [
-            "pandoc", md_tmp_path,
+            "pandoc", ast_path or md_tmp_path,
+            *(["-f", "json"] if ast_path else []),
             "-o", output_path,
             "--standalone",
             f"--template={template_tmp_path}",
@@ -1636,6 +1697,8 @@ def convert(
         os.unlink(md_tmp_path)
         os.unlink(css_tmp_path)
         os.unlink(template_tmp_path)
+        if ast_path:
+            os.unlink(ast_path)
 
 
 def is_dir_target(output: str) -> bool:
@@ -1716,8 +1779,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="md2pdf",
         description="Convert a Markdown file to PDF via pandoc, with a linked "
-                     "table of contents, rendered DOT and Mermaid diagrams and "
-                     "highlighted code.",
+                     "table of contents, rendered DOT and Mermaid diagrams, "
+                     "highlighted code and math formulas.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
         usage="%(prog)s [OPTIONS] input.md [output.pdf|output_dir]\n"
@@ -1798,6 +1861,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="No syntax highlighting, and no guessing of untagged blocks' language",
     )
     parser.add_argument(
+        "--math", choices=MATH_ENGINES, default=MATH_DEFAULT_ENGINE,
+        help="Renderer of $…$ and $$…$$ formulas (default: %(default)s): mathjax "
+             "(pinned, installed with npm on first use), latex (latex + dvisvgm, "
+             "falls back to mathjax) or none (TeX source)",
+    )
+    parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}",
     )
     return parser
@@ -1869,6 +1938,7 @@ def main():
                 mermaid_theme=args.mermaid_theme,
                 use_highlight=not args.no_highlight,
                 highlight_style=args.highlight_style,
+                math_engine=args.math,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)

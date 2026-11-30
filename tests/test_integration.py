@@ -115,3 +115,40 @@ def test_no_highlight_leaves_code_uncoloured(tmp_path):
 def test_dark_style_converts_without_weasyprint_warnings(tmp_path):
     res, _ = _convert_untagged_c(tmp_path, "--highlight-style", "breezedark")
     assert "WARNING" not in res.stderr.upper(), res.stderr
+
+
+MATH_DOC = ("# Math\n\nInline $\\frac{a}{b}$ text.\n\n"
+            "$$\\sum_{n=1}^{\\infty} \\frac{1}{n^2}$$\n")
+
+
+def _convert_math(tmp_path, *options):
+    md = tmp_path / "math.md"
+    md.write_text(MATH_DOC, encoding="utf-8")
+    out = tmp_path / "math.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    res = subprocess.run([sys.executable, "-m", "md2pdf", *options, str(md), str(out)],
+                         capture_output=True, text=True, env=env, timeout=900)
+    assert res.returncode == 0, res.stderr
+    text = "".join(p.extract_text() for p in pypdf.PdfReader(str(out)).pages)
+    return res, text
+
+
+@pytest.mark.skipif(shutil.which("npm") is None, reason="npm not installed")
+def test_mathjax_renders_formulas(tmp_path):
+    res, text = _convert_math(tmp_path)
+    assert "WARNING" not in res.stderr.upper(), res.stderr
+    assert "Inline" in text
+    assert "\\frac" not in text and "\\sum" not in text
+
+
+@pytest.mark.skipif(not (shutil.which("latex") and shutil.which("dvisvgm")),
+                    reason="latex/dvisvgm not installed")
+def test_latex_renders_formulas(tmp_path):
+    res, text = _convert_math(tmp_path, "--math", "latex")
+    assert "WARNING" not in res.stderr.upper(), res.stderr
+    assert "\\frac" not in text and "\\sum" not in text
+
+
+def test_math_none_keeps_the_tex_source(tmp_path):
+    res, text = _convert_math(tmp_path, "--math", "none")
+    assert "\\frac{a}{b}" in text
