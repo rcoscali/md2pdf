@@ -30,6 +30,13 @@ def fake_which(monkeypatch, found):
     monkeypatch.setattr(cli.shutil, "which", lambda name: found.get(name))
 
 
+@pytest.fixture(autouse=True)
+def reset_mmdc_cache():
+    cli._mmdc_resolved.clear()
+    yield
+    cli._mmdc_resolved.clear()
+
+
 @pytest.fixture
 def data_home(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
@@ -44,6 +51,8 @@ def mmdc_path(data_home):
 def installing_npm(data_home):
     """npm stub: `install` creates mmdc, `mmdc --version` prints the pin."""
     def handler(cmd, kw):
+        if cmd[0] == "node":
+            return done(out="v20.11.0\n")
         if cmd[1] == "install":
             exe = mmdc_path(data_home)
             exe.parent.mkdir(parents=True)
@@ -103,7 +112,7 @@ def test_pinned_mmdc_installs_without_browser_download(monkeypatch, data_home, c
     monkeypatch.setattr(cli.subprocess, "run", run)
     fake_which(monkeypatch, {"npm": "/usr/bin/npm", "google-chrome": "/usr/bin/google-chrome"})
     assert cli.pinned_mmdc() == str(mmdc_path(data_home))
-    cmd, kw = run.calls[0]
+    cmd, kw = run.calls[1]
     assert cmd == ["/usr/bin/npm", "install", "--prefix", cli.mermaid_dir(),
                    "--no-audit", "--no-fund", "--loglevel=error",
                    f"@mermaid-js/mermaid-cli@{VERSION}"]
@@ -117,11 +126,13 @@ def test_pinned_mmdc_lets_puppeteer_download_without_browser(monkeypatch, data_h
     monkeypatch.setattr(cli.subprocess, "run", run)
     fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
     cli.pinned_mmdc()
-    assert "PUPPETEER_SKIP_DOWNLOAD" not in run.calls[0][1]["env"]
+    assert "PUPPETEER_SKIP_DOWNLOAD" not in run.calls[1][1]["env"]
 
 
 def test_pinned_mmdc_npm_failure_raises_and_cleans(monkeypatch, data_home):
     def handler(cmd, kw):
+        if cmd[0] == "node":
+            return done(out="v20.11.0\n")
         os.makedirs(cli.mermaid_dir(), exist_ok=True)
         return done(rc=1, err="npm error code E404\nnpm error 404 Not Found\n")
     monkeypatch.setattr(cli.subprocess, "run", FakeRun(handler))
@@ -133,6 +144,8 @@ def test_pinned_mmdc_npm_failure_raises_and_cleans(monkeypatch, data_home):
 
 def test_pinned_mmdc_npm_timeout_raises(monkeypatch, data_home):
     def handler(cmd, kw):
+        if cmd[0] == "node":
+            return done(out="v20.11.0\n")
         raise subprocess.TimeoutExpired(cmd, kw["timeout"])
     monkeypatch.setattr(cli.subprocess, "run", FakeRun(handler))
     fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
@@ -142,6 +155,8 @@ def test_pinned_mmdc_npm_timeout_raises(monkeypatch, data_home):
 
 def test_pinned_mmdc_wrong_version_after_install_raises(monkeypatch, data_home):
     def handler(cmd, kw):
+        if cmd[0] == "node":
+            return done(out="v20.11.0\n")
         if cmd[1] == "install":
             exe = mmdc_path(data_home)
             exe.parent.mkdir(parents=True)
@@ -320,6 +335,8 @@ def test_render_failure_only_affects_that_block(monkeypatch, capsys):
 
 def test_pinned_mmdc_wrong_version_removes_install_dir(monkeypatch, data_home):
     def handler(cmd, kw):
+        if cmd[0] == "node":
+            return done(out="v20.11.0\n")
         if cmd[1] == "install":
             exe = mmdc_path(data_home)
             exe.parent.mkdir(parents=True)
@@ -335,6 +352,8 @@ def test_pinned_mmdc_wrong_version_removes_install_dir(monkeypatch, data_home):
 
 def test_pinned_mmdc_npm_oserror_raises_and_cleans(monkeypatch, data_home):
     def handler(cmd, kw):
+        if cmd[0] == "node":
+            return done(out="v20.11.0\n")
         os.makedirs(cli.mermaid_dir(), exist_ok=True)
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
     monkeypatch.setattr(cli.subprocess, "run", FakeRun(handler))
@@ -426,3 +445,52 @@ def test_convert_runs_mermaid_after_dot(monkeypatch, tmp_path):
         cli.convert(str(md), str(tmp_path / "o.pdf"), dpi=120,
                     use_mermaid=True, mermaid_theme="forest")
     assert order == ["dot", ("mermaid", True, 120, "forest")]
+
+
+# --- final-review fixes ---
+
+def test_flock_oserror_raises_mermaid_error(monkeypatch, data_home):
+    monkeypatch.setattr(cli.subprocess, "run", installing_npm(data_home))
+    fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
+
+    def boom(fd, op):
+        raise OSError(37, "No locks available")
+    monkeypatch.setattr(cli.fcntl, "flock", boom)
+    with pytest.raises(MermaidError, match="cannot install mermaid-cli"):
+        cli.pinned_mmdc()
+
+
+def test_failed_install_resolved_once_per_process(monkeypatch):
+    calls = stub_pipeline(monkeypatch, install=lambda: (_ for _ in ()).throw(MermaidError("boom")))
+    text = BLOCK.format(info="")
+    for _ in range(2):
+        assert cli.preprocess_mermaid_blocks(text, True, 150) == "```mermaid\ngraph TD\n  A --> B\n```"
+    assert calls["install"] == 1
+
+
+def test_old_node_raises_before_npm(monkeypatch, data_home):
+    def handler(cmd, kw):
+        if cmd[0] == "node":
+            return done(out="v12.22.9\n")
+        raise AssertionError(cmd)
+    run = FakeRun(handler)
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
+    with pytest.raises(MermaidError, match=r"Node.js >= 18.19 required \(found 12.22.9\)"):
+        cli.pinned_mmdc()
+    assert all(c[0][0] == "node" for c in run.calls)
+
+
+def test_missing_node_raises(monkeypatch, data_home):
+    def handler(cmd, kw):
+        raise FileNotFoundError(2, "No such file", cmd[0])
+    monkeypatch.setattr(cli.subprocess, "run", FakeRun(handler))
+    fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
+    with pytest.raises(MermaidError, match="Node.js >= 18.19 and npm are required"):
+        cli.pinned_mmdc()
+
+
+def test_supported_node_proceeds_to_install(monkeypatch, data_home):
+    monkeypatch.setattr(cli.subprocess, "run", installing_npm(data_home))
+    fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
+    assert cli.pinned_mmdc() == str(mmdc_path(data_home))

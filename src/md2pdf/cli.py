@@ -577,6 +577,7 @@ MERMAID_THEMES = ("default", "forest", "dark", "neutral")
 MERMAID_BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 MERMAID_RENDER_TIMEOUT = 60
 MERMAID_INSTALL_TIMEOUT = 600
+MERMAID_NODE_MIN = (18, 19)
 
 
 class MermaidError(Exception):
@@ -617,6 +618,21 @@ def _mmdc_version(exe: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def _check_node() -> None:
+    need = "Node.js >= {}.{} and npm are required".format(*MERMAID_NODE_MIN)
+    try:
+        result = subprocess.run(["node", "--version"], capture_output=True, text=True,
+                                timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        raise MermaidError(need) from None
+    found = re.match(r"v(\d+)\.(\d+)\.(\d+)", result.stdout.strip())
+    if result.returncode != 0 or not found:
+        raise MermaidError(need)
+    if tuple(int(n) for n in found.groups()[:2]) < MERMAID_NODE_MIN:
+        raise MermaidError("Node.js >= {}.{} required (found {})".format(
+            *MERMAID_NODE_MIN, result.stdout.strip().lstrip("v")))
+
+
 def pinned_mmdc() -> str:
     """Return the pinned mmdc, installing it with npm on first use."""
     root = mermaid_dir()
@@ -626,6 +642,7 @@ def pinned_mmdc() -> str:
     npm = shutil.which("npm")
     if npm is None:
         raise MermaidError("npm not found (install Node.js >= 18.19 and npm)")
+    _check_node()
 
     try:
         os.makedirs(os.path.dirname(root), exist_ok=True)
@@ -634,7 +651,10 @@ def pinned_mmdc() -> str:
         raise MermaidError(f"cannot install mermaid-cli: {exc}") from None
     # Same locking as pinned_weasyprint: concurrent runs wait for one install.
     with lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError as exc:
+            raise MermaidError(f"cannot install mermaid-cli: {exc}") from None
         if _mmdc_version(exe) == MERMAID_CLI_VERSION:
             return exe
         print(f"md2pdf: installing mermaid-cli {MERMAID_CLI_VERSION} in {root} (once) …",
@@ -727,23 +747,26 @@ def render_mermaid_png(mmdc: str, source: str, dpi: int, theme: str | None) -> b
         raise MermaidError(f"mmdc failed: {exc}") from None
 
 
+_mmdc_resolved: list = []  # [mmdc path] or [MermaidError], resolved once per process
+
+
+def get_mmdc() -> str:
+    if not _mmdc_resolved:
+        try:
+            _mmdc_resolved.append(pinned_mmdc())
+        except MermaidError as exc:
+            _mmdc_resolved.append(exc)
+    if isinstance(_mmdc_resolved[0], MermaidError):
+        raise _mmdc_resolved[0]
+    return _mmdc_resolved[0]
+
+
 def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
                               cli_theme: str | None = None) -> str:
     """Replace ```mermaid ... ``` blocks with rendered images or a fallback code block."""
     if not use_mermaid or not MERMAID_BLOCK_RE.search(text):
         return text
-    installed: list = []  # [mmdc path] or [MermaidError], resolved once
     warned = False
-
-    def get_mmdc() -> str:
-        if not installed:
-            try:
-                installed.append(pinned_mmdc())
-            except MermaidError as exc:
-                installed.append(exc)
-        if isinstance(installed[0], MermaidError):
-            raise installed[0]
-        return installed[0]
 
     def replace(m: re.Match) -> str:
         nonlocal warned
