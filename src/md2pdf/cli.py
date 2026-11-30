@@ -785,6 +785,87 @@ def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
     return MERMAID_BLOCK_RE.sub(replace, text)
 
 
+# --- Syntax highlighting -------------------------------------------------------
+
+HIGHLIGHT_STYLES = ("pygments", "tango", "espresso", "zenburn", "kate",
+                    "monochrome", "breezedark", "haddock")
+HIGHLIGHT_DEFAULT_STYLE = "pygments"
+HIGHLIGHT_TIMEOUT = 30
+
+HIGHLIGHT_TOKEN_CLASSES = {
+    "Alert": "al", "Annotation": "an", "Attribute": "at", "BaseN": "bn",
+    "BuiltIn": "bu", "ControlFlow": "cf", "Char": "ch", "Constant": "cn",
+    "Comment": "co", "CommentVar": "cv", "Documentation": "do",
+    "DataType": "dt", "DecVal": "dv", "Error": "er", "Extension": "ex",
+    "Float": "fl", "Function": "fu", "Import": "im", "Information": "in",
+    "Keyword": "kw", "Operator": "op", "Other": "ot", "Preprocessor": "pp",
+    "SpecialChar": "sc", "SpecialString": "ss", "String": "st",
+    "Variable": "va", "VerbatimString": "vs", "Warning": "wa",
+}
+
+
+class HighlightError(Exception):
+    """Why the highlighting stylesheet could not be built."""
+
+
+def _highlight_declarations(spec: dict) -> list[str]:
+    decls = []
+    if spec.get("text-color"):
+        decls.append(f"color: {spec['text-color']};")
+    if spec.get("background-color"):
+        decls.append(f"background-color: {spec['background-color']};")
+    if spec.get("bold"):
+        decls.append("font-weight: bold;")
+    if spec.get("italic"):
+        decls.append("font-style: italic;")
+    if spec.get("underline"):
+        decls.append("text-decoration: underline;")
+    return decls
+
+
+def highlight_css(style: str) -> str:
+    """CSS colouring pandoc's highlighted code for *style*.
+
+    Built from `pandoc --print-highlight-style` rather than pandoc's own
+    `$highlighting-css$`, which carries properties WeasyPrint warns about
+    (user-select, overflow) and print rules that break our line layout.
+    """
+    try:
+        result = subprocess.run(
+            ["pandoc", f"--print-highlight-style={style}"],
+            capture_output=True, text=True, timeout=HIGHLIGHT_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise HighlightError(f"pandoc --print-highlight-style failed: {exc}") from None
+    if result.returncode != 0:
+        reason = result.stderr.strip() or f"exit status {result.returncode}"
+        raise HighlightError(f"pandoc --print-highlight-style failed: {reason}")
+    try:
+        theme = json.loads(result.stdout)
+    except ValueError as exc:
+        raise HighlightError(f"invalid highlight style JSON: {exc}") from None
+    if not isinstance(theme, dict):
+        raise HighlightError("invalid highlight style JSON: not an object")
+
+    rules = []
+    block = []
+    if theme.get("background-color"):
+        block.append(f"background: {theme['background-color']};")
+    if theme.get("text-color"):
+        block.append(f"color: {theme['text-color']};")
+    if block:
+        rules.append(f"pre.sourceCode {{ {' '.join(block)} }}")
+    styles = theme.get("text-styles")
+    if isinstance(styles, dict):
+        for name, cls in HIGHLIGHT_TOKEN_CLASSES.items():
+            spec = styles.get(name)
+            if isinstance(spec, dict):
+                decls = _highlight_declarations(spec)
+                if decls:
+                    rules.append(f"code span.{cls} {{ {' '.join(decls)} }}")
+    return "\n".join(rules) + "\n"
+
+
 def preprocess_horizontal_rules(text: str) -> str:
     """Rewrite `---` horizontal rules as `***`, except a leading YAML frontmatter.
 
