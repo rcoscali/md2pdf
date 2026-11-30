@@ -51,7 +51,7 @@ standard library.
 
 ### From the apt repository (Debian, Ubuntu)
 
-The signed repository at <https://rcoscali.github.io/md2pdf/> tracks every
+The signed repository at <https://packages.cohenscali.net/> tracks every
 release. Its key fingerprint is
 `4A6E 4096 F9BE 0B04 0883 D408 F8BE DAAC 9AB6 67D2`; the public key is also
 published on [keys.openpgp.org](https://keys.openpgp.org/vks/v1/by-fingerprint/4A6E4096F9BE0B040883D408F8BEDAAC9AB667D2).
@@ -60,14 +60,14 @@ published on [keys.openpgp.org](https://keys.openpgp.org/vks/v1/by-fingerprint/4
 
    ```sh
    sudo install -d -m 0755 /etc/apt/keyrings
-   sudo curl -fsSL https://rcoscali.github.io/md2pdf/md2pdf.asc -o /etc/apt/keyrings/md2pdf.asc
+   sudo curl -fsSL https://packages.cohenscali.net/md2pdf.asc -o /etc/apt/keyrings/md2pdf.asc
    gpg --show-keys /etc/apt/keyrings/md2pdf.asc
    ```
 
 2. Add the repository and install:
 
    ```sh
-   echo "deb [signed-by=/etc/apt/keyrings/md2pdf.asc] https://rcoscali.github.io/md2pdf/apt ./" \
+   echo "deb [signed-by=/etc/apt/keyrings/md2pdf.asc] https://packages.cohenscali.net/apt ./" \
      | sudo tee /etc/apt/sources.list.d/md2pdf.list
    sudo apt update
    sudo apt install md2pdf
@@ -95,7 +95,7 @@ EL9 is not supported, because its python3 is 3.9.
 1. Add the repository:
 
    ```sh
-   sudo curl -fsSL https://rcoscali.github.io/md2pdf/rpm/md2pdf.repo -o /etc/yum.repos.d/md2pdf.repo
+   sudo curl -fsSL https://packages.cohenscali.net/rpm/md2pdf.repo -o /etc/yum.repos.d/md2pdf.repo
    ```
 
 2. Install. On first use, dnf shows the repository key; accept it only if the
