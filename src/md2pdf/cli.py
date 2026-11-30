@@ -194,6 +194,7 @@ thead { display: table-header-group; }
 th { background: #eee; }
 img { max-width: 100%; height: auto; }
 .dot-diagram { text-align: center; margin: 16px 0; }
+.dot-diagram img { max-height: 257mm; }
 nav#TOC, nav[role="doc-toc"] {
   border: 1px solid #ddd;
   background: #fafafa;
