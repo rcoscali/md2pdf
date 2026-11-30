@@ -822,6 +822,7 @@ def pandoc_highlight_args(style: str | None) -> list[str]:
         return [f"--syntax-highlighting={style or 'none'}"]
     return ["--no-highlight"] if style is None else [f"--highlight-style={style}"]
 
+
 HIGHLIGHT_TOKEN_CLASSES = {
     "Alert": "al", "Annotation": "an", "Attribute": "at", "BaseN": "bn",
     "BuiltIn": "bu", "ControlFlow": "cf", "Char": "ch", "Constant": "cn",
@@ -967,8 +968,12 @@ def guess_language(code: str) -> str | None:
     return None
 
 
+# A pandoc fenced block: an opening run of 3+ backticks or tildes ("fence"),
+# the info string, an optional body (lazy, so an empty block ends at its own
+# closing fence) and a closing run of the same character, at least as long.
 FENCE_BLOCK_RE = re.compile(
-    r"^(```|~~~)([^\n]*)\n(.*?\n)?\1[ \t]*$",
+    r"^(?P<fence>(?P<ch>[`~])(?P=ch){2,})(?!(?P=ch))(?P<info>[^\n]*)\n"
+    r"(?P<body>.*?\n)??(?P=fence)(?P=ch)*[ \t]*$",
     re.MULTILINE | re.DOTALL,
 )
 
@@ -981,12 +986,13 @@ def preprocess_code_languages(text: str) -> str:
     for the opening of an untagged one.
     """
     def replace(m: re.Match) -> str:
-        if m.group(2).strip():
+        if m.group("info").strip():
             return m.group(0)
-        language = guess_language(m.group(3) or "")
+        language = guess_language(m.group("body") or "")
         if language is None:
             return m.group(0)
-        return m.group(1) + language + m.group(0)[len(m.group(1)) + len(m.group(2)):]
+        end = len(m.group("fence"))
+        return m.group("fence") + language + m.group(0)[end + len(m.group("info")):]
     return FENCE_BLOCK_RE.sub(replace, text)
 
 

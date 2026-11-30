@@ -364,3 +364,27 @@ def test_pandoc_version_is_queried_once(monkeypatch):
     cli.pandoc_highlight_args("tango")
     cli.pandoc_highlight_args(None)
     assert calls == [["pandoc", "--version"]]
+
+
+def test_empty_block_keeps_fences_paired():
+    text = ("```\n```\n\nFill it in.\n\n```\nplain output\n```\n\n"
+            "Then call std::sort on it.\n\n```\nmore output\n```\n")
+    assert cli.preprocess_code_languages(text) == text
+
+
+def test_longer_fence_tags_only_the_outer_opening():
+    text = "````\n```\n#include <stdio.h>\n```\n````\n"
+    assert cli.preprocess_code_languages(text) == (
+        "````c\n```\n#include <stdio.h>\n```\n````\n")
+
+
+def test_longer_closing_fence_keeps_pairing():
+    text = ("```\nplain\n`````\n\nthen std::sort\n\n```\nmore\n```\n\n"
+            "call std::sort here\n\n```\nlast\n```\n")
+    assert cli.preprocess_code_languages(text) == text
+
+
+def test_untagged_c_block_after_empty_block_is_tagged():
+    text = "```\n```\n\n```\n#include <stdio.h>\n```\n"
+    assert cli.preprocess_code_languages(text) == (
+        "```\n```\n\n```c\n#include <stdio.h>\n```\n")
