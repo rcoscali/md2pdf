@@ -157,6 +157,7 @@ def apply_graph_attrs(dot_source: str, attrs: dict[str, str]) -> str:
     lines = "".join(f'  {k}="{v}";\n' for k, v in escaped.items())
     return dot_source[:end] + "\n" + lines + dot_source[end:]
 
+
 _IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE)
 _SRC_ATTR_RE = re.compile(r'\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
 
@@ -399,11 +400,31 @@ def dot_available():
     return shutil.which("dot") is not None
 
 
-def render_dot_to_png_datauri(dot_source: str, dpi: int = 150) -> str | None:
-    """Render a DOT diagram to a base64-encoded PNG data URI."""
+# A4 with `@page { margin: 2cm }` leaves 170 x 257 mm; WeasyPrint shows one
+# PNG pixel as one CSS pixel (1/96 in), before `max-width: 100%` shrinks it.
+PAGE_CONTENT_PX = (170 / 25.4 * 96, 257 / 25.4 * 96)
+AUTO_MIN_GAIN = 1.10
+_FLIPPED_RANKDIR = {"TB": "LR", "LR": "TB", "BT": "RL", "RL": "BT"}
+_RANKDIR_RE = re.compile(r'\brankdir\s*=\s*"?(\w+)', re.IGNORECASE)
+
+
+def png_size(data: bytes) -> tuple[int, int] | None:
+    """Width and height from a PNG's IHDR chunk."""
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">II", data[16:24])
+
+
+def display_scale(width: int, height: int) -> float:
+    """Factor the PDF will shrink an image of this size by to fit the page."""
+    return min(1.0, PAGE_CONTENT_PX[0] / width, PAGE_CONTENT_PX[1] / height)
+
+
+def render_dot_png(dot_source: str, dpi: int = 150, engine: str = "dot") -> bytes | None:
+    """Render a DOT diagram to PNG bytes with the given layout engine."""
     try:
         result = subprocess.run(
-            ["dot", f"-Gdpi={dpi}", "-Tpng"],
+            ["dot", f"-K{engine}", f"-Gdpi={dpi}", "-Tpng"],
             input=dot_source.encode(),
             capture_output=True,
             timeout=30,
@@ -414,11 +435,73 @@ def render_dot_to_png_datauri(dot_source: str, dpi: int = 150) -> str | None:
                 file=sys.stderr,
             )
             return None
-        b64 = base64.b64encode(result.stdout).decode()
-        return f"data:image/png;base64,{b64}"
+        return result.stdout
     except Exception as exc:
         print(f"Warning: dot execution error: {exc}", file=sys.stderr)
         return None
+
+
+def png_datauri(png: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def render_dot_to_png_datauri(dot_source: str, dpi: int = 150, engine: str = "dot") -> str | None:
+    """Render a DOT diagram to a base64-encoded PNG data URI."""
+    png = render_dot_png(dot_source, dpi, engine)
+    return png_datauri(png) if png else None
+
+
+def unflatten_source(dot_source: str) -> str | None:
+    """Stagger wide fan-outs with graphviz `unflatten`; None if unavailable."""
+    if shutil.which("unflatten") is None:
+        return None
+    try:
+        result = subprocess.run(
+            ["unflatten", "-l", "3", "-f", "-c", "4"],
+            input=dot_source.encode(), capture_output=True, timeout=30,
+        )
+    except Exception:
+        return None
+    if result.returncode != 0 or not result.stdout:
+        return None
+    return result.stdout.decode()
+
+
+def _flipped_rankdir(dot_source: str) -> str:
+    found = _RANKDIR_RE.findall(dot_source)
+    return _FLIPPED_RANKDIR.get(found[-1].upper() if found else "TB", "LR")
+
+
+def layout_dot(dot_source: str, opts: DotOptions, dpi: int) -> bytes | None:
+    """Render with the forced options; in auto mode, when the diagram has to
+    be shrunk to fit the page, also try a flipped rankdir and `unflatten`, and
+    keep the candidate shown largest if it gains at least AUTO_MIN_GAIN."""
+    engine = opts.engine or "dot"
+    base = render_dot_png(apply_graph_attrs(dot_source, opts.attrs), dpi, engine)
+    size = png_size(base) if base else None
+    if not opts.auto or size is None:
+        return base
+    base_scale = display_scale(*size)
+    if base_scale >= 1:
+        return base
+
+    flip = None if "rankdir" in opts.attrs else {"rankdir": _flipped_rankdir(dot_source)}
+    unflat = unflatten_source(dot_source) if engine == "dot" else None
+    candidates = []
+    if flip:
+        candidates.append((dot_source, flip))
+    if unflat:
+        candidates.append((unflat, {}))
+    if flip and unflat:
+        candidates.append((unflat, flip))
+
+    best, best_scale = base, base_scale
+    for src, extra in candidates:
+        png = render_dot_png(apply_graph_attrs(src, {**extra, **opts.attrs}), dpi, engine)
+        size = png_size(png) if png else None
+        if size and display_scale(*size) > best_scale:
+            best, best_scale = png, display_scale(*size)
+    return best if best_scale >= AUTO_MIN_GAIN * base_scale else base
 
 
 def preprocess_dot_blocks(text: str, use_dot: bool, dpi: int) -> str:

@@ -61,3 +61,104 @@ def test_apply_graph_attrs_before_last_brace():
 def test_apply_graph_attrs_noop():
     assert apply_graph_attrs("digraph{a}", {}) == "digraph{a}"
     assert apply_graph_attrs("not a graph", {"a": "1"}) == "not a graph"
+
+
+def fake_png(w, h):
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr))
+
+
+def test_png_size():
+    assert cli.png_size(fake_png(640, 90)) == (640, 90)
+    assert cli.png_size(b"GIF89a" + b"\0" * 30) is None
+    assert cli.png_size(b"") is None
+
+
+def test_display_scale():
+    w, h = cli.PAGE_CONTENT_PX
+    assert cli.display_scale(100, 100) == 1
+    assert cli.display_scale(int(w * 2), 10) == pytest.approx(w / int(w * 2))
+    assert cli.display_scale(10, int(h * 4)) == pytest.approx(h / int(h * 4))
+
+
+@pytest.fixture
+def fake_render(monkeypatch):
+    """render_dot_png returns a fake PNG sized from markers in the source."""
+    calls = []
+
+    def render(src, dpi=150, engine="dot"):
+        calls.append((src, engine))
+        flipped = 'rankdir="TB"' in src or 'rankdir="BT"' in src
+        unflat = "UNFLAT" in src
+        w, h = {(False, False): (4000, 100), (True, False): (100, 1500),
+                (False, True): (1500, 500), (True, True): (300, 1200)}[(flipped, unflat)]
+        return fake_png(w, h)
+
+    monkeypatch.setattr(cli, "render_dot_png", render)
+    monkeypatch.setattr(cli, "unflatten_source", lambda s: s.replace("{", "{ UNFLAT", 1))
+    return calls
+
+
+LR = "digraph G { rankdir=LR; a -> b }"
+
+
+def test_layout_without_auto_renders_once(fake_render):
+    cli.layout_dot(LR, DotOptions(), 150)
+    assert len(fake_render) == 1
+
+
+def test_layout_auto_picks_best_candidate(fake_render):
+    png = cli.layout_dot(LR, DotOptions(auto=True), 150)
+    assert cli.png_size(png) == (300, 1200)       # flip + unflatten fits best
+    assert len(fake_render) == 4
+
+
+def test_layout_auto_keeps_forced_rankdir(fake_render):
+    png = cli.layout_dot(LR, DotOptions(attrs={"rankdir": "LR"}, auto=True), 150)
+    assert cli.png_size(png) == (1500, 500)       # only unflatten tried
+    assert all('rankdir="LR"' in src for src, _ in fake_render)
+
+
+def test_layout_auto_no_unflatten_for_other_engines(fake_render):
+    png = cli.layout_dot(LR, DotOptions(engine="neato", auto=True), 150)
+    assert cli.png_size(png) == (100, 1500)
+    assert all("UNFLAT" not in src and eng == "neato" for src, eng in fake_render)
+
+
+def test_layout_auto_skips_fitting_diagram(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "render_dot_png", lambda s, dpi=150, engine="dot": calls.append(s) or fake_png(200, 200))
+    cli.layout_dot(LR, DotOptions(auto=True), 150)
+    assert len(calls) == 1
+
+
+def test_layout_auto_requires_ten_percent_gain(monkeypatch):
+    def render(src, dpi=150, engine="dot"):
+        return fake_png(1000, 100) if 'rankdir="TB"' in src else fake_png(1050, 100)
+    monkeypatch.setattr(cli, "render_dot_png", render)
+    monkeypatch.setattr(cli, "unflatten_source", lambda s: None)
+    assert cli.png_size(cli.layout_dot(LR, DotOptions(auto=True), 150)) == (1050, 100)
+
+
+needs_dot = pytest.mark.skipif(shutil.which("dot") is None, reason="graphviz not installed")
+CHAIN = "digraph G { rankdir=LR; " + " -> ".join(f"n{i}" for i in range(25)) + "; }"
+
+
+@needs_dot
+def test_real_auto_layout_shrinks_less():
+    base = cli.png_size(cli.layout_dot(CHAIN, DotOptions(), 150))
+    auto = cli.png_size(cli.layout_dot(CHAIN, DotOptions(auto=True), 150))
+    assert cli.display_scale(*auto) > 1.10 * cli.display_scale(*base)
+
+
+@needs_dot
+def test_real_rankdir_override():
+    w, h = cli.png_size(cli.layout_dot(CHAIN, DotOptions(attrs={"rankdir": "TB"}), 150))
+    assert h > w
+
+
+@needs_dot
+def test_real_default_rendering_unchanged():
+    direct = subprocess.run(["dot", "-Gdpi=150", "-Tpng"], input=CHAIN.encode(),
+                            capture_output=True, check=True).stdout
+    assert cli.layout_dot(CHAIN, DotOptions(), 150) == direct
