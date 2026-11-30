@@ -72,10 +72,13 @@ import base64
 import fcntl
 import os
 import re
+import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass, field
 
 DOT_BLOCK_RE = re.compile(
     r"^```dot[ \t]*\n(.*?)\n```",
@@ -87,6 +90,72 @@ FENCED_BLOCK_RE = re.compile(
     r"^```(\w*)[ \t]*\n(.*?)\n```",
     re.MULTILINE | re.DOTALL,
 )
+
+DOT_ENGINES = ("dot", "neato", "fdp", "sfdp", "circo", "twopi", "osage")
+_DOT_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_AUTO_VALUES = {"yes": True, "true": True, "1": True, "no": False, "false": False, "0": False}
+
+
+@dataclass
+class DotOptions:
+    """Layout options for one diagram; None means "not set"."""
+
+    engine: str | None = None
+    attrs: dict[str, str] = field(default_factory=dict)
+    auto: bool | None = None
+
+    def merge(self, other: "DotOptions") -> "DotOptions":
+        return DotOptions(
+            engine=other.engine if other.engine is not None else self.engine,
+            attrs={**self.attrs, **other.attrs},
+            auto=other.auto if other.auto is not None else self.auto,
+        )
+
+
+def _warn_block_option(token: str, why: str) -> None:
+    print(f"Warning: ignoring dot block option '{token}': {why}", file=sys.stderr)
+
+
+def parse_block_options(info: str | None) -> DotOptions:
+    """Parse the words after ```dot on a block's opening line."""
+    opts = DotOptions()
+    if not info:
+        return opts
+    try:
+        tokens = shlex.split(info)
+    except ValueError as exc:
+        _warn_block_option(info, str(exc))
+        return opts
+    for tok in tokens:
+        key, sep, value = tok.partition("=")
+        if not sep:
+            _warn_block_option(tok, "expected KEY=VALUE")
+        elif not _DOT_KEY_RE.match(key):
+            _warn_block_option(tok, "invalid key")
+        elif key == "engine":
+            if value in DOT_ENGINES:
+                opts.engine = value
+            else:
+                _warn_block_option(tok, "unknown engine, choose from " + ", ".join(DOT_ENGINES))
+        elif key == "auto":
+            if value.lower() in _AUTO_VALUES:
+                opts.auto = _AUTO_VALUES[value.lower()]
+            else:
+                _warn_block_option(tok, "expected yes or no")
+        else:
+            opts.attrs[key] = value
+    return opts
+
+
+def apply_graph_attrs(dot_source: str, attrs: dict[str, str]) -> str:
+    """Force graph attributes: the last assignment in a graph wins, so append
+    them just before the final closing brace."""
+    end = dot_source.rfind("}")
+    if not attrs or end < 0:
+        return dot_source
+    escaped = {k: v.replace('"', '\\"') for k, v in attrs.items()}
+    lines = "".join(f'  {k}="{v}";\n' for k, v in escaped.items())
+    return dot_source[:end] + "\n" + lines + dot_source[end:]
 
 _IMG_TAG_RE = re.compile(r"<img\b([^>]*)>", re.IGNORECASE)
 _SRC_ATTR_RE = re.compile(r'\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
