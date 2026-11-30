@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-11-30
+
+- Debian (`.deb`) and RPM (`.rpm`) packages attached to each release, built
+  with nfpm and covered by `SHA256SUMS`.
+
 ## [1.0.0] - 2026-11-30
 
 First public release.
@@ -19,4 +24,5 @@ First public release.
 - Lone `---` rules no longer read by pandoc as YAML metadata.
 - `--version`; `install.sh` for the single-file release.
 
+[1.0.1]: https://github.com/rcoscali/md2pdf/releases/tag/v1.0.1
 [1.0.0]: https://github.com/rcoscali/md2pdf/releases/tag/v1.0.0

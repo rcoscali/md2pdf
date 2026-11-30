@@ -37,9 +37,21 @@ library.
 With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
 
 ```sh
-uv tool install git+https://github.com/rcoscali/md2pdf@v1.0.0
+uv tool install git+https://github.com/rcoscali/md2pdf@v1.0.1
 # or
-pipx install git+https://github.com/rcoscali/md2pdf@v1.0.0
+pipx install git+https://github.com/rcoscali/md2pdf@v1.0.1
+```
+
+As a Debian/Ubuntu or Fedora/RHEL 10 package, from the
+[release page](https://github.com/rcoscali/md2pdf/releases):
+
+```sh
+# Debian, Ubuntu
+curl -fsSLO https://github.com/rcoscali/md2pdf/releases/download/v1.0.1/md2pdf_1.0.1-1_all.deb
+sudo apt install ./md2pdf_1.0.1-1_all.deb
+# Fedora, RHEL/Rocky/Alma 10 (enable EPEL first for pandoc);
+# EL9 is not supported: its python3 is 3.9
+sudo dnf install https://github.com/rcoscali/md2pdf/releases/download/v1.0.1/md2pdf-1.0.1-1.noarch.rpm
 ```
 
 As a single file in `~/.local/bin` (checksum verified):
@@ -47,7 +59,7 @@ As a single file in `~/.local/bin` (checksum verified):
 ```sh
 curl -fsSL https://raw.githubusercontent.com/rcoscali/md2pdf/main/install.sh | bash
 # options: --version vX.Y.Z  --prefix DIR
-curl -fsSL https://raw.githubusercontent.com/rcoscali/md2pdf/main/install.sh | bash -s -- --version v1.0.0
+curl -fsSL https://raw.githubusercontent.com/rcoscali/md2pdf/main/install.sh | bash -s -- --version v1.0.1
 ```
 
 By hand: download `md2pdf` and `SHA256SUMS` from the
@@ -140,6 +152,9 @@ uv run --extra test pytest -m "not integration"  # skip the real conversion
 ```
 
 The integration test needs pandoc and installs WeasyPrint on its first run.
+`packaging/build-packages.sh [OUTDIR]` builds the deb and rpm packages with
+[nfpm](https://nfpm.goreleaser.com); `packaging/smoke-test.sh` installs one in
+a Debian or Fedora container and converts a sample.
 The tool lives in `src/md2pdf/cli.py`; that file is also published as-is as
 the single-file `md2pdf` release asset.
 
@@ -154,7 +169,8 @@ the single-file `md2pdf` release asset.
    ```
 
 The release workflow checks that the tag matches `__version__`, runs the
-tests, and publishes the single file, the wheel, the sdist and `SHA256SUMS`.
+tests, and publishes the single file, the wheel, the sdist, the deb and rpm packages
+and `SHA256SUMS`.
 
 ## License
 
