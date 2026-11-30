@@ -14,6 +14,10 @@ uses [Semantic Versioning](https://semver.org/).
 - Mermaid diagrams: ` ```mermaid ` blocks are rendered with a pinned
   mermaid-cli (11.17.1) installed with npm on first use; `--no-mermaid`,
   `--mermaid-theme` and a per-block `theme=`.
+- Syntax highlighting of code blocks, with the language of untagged blocks
+  guessed (diff, xml, html, cmake, makefile, bash, C++, C, JavaScript);
+  `--highlight-style` picks one of pandoc's styles, `--no-highlight` turns it
+  off.
 - Diagrams taller than the page are scaled down instead of being clipped.
 - The first line of code blocks is no longer indented by the inline code
   padding.

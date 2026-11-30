@@ -20,6 +20,8 @@ library.
   (`--dpi`, `--no-dot`, layout options).
 - Mermaid diagrams (` ```mermaid ` blocks) rendered with a pinned mermaid-cli
   (`--no-mermaid`, `--mermaid-theme`).
+- Syntax-highlighted code blocks, with the language of untagged blocks
+  guessed (`--highlight-style`, `--no-highlight`).
 - Several inputs into one output directory; missing directories are created.
 - Lone `---` rules are no longer read by pandoc as YAML metadata.
 
@@ -176,6 +178,8 @@ others, and the exit status is 1 if any failed.
 | `--dot-auto-layout` | off | Re-lay out diagrams too large for the page |
 | `--no-mermaid` | off | Keep Mermaid blocks as code |
 | `--mermaid-theme NAME` | | `default`, `forest`, `dark` or `neutral` for every Mermaid diagram |
+| `--highlight-style NAME` | `pygments` | Code colours: `pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock` |
+| `--no-highlight` | off | No code colours and no language guessing |
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
 | `--toc-depth N` | 3 | Depth of the table of contents |
@@ -252,6 +256,31 @@ Without npm, with `--no-mermaid`, or when a diagram cannot be rendered (no
 network for the install, syntax error, timeout), the block stays as code and
 md2pdf prints one warning with the reason. The conversion itself never fails
 because of Mermaid.
+
+## Syntax highlighting
+
+Code blocks are coloured by pandoc's highlighter. A block tagged with a
+language (```` ```c ````) uses it. An untagged fenced block gets a language
+only when md2pdf finds a strong clue, tried in this order:
+
+| Language | Clue |
+|---|---|
+| `diff` | `diff --git`, a `From <sha>` patch header, `--- a/` + `+++ b/`, or an `@@ -n,m +n,m @@` hunk |
+| `xml` | starts with `<?xml` |
+| `html` | starts with `<!DOCTYPE html` or `<html`, or a common HTML element with its closing tag |
+| `cmake` | `cmake_minimum_required(`, `add_executable(`, `add_library(`, `target_*(`, `find_package(`, `add_subdirectory(` |
+| `makefile` | `.PHONY:`, or a `target:` line followed by a tab-indented recipe |
+| `bash` | an sh/bash/dash/zsh shebang, `$ ` or `# ` prompts on half the lines, or `fi`/`done`/`esac` |
+| `cpp` | `std::`, `#include <header>` without `.h`, `template <`, `namespace`, `nullptr`, `public:` |
+| `c` | `#include <x.h>` or `#include "x"`, `#define`, `int main(` |
+| `javascript` | `console.`, `require(`, `import … from '…'`, `export default/const/function`, `document.`, `=>` with `const`/`let` |
+
+Without a clue the block stays plain. Tag a block to force its language, or
+tag it `text` to keep it plain. Indented code blocks are never guessed.
+
+`--highlight-style` selects one of pandoc's styles; the dark ones
+(`espresso`, `zenburn`, `breezedark`) also darken the background of the
+highlighted blocks. `--no-highlight` turns colours and guessing off.
 
 ## Why a pinned WeasyPrint
 
