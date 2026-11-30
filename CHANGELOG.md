@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-30
+
 - Signed apt and dnf repositories on GitHub Pages
   (`https://rcoscali.github.io/md2pdf/`), rebuilt on every release.
 - Diagram layout control: `--dot-engine`, `--dot-attr`, `--dot-rankdir`,
@@ -49,5 +51,6 @@ First public release.
 - Lone `---` rules no longer read by pandoc as YAML metadata.
 - `--version`; `install.sh` for the single-file release.
 
+[1.1.0]: https://github.com/rcoscali/md2pdf/releases/tag/v1.1.0
 [1.0.1]: https://github.com/rcoscali/md2pdf/releases/tag/v1.0.1
 [1.0.0]: https://github.com/rcoscali/md2pdf/releases/tag/v1.0.0

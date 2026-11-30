@@ -90,7 +90,7 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 import argparse
 import base64
