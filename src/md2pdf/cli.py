@@ -649,6 +649,101 @@ def pinned_mmdc() -> str:
         return exe
 
 
+MERMAID_BLOCK_RE = re.compile(
+    r"^```mermaid(?:[ \t]+([^\n]*?))?[ \t]*\n(.*?)\n```",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _warn_mermaid_option(token: str, why: str) -> None:
+    print(f"Warning: ignoring mermaid block option '{token}': {why}", file=sys.stderr)
+
+
+def parse_mermaid_block_options(info: str | None) -> str | None:
+    """Return the theme set by the words after ```mermaid, if any."""
+    if not info:
+        return None
+    try:
+        tokens = shlex.split(info)
+    except ValueError as exc:
+        _warn_mermaid_option(info, str(exc))
+        return None
+    theme = None
+    for tok in tokens:
+        key, sep, value = tok.partition("=")
+        if not sep:
+            _warn_mermaid_option(tok, "expected KEY=VALUE")
+        elif key != "theme":
+            _warn_mermaid_option(tok, "unknown option, only theme= is supported")
+        elif value not in MERMAID_THEMES:
+            _warn_mermaid_option(tok, "unknown theme, choose from " + ", ".join(MERMAID_THEMES))
+        else:
+            theme = value
+    return theme
+
+
+def render_mermaid_png(mmdc: str, source: str, dpi: int, theme: str | None) -> bytes:
+    """Render one diagram with mmdc; raise MermaidError on failure."""
+    with tempfile.TemporaryDirectory(prefix="md2pdf-mermaid-") as tmp:
+        src = os.path.join(tmp, "in.mmd")
+        out = os.path.join(tmp, "out.png")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(source)
+        cmd = [mmdc, "-i", src, "-o", out, "-s", f"{dpi / 96:g}", "-b", "white", "-q"]
+        if theme:
+            cmd += ["-t", theme]
+        browser = mermaid_browser()
+        if browser:
+            config = os.path.join(tmp, "puppeteer.json")
+            with open(config, "w", encoding="utf-8") as f:
+                json.dump({"executablePath": browser}, f)
+            cmd += ["-p", config]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True,
+                                    timeout=MERMAID_RENDER_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise MermaidError(f"mmdc timed out after {MERMAID_RENDER_TIMEOUT} s") from None
+        if result.returncode != 0 or not os.path.isfile(out):
+            raise MermaidError(f"mmdc failed: {_mermaid_reason(result.stderr)}")
+        with open(out, "rb") as f:
+            return f.read()
+
+
+def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
+                              cli_theme: str | None = None) -> str:
+    """Replace ```mermaid ... ``` blocks with rendered images or a fallback code block."""
+    if not use_mermaid or not MERMAID_BLOCK_RE.search(text):
+        return text
+    installed: list = []  # [mmdc path] or [MermaidError], resolved once
+    warned = False
+
+    def get_mmdc() -> str:
+        if not installed:
+            try:
+                installed.append(pinned_mmdc())
+            except MermaidError as exc:
+                installed.append(exc)
+        if isinstance(installed[0], MermaidError):
+            raise installed[0]
+        return installed[0]
+
+    def replace(m: re.Match) -> str:
+        nonlocal warned
+        info, source = m.group(1), m.group(2)
+        theme = parse_mermaid_block_options(info) or cli_theme
+        try:
+            png = render_mermaid_png(get_mmdc(), source, dpi, theme)
+        except MermaidError as exc:
+            if not warned:
+                print(f"Warning: mermaid diagram left as code: {exc}", file=sys.stderr)
+                warned = True
+            return f"```mermaid\n{source}\n```"
+        return (f'<div class="dot-diagram mermaid-diagram">'
+                f'<img src="{png_datauri(png)}" alt="Mermaid diagram"/></div>')
+
+    return MERMAID_BLOCK_RE.sub(replace, text)
+
+
 def preprocess_horizontal_rules(text: str) -> str:
     """Rewrite `---` horizontal rules as `***`, except a leading YAML frontmatter.
 

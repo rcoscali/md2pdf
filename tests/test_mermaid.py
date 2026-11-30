@@ -152,3 +152,165 @@ def test_pinned_mmdc_wrong_version_after_install_raises(monkeypatch, data_home):
     fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
     with pytest.raises(MermaidError, match="reports version '10.0.0'"):
         cli.pinned_mmdc()
+
+
+# --- block options ---
+
+def test_block_theme():
+    assert cli.parse_mermaid_block_options("theme=forest") == "forest"
+
+
+def test_block_options_empty():
+    assert cli.parse_mermaid_block_options(None) is None
+    assert cli.parse_mermaid_block_options("") is None
+
+
+@pytest.mark.parametrize("tok, why", [
+    ("theme=pink", "unknown theme"),
+    ("scale=2", "unknown option"),
+    ("forest", "expected KEY=VALUE"),
+])
+def test_bad_block_option_warns_and_is_ignored(tok, why, capsys):
+    assert cli.parse_mermaid_block_options(f"{tok} theme=dark") == "dark"
+    err = capsys.readouterr().err
+    assert f"ignoring mermaid block option '{tok}'" in err
+    assert why in err
+
+
+def test_unbalanced_quote_warns(capsys):
+    assert cli.parse_mermaid_block_options('theme="dark') is None
+    assert "ignoring mermaid block option" in capsys.readouterr().err
+
+
+# --- rendering ---
+
+def rendering_run(seen):
+    """mmdc stub: writes a PNG to -o and captures the puppeteer config."""
+    def handler(cmd, kw):
+        seen["cmd"] = cmd
+        if "-p" in cmd:
+            with open(cmd[cmd.index("-p") + 1], encoding="utf-8") as f:
+                seen["puppeteer"] = json.load(f)
+        with open(cmd[cmd.index("-o") + 1], "wb") as f:
+            f.write(b"PNGDATA")
+        return done()
+    return FakeRun(handler)
+
+
+def test_render_command_with_theme_and_browser(monkeypatch):
+    seen = {}
+    run = rendering_run(seen)
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    fake_which(monkeypatch, {"chromium": "/usr/bin/chromium"})
+    assert cli.render_mermaid_png("/x/mmdc", "graph TD\n A-->B", 150, "forest") == b"PNGDATA"
+    cmd = seen["cmd"]
+    assert cmd[0] == "/x/mmdc"
+    assert cmd[cmd.index("-s") + 1] == "1.5625"
+    assert cmd[cmd.index("-b") + 1] == "white"
+    assert "-q" in cmd
+    assert cmd[cmd.index("-t") + 1] == "forest"
+    assert seen["puppeteer"] == {"executablePath": "/usr/bin/chromium"}
+    assert run.calls[0][1]["timeout"] == cli.MERMAID_RENDER_TIMEOUT
+
+
+def test_render_without_theme_or_browser(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(cli.subprocess, "run", rendering_run(seen))
+    fake_which(monkeypatch, {})
+    cli.render_mermaid_png("/x/mmdc", "graph TD\n A-->B", 96, None)
+    assert "-t" not in seen["cmd"] and "-p" not in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("-s") + 1] == "1"
+
+
+def test_render_failure_raises_with_error_line(monkeypatch):
+    err = "Error: Parse error on line 2:\n    at Parser.parseError (x.mjs:1)\n"
+    monkeypatch.setattr(cli.subprocess, "run", FakeRun(lambda cmd, kw: done(rc=1, err=err)))
+    fake_which(monkeypatch, {})
+    with pytest.raises(MermaidError, match="mmdc failed: Error: Parse error on line 2:"):
+        cli.render_mermaid_png("/x/mmdc", "graph TD\n A--", 150, None)
+
+
+def test_render_timeout_raises(monkeypatch):
+    def handler(cmd, kw):
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+    monkeypatch.setattr(cli.subprocess, "run", FakeRun(handler))
+    fake_which(monkeypatch, {})
+    with pytest.raises(MermaidError, match="timed out"):
+        cli.render_mermaid_png("/x/mmdc", "graph TD", 150, None)
+
+
+# --- preprocessing ---
+
+BLOCK = "```mermaid{info}\ngraph TD\n  A --> B\n```"
+
+
+def stub_pipeline(monkeypatch, install=lambda: "/x/mmdc", render=None):
+    calls = {"install": 0, "themes": []}
+
+    def fake_install():
+        calls["install"] += 1
+        return install()
+
+    def fake_render(mmdc, source, dpi, theme):
+        calls["themes"].append(theme)
+        if render:
+            return render(source)
+        return b"PNG"
+
+    monkeypatch.setattr(cli, "pinned_mmdc", fake_install)
+    monkeypatch.setattr(cli, "render_mermaid_png", fake_render)
+    return calls
+
+
+def test_no_mermaid_block_installs_nothing(monkeypatch):
+    calls = stub_pipeline(monkeypatch)
+    text = "# T\n\n```dot\ndigraph{a}\n```\n"
+    assert cli.preprocess_mermaid_blocks(text, True, 150) == text
+    assert calls["install"] == 0
+
+
+def test_disabled_keeps_blocks_without_install(monkeypatch, capsys):
+    calls = stub_pipeline(monkeypatch)
+    text = BLOCK.format(info=" theme=dark")
+    assert cli.preprocess_mermaid_blocks(text, False, 150) == text
+    assert calls["install"] == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_block_becomes_image(monkeypatch):
+    stub_pipeline(monkeypatch)
+    out = cli.preprocess_mermaid_blocks("a\n\n" + BLOCK.format(info="") + "\n\nb", True, 150)
+    assert out == ('a\n\n<div class="dot-diagram mermaid-diagram"><img src="'
+                   + cli.png_datauri(b"PNG") + '" alt="Mermaid diagram"/></div>\n\nb')
+
+
+def test_theme_precedence(monkeypatch):
+    calls = stub_pipeline(monkeypatch)
+    text = BLOCK.format(info=" theme=dark") + "\n\n" + BLOCK.format(info="")
+    cli.preprocess_mermaid_blocks(text, True, 150, cli_theme="forest")
+    cli.preprocess_mermaid_blocks(BLOCK.format(info=""), True, 150)
+    assert calls["themes"] == ["dark", "forest", None]
+
+
+def test_install_failure_keeps_code_and_warns_once(monkeypatch, capsys):
+    def install():
+        raise MermaidError("npm not found (install Node.js >= 18.19 and npm)")
+    calls = stub_pipeline(monkeypatch, install=install)
+    text = BLOCK.format(info=" theme=dark") + "\n\n" + BLOCK.format(info="")
+    out = cli.preprocess_mermaid_blocks(text, True, 150)
+    assert out == BLOCK.format(info="") + "\n\n" + BLOCK.format(info="")
+    assert calls["install"] == 1
+    err = capsys.readouterr().err
+    assert err.count("Warning: mermaid diagram left as code: npm not found") == 1
+
+
+def test_render_failure_only_affects_that_block(monkeypatch, capsys):
+    def render(source):
+        if "BAD" in source:
+            raise MermaidError("mmdc failed: Error: Parse error on line 2:")
+        return b"PNG"
+    stub_pipeline(monkeypatch, render=render)
+    bad = "```mermaid\ngraph TD\n  BAD --\n```"
+    out = cli.preprocess_mermaid_blocks(bad + "\n\n" + BLOCK.format(info=""), True, 150)
+    assert out.startswith(bad + "\n\n<div class=\"dot-diagram mermaid-diagram\">")
+    assert "left as code: mmdc failed: Error: Parse error" in capsys.readouterr().err
