@@ -906,12 +906,12 @@ _LANGUAGE_CLUES = (
         re.compile(r"\bint\s+main\s*\("),
     )),
     ("javascript", (
-        re.compile(r"\bconsole\."),
+        re.compile(r"\bconsole\.\w"),
         re.compile(r"\brequire\s*\("),
         re.compile(r"^\s*import\b.*\bfrom\s+['\"]", re.M),
         re.compile(r"^\s*export\s+(default|const|function)\b", re.M),
-        re.compile(r"\bdocument\."),
-        re.compile(r"(?s)(?=.*=>)(?=.*\b(const|let)\s+\w+)"),
+        re.compile(r"\bdocument\.\w"),
+        re.compile(r"\A(?=(?s:.*)=>)(?=(?s:.*)\b(?:const|let)\s+\w)"),
     )),
 )
 

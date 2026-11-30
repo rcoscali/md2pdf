@@ -168,6 +168,19 @@ def test_cpp_wins_over_c():
     assert cli.guess_language("#include <stdio.h>\nstd::string s;\n") == "cpp"
 
 
+def test_javascript_dom_and_console_need_a_member_name():
+    assert cli.guess_language("Read this document.\nThen call the console.\n") is None
+    assert cli.guess_language("document.getElementById('x');\n") == "javascript"
+
+
+def test_javascript_arrow_guess_on_a_large_block_is_fast():
+    import time
+    code = "plain words without clues\n" * 8000
+    start = time.perf_counter()
+    assert cli.guess_language(code) is None
+    assert time.perf_counter() - start < 1
+
+
 # --- preprocess_code_languages ---
 
 def test_untagged_block_gets_its_language():
