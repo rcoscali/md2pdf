@@ -199,3 +199,86 @@ def test_render_mathjax_failures_raise_math_error(monkeypatch, result, reason):
     fake_node(monkeypatch, result)
     with pytest.raises(cli.MathError, match=reason.replace("(", r"\(").replace(")", r"\)")):
         cli.render_mathjax([("a", False)])
+
+
+# --- LaTeX ---
+
+needs_latex = pytest.mark.skipif(
+    not (shutil.which("latex") and shutil.which("dvisvgm")), reason="latex/dvisvgm not installed")
+
+
+@pytest.mark.parametrize("tex, balanced", [
+    ("\\frac{a}{b}", True), ("\\{ x \\}", True), ("a \\\\ {b}", True),
+    ("\\frac{a}{", False), ("}{", False), ("{", False),
+])
+def test_braces_balanced(tex, balanced):
+    assert cli._braces_balanced(tex) is balanced
+
+
+def test_latex_document_maps_each_formula_to_its_lines():
+    source, spans = cli._latex_document([("a", False), ("b\nc", True), ("d % e", False)])
+    lines = source.splitlines()
+    assert spans == [(5, 6), (7, 9), (10, 11)]
+    assert lines[4] == "\\begin{preview}$a"
+    assert lines[6:9] == ["\\begin{preview}$\\displaystyle b", "c", "$\\end{preview}"]
+    assert lines[9] == "\\begin{preview}$d % e"
+    assert lines[-1] == "\\end{document}"
+
+
+def test_render_latex_without_tools_raises(monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None if name == "dvisvgm" else "/usr/bin/" + name)
+    with pytest.raises(cli.MathError, match="'dvisvgm' not found"):
+        cli.render_latex([("a", False)])
+
+
+def fake_tex_tools(monkeypatch, log="", pages=1, sizes=None):
+    """latex writes *log*; dvisvgm writes *pages* SVGs and prints *sizes* lines."""
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/" + name)
+    sizes = pages if sizes is None else sizes
+
+    def run(cmd, cwd=None, **kw):
+        if cmd[0] == "latex":
+            with open(f"{cwd}/math.log", "w") as f:
+                f.write(log)
+            return done(rc=1 if log else 0)
+        for n in range(1, pages + 1):
+            with open(f"{cwd}/p{n}.svg", "w") as f:
+                f.write("<svg/>")
+        return done(err="".join("  width=4.30554pt, height=4.30554pt, depth=0pt\n"
+                                for _ in range(sizes)))
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+
+
+def test_render_latex_page_count_mismatch_raises(monkeypatch):
+    fake_tex_tools(monkeypatch, pages=1)
+    with pytest.raises(cli.MathError, match="1 pages for 2 formulas"):
+        cli.render_latex([("a", False), ("b", False)])
+
+
+def test_render_latex_error_outside_the_formulas_raises(monkeypatch):
+    fake_tex_tools(monkeypatch, log="! Undefined control sequence.\nl.2 \\usepackage\n", pages=1)
+    with pytest.raises(cli.MathError, match="outside the formulas"):
+        cli.render_latex([("a", False)])
+
+
+def test_render_latex_sizes_in_ex(monkeypatch):
+    fake_tex_tools(monkeypatch, pages=1)
+    assert cli.render_latex([("a", False)]) == {
+        ("a", False): cli.math_img_html("<svg/>", "a", False, 1.0, 1.0, 0.0)}
+
+
+@needs_latex
+def test_render_latex_real_batch(capsys):
+    items = [("\\frac{a}{b}", False), ("\\undefinedmacro x", False), ("\\frac{a}{", False),
+             ("x % not a comment end", False), ("\\sum_{n=1}^{\\infty} \\frac{1}{n^2}", True)]
+    rendered = cli.render_latex(items)
+    assert rendered[("\\undefinedmacro x", False)] is None
+    assert rendered[("\\frac{a}{", False)] is None
+    for item in (items[0], items[3], items[4]):
+        assert rendered[item].count('<img class="math" src="data:image/svg+xml;base64,') == 1
+    assert "vertical-align:-0.000ex" not in rendered[items[0]]  # a fraction has depth
+    assert rendered[items[4]].startswith('<span class="math display">')
+    err = capsys.readouterr().err
+    assert "Warning: formula left as TeX source (LaTeX error): \\undefinedmacro x" in err
+    assert "Warning: formula left as TeX source (unbalanced braces): \\frac{a}{" in err

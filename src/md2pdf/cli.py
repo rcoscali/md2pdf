@@ -1203,6 +1203,117 @@ def render_mathjax(items: list[MathItem]) -> dict[MathItem, str | None]:
     return rendered
 
 
+LATEX_PREAMBLE = (
+    "\\documentclass{article}\n"
+    "\\usepackage{amsmath,amssymb}\n"
+    "\\usepackage[active,tightpage]{preview}\n"
+    "\\begin{document}\n"
+)
+LATEX_EX_PT = 4.30554  # x-height of Computer Modern at 10pt: LaTeX sizes become ex
+
+_DVISVGM_SIZE_RE = re.compile(r"width=(-?[\d.]+)pt, height=(-?[\d.]+)pt, depth=(-?[\d.]+)pt")
+_LATEX_ERROR_LINE_RE = re.compile(r"^l\.(\d+)\b", re.MULTILINE)
+
+
+def _braces_balanced(tex: str) -> bool:
+    # An unbalanced formula would make TeX swallow the rest of the batch.
+    depth = 0
+    for token in re.findall(r"\\.|[{}]", tex, re.DOTALL):
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _latex_document(items: list[MathItem]) -> tuple[str, list[tuple[int, int]]]:
+    """The batch document, one preview page per formula, and each formula's
+    first and last line. The newline before the closing $ keeps a % in the
+    formula from commenting it out."""
+    parts = [LATEX_PREAMBLE]
+    spans = []
+    line = LATEX_PREAMBLE.count("\n") + 1
+    for tex, display in items:
+        snippet = ("\\begin{preview}$" + ("\\displaystyle " if display else "")
+                   + tex + "\n$\\end{preview}\n")
+        last = line + snippet.count("\n") - 1
+        spans.append((line, last))
+        parts.append(snippet)
+        line = last + 1
+    parts.append("\\end{document}\n")
+    return "".join(parts), spans
+
+
+def _run_math_tool(cmd: list[str], cwd: str, env: dict | None = None):
+    try:
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                              timeout=MATH_TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        raise MathError(f"{cmd[0]} timed out after {MATH_TIMEOUT} s") from None
+    except OSError as exc:
+        raise MathError(f"cannot run {cmd[0]}: {exc}") from None
+
+
+def render_latex(items: list[MathItem]) -> dict[MathItem, str | None]:
+    """Render formulas with latex + dvisvgm; None for a formula LaTeX rejects.
+
+    Raises MathError when the tools are missing or the output cannot be
+    mapped back to the formulas.
+    """
+    for tool in ("latex", "dvisvgm"):
+        if shutil.which(tool) is None:
+            raise MathError(f"'{tool}' not found")
+    rendered: dict[MathItem, str | None] = {}
+    batch = []
+    for item in items:
+        if _braces_balanced(item[0]):
+            batch.append(item)
+        else:
+            _warn_bad_formula(item[0], "unbalanced braces")
+            rendered[item] = None
+    if not batch:
+        return rendered
+    source, spans = _latex_document(batch)
+    try:
+        with tempfile.TemporaryDirectory(prefix="md2pdf-math-") as tmp:
+            with open(os.path.join(tmp, "math.tex"), "w", encoding="utf-8") as f:
+                f.write(source)
+            # No shell escape, no reading or writing outside the directory.
+            env = {**os.environ, "openin_any": "p", "openout_any": "p"}
+            _run_math_tool(["latex", "-no-shell-escape", "-interaction=nonstopmode",
+                            "math.tex"], tmp, env)
+            dvi = _run_math_tool(["dvisvgm", "--page=1-", "--no-fonts", "--bbox=preview",
+                                  "-o", "p%p.svg", "math.dvi"], tmp)
+            sizes = _DVISVGM_SIZE_RE.findall(dvi.stdout + dvi.stderr)
+            # %p is zero-padded, so the names sort in page order.
+            pages = sorted(n for n in os.listdir(tmp) if n.startswith("p") and n.endswith(".svg"))
+            if len(pages) != len(batch) or len(sizes) != len(batch):
+                raise MathError(f"LaTeX produced {len(pages)} pages for {len(batch)} formulas")
+            with open(os.path.join(tmp, "math.log"), encoding="utf-8", errors="replace") as f:
+                error_lines = [int(n) for n in _LATEX_ERROR_LINE_RE.findall(f.read())]
+            bad = set()
+            for n in error_lines:
+                owners = [i for i, (first, last) in enumerate(spans) if first <= n <= last]
+                if not owners:
+                    raise MathError(f"LaTeX error outside the formulas (line {n})")
+                bad.update(owners)
+            for i, ((tex, display), page, size) in enumerate(zip(batch, pages, sizes)):
+                if i in bad:
+                    _warn_bad_formula(tex, "LaTeX error")
+                    rendered[(tex, display)] = None
+                    continue
+                with open(os.path.join(tmp, page), encoding="utf-8") as f:
+                    svg = f.read()
+                width, height, depth = (float(v) / LATEX_EX_PT for v in size)
+                rendered[(tex, display)] = math_img_html(svg, tex, display,
+                                                         width, height + depth, depth)
+    except OSError as exc:
+        raise MathError(f"LaTeX math failed: {exc}") from None
+    return rendered
+
+
 def preprocess_horizontal_rules(text: str) -> str:
     """Rewrite `---` horizontal rules as `***`, except a leading YAML frontmatter.
 
