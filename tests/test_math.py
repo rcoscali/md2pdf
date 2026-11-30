@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -112,6 +113,8 @@ def test_mathjax_img_without_an_ex_width_is_none():
 @pytest.mark.parametrize("tex, expected", [
     ("x \\tag{1}", ("x ", "(1)")),
     ("x \\tag*{A}", ("x ", "A")),
+    ("x \\tag*{}", ("x ", "")),
+    ("x \\tag{\\alpha}", ("x \\tag{\\alpha}", None)),
     ("x \\tag{ 2a }", ("x ", "(2a)")),
     ("x \\tag{1} \\tag{2}", ("x \\tag{1} \\tag{2}", None)),
     ("x \\tag{$a$}", ("x \\tag{$a$}", None)),
@@ -136,6 +139,13 @@ def test_render_math_gives_the_engine_the_body_and_inserts_the_tag(monkeypatch):
                                 '</span></span>')
     assert '<span class="math-tag">A</span></span>' in rendered[same_body]
     assert rendered[plain] == '<span class="math display"><img>y</span>'
+
+
+def test_render_math_empty_starred_tag_adds_no_label(monkeypatch):
+    monkeypatch.setattr(cli, "render_mathjax", lambda items: {
+        item: f'<span class="math display"><img>{item[0]}</span>' for item in items})
+    item = ("E \\tag*{}", True)
+    assert cli.render_math([item], "mathjax")[item] == '<span class="math display"><img>E </span>'
 
 
 def test_render_math_tagged_formula_rejected_stays_none(monkeypatch):
@@ -278,7 +288,7 @@ def test_render_latex_without_tools_raises(monkeypatch):
         cli.render_latex([("a", False)])
 
 
-def fake_tex_tools(monkeypatch, log="", pages=1, sizes=None):
+def fake_tex_tools(monkeypatch, log="", pages=1, sizes=None, size_line="4.30554pt,4.30554pt,0.0pt"):
     """latex writes *log* and one size line per formula (*sizes* of them);
     dvisvgm writes *pages* SVGs. Returns the recorded dvisvgm command."""
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/" + name)
@@ -291,9 +301,11 @@ def fake_tex_tools(monkeypatch, log="", pages=1, sizes=None):
             tag = re.search(r"\\typeout\{(md2pdf-[0-9a-f]+):", source)[1]
             count = source.count("\\typeout{") if sizes is None else sizes
             with open(f"{cwd}/math.log", "w") as f:
-                f.write("".join(f"{tag}:4.30554pt,4.30554pt,0.0pt\n" for _ in range(count)) + log)
+                f.write("".join(f"{tag}:{size_line}\n" for _ in range(count)) + log)
+            seen["latex"] = kw
             return done(rc=1 if log else 0)
         seen["cmd"] = cmd
+        seen["dvisvgm"] = kw
         for n in range(1, pages + 1):
             with open(f"{cwd}/p{n}.svg", "w") as f:
                 f.write("<svg version='1.1' xmlns='http://www.w3.org/2000/svg'></svg>")
@@ -335,6 +347,29 @@ def test_render_latex_sizes_in_ex(monkeypatch):
         ("a", False): cli.math_img_html(svg, "a", False, 1.0, 1.0, 0.0)}
 
 
+def test_render_latex_never_generates_fonts_or_reads_the_terminal(monkeypatch):
+    monkeypatch.setenv("TEXMFOUTPUT", "/somewhere")
+    seen = fake_tex_tools(monkeypatch, pages=1)
+    cli.render_latex([("a", False)])
+    assert "--no-mktexmf" in seen["cmd"]
+    for tool in ("latex", "dvisvgm"):
+        env = seen[tool]["env"]
+        assert "TEXMFOUTPUT" not in env
+        for key in ("MKTEXTFM", "MKTEXMF", "MKTEXPK", "MKTEXFMT"):
+            assert env[key] == "0"
+        assert env["openin_any"] == env["openout_any"] == "p"
+        assert env["max_print_line"] == "1000"
+        assert seen[tool]["stdin"] is subprocess.DEVNULL
+
+
+def test_render_latex_clamps_a_negative_width(monkeypatch):
+    fake_tex_tools(monkeypatch, pages=1, size_line="-20.0pt,4.30554pt,0.0pt")
+    html_out = cli.render_latex([("\\hspace{-20pt}", False)])[("\\hspace{-20pt}", False)]
+    svg = base64.b64decode(re.search(r"base64,([^\"]+)", html_out)[1]).decode()
+    assert "viewBox='0 0 0.000000 " in svg and "width='0.000000pt'" in svg
+    assert "width:0.000ex" in html_out
+
+
 def test_render_latex_turns_every_dvisvgm_special_off(monkeypatch):
     seen = fake_tex_tools(monkeypatch, pages=1)
     cli.render_latex([("a", False)])
@@ -356,6 +391,28 @@ def test_render_latex_real_batch(capsys):
     err = capsys.readouterr().err
     assert "Warning: LaTeX rejected formula (LaTeX error), using MathJax: \\undefinedmacro x" in err
     assert "Warning: LaTeX rejected formula (unbalanced braces), using MathJax: \\frac{a}{" in err
+
+
+@needs_latex
+def test_render_latex_cannot_make_metafont_generate_a_font(monkeypatch, tmp_path):
+    var = tmp_path / "var"
+    var.mkdir()
+    monkeypatch.setenv("TEXMFVAR", str(var))
+    monkeypatch.setenv("TEXMFCACHE", str(var))
+    leftovers = []
+    run_tool = cli._run_math_tool
+
+    def spy(cmd, cwd, env=None):
+        result = run_tool(cmd, cwd, env)
+        leftovers.extend(n for n in os.listdir(cwd) if n.startswith(("zzqevil.", "missfont")))
+        return result
+
+    monkeypatch.setattr(cli, "_run_math_tool", spy)
+    tex = ("\\immediate\\openout3=zzqevil.mf \\immediate\\write3{beginchar(65,1pt\\#,1pt\\#,0);"
+           "endchar;end}\\immediate\\closeout3 \\font\\zz=zzqevil \\zz A")
+    cli.render_latex([(tex, False)])
+    assert set(leftovers) == {"zzqevil.mf"}  # METAFONT left no log, gf or missfont.log
+    assert list(var.rglob("zzqevil*")) == []
 
 
 @needs_latex
@@ -503,11 +560,22 @@ def test_math_ast_path_failure_warns_and_returns_none(monkeypatch, tmp_path, cap
 
 
 def test_math_ast_path_prints_pandoc_warnings(monkeypatch, tmp_path, capsys):
+    ast = json.dumps({"pandoc-api-version": [1, 23], "meta": {}, "blocks": [
+        {"t": "Para", "c": [{"t": "Math", "c": [{"t": "InlineMath"}, "x"]}]}]})
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 0, ast, "[WARNING] Duplicate link reference\n"))
+    monkeypatch.setattr(cli, "render_math", lambda items, engine: {})
+    path = cli.math_ast_path(str(tmp_path / "x.md"), str(tmp_path), "mathjax")
+    assert path is not None
+    assert "[WARNING] Duplicate link reference" in capsys.readouterr().err
+
+
+def test_math_ast_path_stays_silent_when_there_is_no_formula(monkeypatch, tmp_path, capsys):
     ast = json.dumps({"pandoc-api-version": [1, 23], "meta": {}, "blocks": []})
     monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
         cmd, 0, ast, "[WARNING] Duplicate link reference\n"))
     assert cli.math_ast_path(str(tmp_path / "x.md"), str(tmp_path), "mathjax") is None
-    assert "[WARNING] Duplicate link reference" in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
 
 
 def test_math_ast_path_removes_a_partial_file(monkeypatch, tmp_path, capsys):

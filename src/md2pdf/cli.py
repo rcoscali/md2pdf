@@ -1245,8 +1245,10 @@ def _braces_balanced(tex: str) -> bool:
 
 def _latex_document(items: list[MathItem], tag: str) -> tuple[str, list[tuple[int, int]]]:
     """The batch document and each formula's first and last line. A formula
-    is boxed, measured on the log (the random *tag* keeps a formula from
-    forging a size line) and shipped out as its own page, its baseline raised
+    is boxed, measured on the log (the random *tag* keeps the size lines
+    distinct from ordinary log output; a formula can still read math.tex and
+    forge one, which only changes sizes or makes the batch fall back to
+    MathJax) and shipped out as its own page, its baseline raised
     by its depth. The newline before the closing $ keeps a % in the formula
     from commenting it out."""
     parts = [LATEX_PREAMBLE]
@@ -1268,7 +1270,7 @@ def _latex_document(items: list[MathItem], tag: str) -> tuple[str, list[tuple[in
 def _run_math_tool(cmd: list[str], cwd: str, env: dict | None = None):
     try:
         return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
-                              timeout=MATH_TIMEOUT, env=env)
+                              timeout=MATH_TIMEOUT, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise MathError(f"{cmd[0]} timed out after {MATH_TIMEOUT} s") from None
     except OSError as exc:
@@ -1302,14 +1304,18 @@ def render_latex(items: list[MathItem]) -> dict[MathItem, str | None]:
         with tempfile.TemporaryDirectory(prefix="md2pdf-math-") as tmp:
             with open(os.path.join(tmp, "math.tex"), "w", encoding="utf-8") as f:
                 f.write(source)
-            # No shell escape, no reading or writing outside the directory.
+            # No shell escape, no reading or writing outside the directory, and no
+            # mktextfm/METAFONT run on a font the formula wrote itself.
             env = {**os.environ, "openin_any": "p", "openout_any": "p",
-                   "max_print_line": "1000"}
+                   "max_print_line": "1000", "MKTEXTFM": "0", "MKTEXMF": "0",
+                   "MKTEXPK": "0", "MKTEXFMT": "0"}
+            env.pop("TEXMFOUTPUT", None)
             _run_math_tool(["latex", "-no-shell-escape", "-interaction=nonstopmode",
                             "math.tex"], tmp, env)
             # All specials off: dvisvgm would run a PostScript special unsandboxed.
             _run_math_tool(["dvisvgm", "--page=1-", "--no-fonts", "--no-specials",
-                            "--bbox=none", "-o", "p%p.svg", "math.dvi"], tmp)
+                            "--no-mktexmf", "--bbox=none", "-o", "p%p.svg", "math.dvi"],
+                           tmp, env)
             try:
                 with open(os.path.join(tmp, "math.log"), encoding="utf-8",
                           errors="replace") as f:
@@ -1339,6 +1345,7 @@ def render_latex(items: list[MathItem]) -> dict[MathItem, str | None]:
                 with open(os.path.join(tmp, page), encoding="utf-8") as f:
                     svg = f.read()
                 wd, ht, dp = (float(v) for v in size)
+                wd, ht = max(0.0, wd), max(0.0, ht)
                 w, h = wd * 72 / 72.27, (ht + dp) * 72 / 72.27  # TeX pt to SVG pt
                 svg = svg.replace(
                     "<svg ", f"<svg width='{w:.6f}pt' height='{h:.6f}pt' "
@@ -1377,7 +1384,7 @@ def render_math(items: list[MathItem], engine: str) -> dict[MathItem, str | None
     for item in items:
         tex, display = item
         body, label = _split_tag(tex) if display else (tex, None)
-        bodies[item] = ((body, display), label) if label else (item, None)
+        bodies[item] = ((body, display), label) if label is not None else (item, None)
     unique = list(dict.fromkeys(body for body, _ in bodies.values()))
     rendered = _render_math_items(unique, engine)
     result = {}
@@ -1432,11 +1439,11 @@ def math_ast_path(md_path: str, md_dir: str, engine: str) -> str | None:
         ast = json.loads(result.stdout)
     except ValueError:
         return give_up("pandoc returned an invalid JSON AST")
-    if result.stderr.strip():
-        print(result.stderr.strip(), file=sys.stderr)
     items = collect_math(ast)
     if not items:
         return None
+    if result.stderr.strip():
+        print(result.stderr.strip(), file=sys.stderr)
     ast = replace_math(ast, render_math(items, engine))
     f = None
     try:
