@@ -1,0 +1,53 @@
+# nfpm configuration for the md2pdf deb and rpm packages.
+# Build with packaging/build-packages.sh, which sets MD2PDF_VERSION.
+name: md2pdf
+arch: all
+platform: linux
+version: ${MD2PDF_VERSION}
+release: 1
+section: text
+maintainer: Rémi Cohen-Scali <remi@cohenscali.net>
+license: MIT
+homepage: https://github.com/rcoscali/md2pdf
+description: |-
+  Markdown to PDF through pandoc and a pinned WeasyPrint.
+  md2pdf produces a linked table of contents, working internal links and
+  "page N / total" footers, and renders dot blocks and ASCII directory trees
+  as diagrams with graphviz. WeasyPrint 67.0 is installed on first use in a
+  per-user venv under ~/.local/share/md2pdf.
+
+contents:
+  - src: src/md2pdf/cli.py
+    dst: /usr/bin/md2pdf
+    file_info:
+      mode: 0755
+  - src: README.md
+    dst: /usr/share/doc/md2pdf/README.md
+    file_info:
+      mode: 0644
+  - src: CHANGELOG.md
+    dst: /usr/share/doc/md2pdf/CHANGELOG.md
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/md2pdf/LICENSE
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - python3 (>= 3.10)
+      - pandoc
+      - python3-venv
+    recommends:
+      - graphviz
+      - libpango-1.0-0
+      - libpangoft2-1.0-0
+  rpm:
+    depends:
+      - python3 >= 3.10
+      - pandoc
+    recommends:
+      - graphviz
+      - pango
