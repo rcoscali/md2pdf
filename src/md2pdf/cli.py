@@ -866,6 +866,100 @@ def highlight_css(style: str) -> str:
     return "\n".join(rules) + "\n"
 
 
+_HTML_TAGS = ("html|head|body|div|span|p|a|ul|ol|li|table|tr|td|th|script|"
+              "style|form|input|button|h[1-6]")
+
+_LANGUAGE_CLUES = (
+    ("diff", (
+        re.compile(r"^diff --git ", re.M),
+        re.compile(r"\AFrom [0-9a-f]{40} "),
+        re.compile(r"^--- a/.*\n\+\+\+ b/", re.M),
+        re.compile(r"^@@ -\d+(,\d+)? \+\d+(,\d+)? @@", re.M),
+    )),
+    ("xml", (re.compile(r"\A\s*<\?xml"),)),
+    ("html", (
+        re.compile(r"\A\s*<(!DOCTYPE\s+html|html)\b", re.I),
+        re.compile(rf"<({_HTML_TAGS})\b[^>]*>(?s:.*)</\1\s*>", re.I),
+    )),
+    ("cmake", (re.compile(
+        r"^\s*(cmake_minimum_required|add_executable|add_library|target_\w+|"
+        r"find_package|add_subdirectory)\s*\(", re.M | re.I),)),
+    ("makefile", (
+        re.compile(r"^\.PHONY\s*:", re.M),
+        re.compile(r"^[^\s:=#][^:=\n]*:(?!=).*\n\t", re.M),
+    )),
+    ("bash", (
+        re.compile(r"\A#!\S*?(/|\s)(ba|da|z)?sh\b"),
+        re.compile(r"^[ \t]*(fi|done|esac)[ \t]*$", re.M),
+    )),
+    ("cpp", (
+        re.compile(r"std::"),
+        re.compile(r"^\s*#\s*include\s*<[\w/]+>", re.M),
+        re.compile(r"\btemplate\s*<"),
+        re.compile(r"\bnamespace\s+\w+"),
+        re.compile(r"\bnullptr\b"),
+        re.compile(r"^\s*(public|private|protected)\s*:\s*$", re.M),
+    )),
+    ("c", (
+        re.compile(r'^\s*#\s*include\s*(<[\w/.]+\.h>|"[^"\n]+")', re.M),
+        re.compile(r"^\s*#\s*define\s", re.M),
+        re.compile(r"\bint\s+main\s*\("),
+    )),
+    ("javascript", (
+        re.compile(r"\bconsole\."),
+        re.compile(r"\brequire\s*\("),
+        re.compile(r"^\s*import\b.*\bfrom\s+['\"]", re.M),
+        re.compile(r"^\s*export\s+(default|const|function)\b", re.M),
+        re.compile(r"\bdocument\."),
+        re.compile(r"(?s)(?=.*=>)(?=.*\b(const|let)\s+\w+)"),
+    )),
+)
+
+
+def _looks_like_shell_session(code: str) -> bool:
+    lines = [ln for ln in code.splitlines() if ln.strip()]
+    prompts = sum(1 for ln in lines if ln.startswith(("$ ", "# ")))
+    return bool(lines) and prompts * 2 >= len(lines)
+
+
+def guess_language(code: str) -> str | None:
+    """Pandoc language name for an untagged code block, or None.
+
+    Conservative: a language is returned only on a strong clue, tried in a
+    fixed order (diff first, since a patch embeds other languages; C++
+    before C, since C++ code also includes .h headers).
+    """
+    for language, clues in _LANGUAGE_CLUES:
+        if any(clue.search(code) for clue in clues):
+            return language
+        if language == "bash" and _looks_like_shell_session(code):
+            return language
+    return None
+
+
+FENCE_BLOCK_RE = re.compile(
+    r"^(```|~~~)([^\n]*)\n(.*?\n)?\1[ \t]*$",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def preprocess_code_languages(text: str) -> str:
+    """Tag untagged fenced code blocks with their guessed language.
+
+    Every fenced block is matched (tagged ones too) so that scanning stays
+    in step with the fences: a tagged block's closing fence is never taken
+    for the opening of an untagged one.
+    """
+    def replace(m: re.Match) -> str:
+        if m.group(2).strip():
+            return m.group(0)
+        language = guess_language(m.group(3) or "")
+        if language is None:
+            return m.group(0)
+        return m.group(1) + language + m.group(0)[len(m.group(1)) + len(m.group(2)):]
+    return FENCE_BLOCK_RE.sub(replace, text)
+
+
 def preprocess_horizontal_rules(text: str) -> str:
     """Rewrite `---` horizontal rules as `***`, except a leading YAML frontmatter.
 
