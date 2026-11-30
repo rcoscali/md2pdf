@@ -18,6 +18,10 @@ uses [Semantic Versioning](https://semver.org/).
   guessed (diff, xml, html, cmake, makefile, bash, C++, C, JavaScript);
   `--highlight-style` picks one of pandoc's styles, `--no-highlight` turns it
   off.
+- Math formulas (`$…$`, `$$…$$`) rendered as vector images with a pinned
+  MathJax (3.2.2, installed with npm on first use) or with `latex` +
+  `dvisvgm` (`--math mathjax|latex|none`); a formula that cannot be rendered
+  stays as TeX source, with a warning.
 - Diagrams taller than the page are scaled down instead of being clipped.
 - The first line of code blocks is no longer indented by the inline code
   padding.

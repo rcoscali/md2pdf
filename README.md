@@ -4,26 +4,31 @@
 
 `md2pdf` converts Markdown to PDF through [pandoc](https://pandoc.org/) and a
 pinned [WeasyPrint](https://weasyprint.org/). It produces a linked table of
-contents, working internal links, "page N / total" footers, and renders
-` ```dot ` blocks and ASCII directory trees as diagrams with graphviz. The whole
-tool is a single Python file with no runtime dependency beyond the standard
-library.
+contents, working internal links and "page N / total" footers, and renders
+DOT, Mermaid and ASCII-tree diagrams, highlighted code and math formulas. The
+whole tool is a single Python file with no runtime dependency beyond the
+standard library.
 
 ## Features
 
 - Markdown to PDF through pandoc, with a linked table of contents
-  (`--toc-depth`), a "page N / total" footer and a running head
-  (`--no-page-numbers`).
+  (`--toc-depth`), working internal links, a "page N / total" footer and a
+  running head (`--no-page-numbers`).
 - WeasyPrint pinned to 67.0 in a dedicated venv, built on first use
   (`MD2PDF_VENV` to relocate it); `--pdf-engine` selects another engine.
 - ` ```dot ` blocks and ASCII trees rendered as images with graphviz
-  (`--dpi`, `--no-dot`, layout options).
+  (`--dpi`, `--no-dot`, layout options); diagrams taller than the page are
+  scaled down instead of clipped.
 - Mermaid diagrams (` ```mermaid ` blocks) rendered with a pinned mermaid-cli
   (`--no-mermaid`, `--mermaid-theme`).
 - Syntax-highlighted code blocks, with the language of untagged blocks
   guessed (`--highlight-style`, `--no-highlight`).
+- Math formulas (`$…$`, `$$…$$`) rendered as vector images with MathJax or
+  LaTeX (`--math`).
 - Several inputs into one output directory; missing directories are created.
 - Lone `---` rules are no longer read by pandoc as YAML metadata.
+- A warning for images wider than the page (with Pillow installed).
+- Debian/RPM packages and signed apt/dnf repositories (see Install).
 
 ## Requirements
 
@@ -33,6 +38,11 @@ library.
 - graphviz `dot` (optional: without it, diagrams and trees stay as code blocks).
 - Node.js ≥ 18.19 and npm (optional: without them, Mermaid blocks stay as
   code). mermaid-cli is installed once, on first use, with network access.
+- For `--math latex` (optional): `latex`, `dvisvgm` and the `preview` LaTeX
+  package; on Debian/Ubuntu:
+  `sudo apt install texlive-latex-base preview-latex-style dvisvgm`. Math
+  rendered with MathJax (the default) needs Node.js ≥ 18.19 and npm, like
+  Mermaid; MathJax is installed once, on first use.
 - Network access once, the first time WeasyPrint is installed in its venv.
 - WeasyPrint's system libraries; on Debian/Ubuntu:
   `sudo apt install libpango-1.0-0 libpangoft2-1.0-0`.
@@ -180,6 +190,7 @@ others, and the exit status is 1 if any failed.
 | `--mermaid-theme NAME` | | `default`, `forest`, `dark` or `neutral` for every Mermaid diagram |
 | `--highlight-style NAME` | `pygments` | Code colours: `pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock` |
 | `--no-highlight` | off | No code colours and no language guessing |
+| `--math ENGINE` | `mathjax` | Formula renderer: `mathjax`, `latex` (falls back to `mathjax`) or `none` (TeX source) |
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
 | `--toc-depth N` | 3 | Depth of the table of contents |
@@ -281,6 +292,30 @@ tag it `text` to keep it plain. Indented code blocks are never guessed.
 `--highlight-style` selects one of pandoc's styles; the dark ones
 (`espresso`, `zenburn`, `breezedark`) also darken the background of the
 highlighted blocks. `--no-highlight` turns colours and guessing off.
+
+## Math formulas
+
+Formulas use pandoc's TeX syntax: `$…$` inline, `$$…$$` on their own line
+for a centred display formula. They become vector images that follow the
+size of the surrounding text:
+
+```markdown
+Euler: $e^{i\pi} + 1 = 0$.
+
+$$\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}$$
+```
+
+- `--math mathjax` (default): a pinned MathJax (3.2.2) installed with npm in
+  `${XDG_DATA_HOME:-~/.local/share}/md2pdf/mathjax-3.2.2/` on first use.
+- `--math latex`: `latex` and `dvisvgm`, for TeX's own typesetting (amsmath
+  and amssymb are loaded). If they are missing, md2pdf warns and uses
+  MathJax.
+- `--math none`: formulas are kept as TeX source in a code font.
+
+A formula that cannot be rendered (TeX error, missing Node.js) stays as TeX
+source and md2pdf prints a warning; the conversion itself never fails
+because of math. A literal dollar next to a digit or a word can be read as a
+formula delimiter by pandoc: write it `\$`.
 
 ## Why a pinned WeasyPrint
 
