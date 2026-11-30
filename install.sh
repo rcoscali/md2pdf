@@ -10,12 +10,19 @@ prefix="${PREFIX:-$HOME/.local}"
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 warn() { echo "install.sh: warning: $*" >&2; }
+usage() {
+  cat <<'USAGE'
+Install the single-file md2pdf from a GitHub release.
+  install.sh [--version vX.Y.Z] [--prefix DIR]
+MD2PDF_RELEASE_BASE overrides the download base URL.
+USAGE
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) [ $# -ge 2 ] || die "--version needs a value"; version="$2"; shift 2 ;;
     --prefix)  [ $# -ge 2 ] || die "--prefix needs a value";  prefix="$2";  shift 2 ;;
-    -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -29,14 +36,20 @@ else
 fi
 
 command -v curl >/dev/null || die "curl is required"
-command -v sha256sum >/dev/null || die "sha256sum is required"
+if command -v sha256sum >/dev/null; then
+  sha256() { sha256sum "$@"; }
+elif command -v shasum >/dev/null; then
+  sha256() { shasum -a 256 "$@"; }
+else
+  die "sha256sum or shasum is required"
+fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL "$base/md2pdf" -o "$tmp/md2pdf" || die "download failed: $base/md2pdf"
 curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "download failed: $base/SHA256SUMS"
 grep -E '  md2pdf$' "$tmp/SHA256SUMS" > "$tmp/md2pdf.sum" || die "no md2pdf entry in SHA256SUMS"
-(cd "$tmp" && sha256sum -c --quiet md2pdf.sum) || die "checksum mismatch, nothing installed"
+(cd "$tmp" && sha256 -c --quiet md2pdf.sum) || die "checksum mismatch, nothing installed"
 
 install -d "$prefix/bin"
 install -m 0755 "$tmp/md2pdf" "$prefix/bin/md2pdf"

@@ -54,7 +54,8 @@ By hand: download `md2pdf` and `SHA256SUMS` from the
 [release page](https://github.com/rcoscali/md2pdf/releases), then:
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS        # Linux
+shasum -a 256 -c --ignore-missing SHA256SUMS    # macOS
 install -m 0755 md2pdf ~/.local/bin/md2pdf
 ```
 

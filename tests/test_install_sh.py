@@ -20,11 +20,11 @@ def _release(tmp_path, tamper=False):
     return rel
 
 
-def _run(tmp_path, rel):
+def _run(tmp_path, rel, path="/usr/bin:/bin"):
     return subprocess.run(
         ["bash", str(ROOT / "install.sh"), "--prefix", str(tmp_path / "pfx")],
         capture_output=True, text=True,
-        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
+        env={"PATH": path, "HOME": str(tmp_path),
              "MD2PDF_RELEASE_BASE": rel.as_uri()})
 
 
@@ -40,3 +40,21 @@ def test_refuses_a_bad_checksum(tmp_path):
     res = _run(tmp_path, _release(tmp_path, tamper=True))
     assert res.returncode != 0
     assert not (tmp_path / "pfx" / "bin" / "md2pdf").exists()
+
+
+@pytest.mark.skipif(not shutil.which("shasum"), reason="needs shasum")
+@pytest.mark.parametrize("tamper", [False, True])
+def test_shasum_fallback_without_sha256sum(tmp_path, tamper):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "curl", "shasum", "perl", "grep", "mktemp", "install",
+                 "rm", "sed", "python3", "env", "dirname", "cat"):
+        found = shutil.which(tool, path="/usr/bin:/bin")
+        if found:
+            (bin_dir / tool).symlink_to(found)
+    res = _run(tmp_path, _release(tmp_path, tamper=tamper), path=str(bin_dir))
+    installed = (tmp_path / "pfx" / "bin" / "md2pdf").exists()
+    if tamper:
+        assert res.returncode != 0 and not installed
+    else:
+        assert res.returncode == 0 and installed, res.stderr

@@ -32,7 +32,7 @@ def test_real_conversion(tmp_path):
     out = tmp_path / "out" / "sample.pdf"
     env = dict(os.environ, PYTHONPATH=str(SRC))
     res = subprocess.run([sys.executable, "-m", "md2pdf", str(md), str(out)],
-                         capture_output=True, text=True, env=env)
+                         capture_output=True, text=True, env=env, timeout=900)
     assert res.returncode == 0, res.stderr
     reader = pypdf.PdfReader(str(out))
     assert reader.metadata.title == "Sample document"
