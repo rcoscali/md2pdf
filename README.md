@@ -17,7 +17,7 @@ library.
 - WeasyPrint pinned to 67.0 in a dedicated venv, built on first use
   (`MD2PDF_VENV` to relocate it); `--pdf-engine` selects another engine.
 - ` ```dot ` blocks and ASCII trees rendered as images with graphviz
-  (`--dpi`, `--no-dot`).
+  (`--dpi`, `--no-dot`, layout options).
 - Several inputs into one output directory; missing directories are created.
 - Lone `---` rules are no longer read by pandoc as YAML metadata.
 
@@ -166,6 +166,10 @@ others, and the exit status is 1 if any failed.
 |---|---|---|
 | `--dpi N` | 150 | Resolution of the rendered diagrams |
 | `--no-dot` | off | Keep DOT blocks and trees as code |
+| `--dot-engine NAME` | `dot` | Layout engine: `dot`, `neato`, `fdp`, `sfdp`, `circo`, `twopi`, `osage` |
+| `--dot-attr KEY=VALUE` | | Graph attribute forced on every diagram (repeatable) |
+| `--dot-rankdir DIR` | | `TB`, `LR`, `BT` or `RL`; shortcut for `--dot-attr rankdir=DIR` |
+| `--dot-auto-layout` | off | Re-lay out diagrams too wide for the page |
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
 | `--toc-depth N` | 3 | Depth of the table of contents |
@@ -191,7 +195,29 @@ tree diagram:
     ```
 
 Each diagram is rendered to PNG and embedded in the document before pandoc
-runs. Without graphviz, or with `--no-dot`, the blocks stay as code.
+runs. Diagrams wider or taller than the page are scaled down to fit it.
+Without graphviz, or with `--no-dot`, the blocks stay as code.
+
+### Layout control
+
+Words after `dot` on the opening line set the layout of that block:
+
+    ```dot rankdir=TB nodesep=0.3 engine=neato auto=yes
+    digraph G { ... }
+    ```
+
+`engine` picks the graphviz layout engine, `auto` (`yes`/`no`) switches the
+auto layout on or off, and any other `KEY=VALUE` is a graph attribute. Quote
+values that contain spaces (`label="My graph"`). The command-line options
+`--dot-engine`, `--dot-attr`, `--dot-rankdir` and `--dot-auto-layout` apply
+the same settings to every diagram, ASCII trees included. A block's options
+win over the command line, which wins over attributes written in the graph.
+
+The auto layout is off by default. When a diagram is too large for the page
+and would be shrunk, md2pdf also renders it with the opposite direction
+(`LR` ↔ `TB`, unless `rankdir` was set by an option), through graphviz
+`unflatten` (`dot` engine only), and with both. It keeps the version shown
+largest on the page, if it is at least 10% larger than the original.
 
 ## Why a pinned WeasyPrint
 

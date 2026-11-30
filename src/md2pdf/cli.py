@@ -25,6 +25,11 @@ Embedded DOT diagrams are detected as fenced code blocks with the 'dot' language
     digraph G { A -> B; }
     ```
 
+Layout can be tuned per block with KEY=VALUE words on the opening line
+(```dot rankdir=TB engine=neato auto=yes), or for every diagram with
+--dot-engine, --dot-attr KEY=VALUE, --dot-rankdir and --dot-auto-layout.
+Block options win over the command line, which wins over the graph source.
+
 Fenced code blocks containing an ASCII directory/hierarchy tree (lines with ├──, └──, │)
 are automatically detected and converted to a Graphviz tree diagram:
 
