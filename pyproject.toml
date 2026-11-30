@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "md2pdf"
+dynamic = ["version"]
+description = "Markdown to PDF through pandoc and a pinned WeasyPrint: linked table of contents, page numbers, rendered DOT diagrams and ASCII trees."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Rémi Cohen-Scali", email = "remi@cohenscali.net" }]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["markdown", "pdf", "pandoc", "weasyprint", "graphviz"]
+classifiers = [
+  "Environment :: Console",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3",
+  "Topic :: Text Processing :: Markup :: Markdown",
+]
+
+[project.optional-dependencies]
+images = ["Pillow"]
+test = ["pytest>=7", "pypdf>=4"]
+
+[project.scripts]
+md2pdf = "md2pdf.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/rcoscali/md2pdf"
+Issues = "https://github.com/rcoscali/md2pdf/issues"
+
+[tool.hatch.version]
+path = "src/md2pdf/cli.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/md2pdf"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["integration: needs pandoc and installs the pinned WeasyPrint (network, once)"]

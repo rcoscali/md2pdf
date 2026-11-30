@@ -1,0 +1,4 @@
+"""Markdown to PDF through pandoc and a pinned WeasyPrint."""
+from .cli import __version__
+
+__all__ = ["__version__"]

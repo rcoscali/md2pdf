@@ -65,6 +65,8 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
+__version__ = "1.0.0"
+
 import argparse
 import base64
 import fcntl
@@ -115,9 +117,8 @@ blockquote {
 }
 table { border-collapse: collapse; width: 100%; }
 th, td { border: 1px solid #ccc; padding: 4px 8px; }
-/* Une ligne de tableau ne se coupe pas entre deux pages : sans cela
-   weasyprint scinde la ligne et ses cellules se retrouvent orphelines en
-   tete de page suivante, rattachees visuellement a rien. */
+/* A table row never splits across two pages: otherwise weasyprint cuts the
+   row and its cells end up orphaned at the top of the next page. */
 tr { break-inside: avoid; page-break-inside: avoid; }
 thead { display: table-header-group; }
 th { background: #eee; }
@@ -608,10 +609,10 @@ def convert(
     # no notion of either; they must become images in the markdown source).
     preprocessed = preprocess_dot_blocks(source, use_dot, dpi)
     preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi)
-    # AVANT pandoc, et sans toucher au document : voir
-    # `preprocess_horizontal_rules` pour le defaut mesure (un `---` isole lu
-    # comme un bloc de metadonnees YAML, qui fait echouer la conversion ou
-    # AVALER le contenu en silence).
+    # BEFORE pandoc, without touching the document: see
+    # `preprocess_horizontal_rules` for the defect (a lone `---` read as a
+    # YAML metadata block, which fails the conversion or silently SWALLOWS
+    # content).
     preprocessed = preprocess_horizontal_rules(preprocessed)
 
     md_dir = os.path.dirname(os.path.abspath(input_path))
@@ -755,6 +756,7 @@ def resolve_output(input_path: str, output: str | None) -> str:
 
 def main():
     parser = argparse.ArgumentParser(
+        prog="md2pdf",
         description="Convert a Markdown file to PDF via pandoc, with a linked "
                      "table of contents and rendered DOT diagrams.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -800,6 +802,9 @@ def main():
         type=int,
         default=3,
         help="Deepest heading level included in the table of contents (default: 3)",
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}",
     )
     args = parser.parse_args()
 

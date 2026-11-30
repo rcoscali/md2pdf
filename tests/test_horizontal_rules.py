@@ -13,21 +13,9 @@ fait l'une de deux choses :
 
 Le remede est pose dans `md2pdf` et non dans les documents.
 """
-import importlib.util
-import sys
 import unittest
-from importlib.machinery import SourceFileLoader
-from pathlib import Path
 
-# `md2pdf` n'a PAS d'extension `.py` (c'est une commande), donc
-# `spec_from_file_location` seul rend None : aucun chargeur ne se deduit du nom.
-# Le chargeur est donc nomme.
-_CHEMIN = Path(__file__).resolve().parents[1] / "md2pdf"
-_SPEC = importlib.util.spec_from_loader(
-    "md2pdf_sous_test", SourceFileLoader("md2pdf_sous_test", str(_CHEMIN)))
-m2p = importlib.util.module_from_spec(_SPEC)
-sys.modules["md2pdf_sous_test"] = m2p
-_SPEC.loader.exec_module(m2p)
+from md2pdf import cli as m2p
 
 
 class NeutraliseLesReglesHorizontales(unittest.TestCase):
