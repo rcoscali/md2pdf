@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   release:
@@ -38,3 +39,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "md2pdf $GITHUB_REF_NAME" --notes-file notes.md
+      - name: Republish the apt and dnf repositories
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run repo.yml --repo "$GITHUB_REPOSITORY" --ref main

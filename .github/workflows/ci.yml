@@ -25,7 +25,7 @@ jobs:
         with:
           path: ~/.local/share/md2pdf
           key: weasyprint-${{ hashFiles('src/md2pdf/cli.py') }}-${{ runner.os }}-py${{ matrix.python-version }}
-      - run: shellcheck install.sh packaging/*.sh
+      - run: shellcheck install.sh packaging/*.sh packaging/repo/*.sh
       - run: uv run --extra test pytest -v
 
   packages:
@@ -37,11 +37,15 @@ jobs:
           python-version: "3.12"
       - uses: ./.github/actions/setup-nfpm
       - name: System dependencies
-        run: sudo apt-get update && sudo apt-get install -y rpm
-      - run: uv run --extra test pytest -v tests/test_packages.py
+        run: sudo apt-get update && sudo apt-get install -y rpm apt-utils createrepo-c
+      - run: uv run --extra test pytest -v tests/test_packages.py tests/test_repo.py
       - run: packaging/build-packages.sh dist
       - name: Install and convert on Debian and Fedora
         run: |
           v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/md2pdf/cli.py)
           docker run --rm -v "$PWD:/src:ro" debian:stable sh /src/packaging/smoke-test.sh "/src/dist/md2pdf_${v}-1_all.deb" "$v"
           docker run --rm -v "$PWD:/src:ro" fedora:latest sh /src/packaging/smoke-test.sh "/src/dist/md2pdf-${v}-1.noarch.rpm" "$v"
+      - name: Install from the apt and dnf repositories
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/md2pdf/cli.py)
+          packaging/repo/check-repo.sh dist "$v"
