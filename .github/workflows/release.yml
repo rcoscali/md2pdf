@@ -1,0 +1,36 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: System dependencies
+        run: sudo apt-get update && sudo apt-get install -y pandoc graphviz libpango-1.0-0 libpangoft2-1.0-0
+      - name: Tag matches __version__
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/md2pdf/cli.py)
+          test "$GITHUB_REF_NAME" = "v$v" || { echo "tag $GITHUB_REF_NAME != v$v"; exit 1; }
+      - run: uv run --extra test pytest -v
+      - run: uv build
+      - name: Single file and checksums
+        run: |
+          install -m 0755 src/md2pdf/cli.py dist/md2pdf
+          cd dist && sha256sum md2pdf *.whl *.tar.gz > SHA256SUMS && cat SHA256SUMS
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## \[/{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "md2pdf $GITHUB_REF_NAME" --notes-file notes.md
