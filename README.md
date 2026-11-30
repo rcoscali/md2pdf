@@ -38,11 +38,10 @@ standard library.
 - graphviz `dot` (optional: without it, diagrams and trees stay as code blocks).
 - Node.js ≥ 18.19 and npm (optional: without them, Mermaid blocks stay as
   code). mermaid-cli is installed once, on first use, with network access.
-- For `--math latex` (optional): `latex`, `dvisvgm` and the `preview` LaTeX
-  package; on Debian/Ubuntu:
-  `sudo apt install texlive-latex-base preview-latex-style dvisvgm`. Math
+- For `--math latex` (optional): `latex` and `dvisvgm`; on Debian/Ubuntu:
+  `sudo apt install texlive-latex-base texlive-base dvisvgm`. Math
   rendered with MathJax (the default) needs Node.js ≥ 18.19 and npm, like
-  Mermaid; MathJax is installed once, on first use.
+  Mermaid; MathJax is installed once, on first use, with network access.
 - Network access once, the first time WeasyPrint is installed in its venv.
 - WeasyPrint's system libraries; on Debian/Ubuntu:
   `sudo apt install libpango-1.0-0 libpangoft2-1.0-0`.
@@ -306,10 +305,13 @@ $$\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}$$
 ```
 
 - `--math mathjax` (default): a pinned MathJax (3.2.2) installed with npm in
-  `${XDG_DATA_HOME:-~/.local/share}/md2pdf/mathjax-3.2.2/` on first use.
+  `${XDG_DATA_HOME:-~/.local/share}/md2pdf/mathjax-3.2.2/` on first use,
+  which needs network access (like Mermaid).
 - `--math latex`: `latex` and `dvisvgm`, for TeX's own typesetting (amsmath
-  and amssymb are loaded). If they are missing, md2pdf warns and uses
-  MathJax.
+  and amssymb are loaded). `latex` runs with shell escape disabled and file
+  access limited to its working directory, and `dvisvgm` with all specials
+  disabled. If the tools are missing, md2pdf warns and uses MathJax; a
+  formula LaTeX rejects is rendered with MathJax.
 - `--math none`: formulas are kept as TeX source in a code font.
 
 A formula that cannot be rendered (TeX error, missing Node.js) stays as TeX

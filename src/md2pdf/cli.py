@@ -45,9 +45,10 @@ one of pandoc's styles (HIGHLIGHT_STYLES); --no-highlight turns both off.
 Math formulas ($…$ and $$…$$) are rendered as images: --math mathjax (the
 default) uses a pinned MathJax (MATHJAX_VERSION) installed with npm in
 ${XDG_DATA_HOME:-~/.local/share}/md2pdf/mathjax-<version>/ on first use;
---math latex uses latex and dvisvgm and falls back to MathJax; --math none
-keeps the TeX source. A formula that cannot be rendered stays as TeX source,
-with a warning.
+--math latex uses latex and dvisvgm (shell escape and all dvisvgm specials
+off) and falls back to MathJax, as a whole or per formula; --math none keeps
+the TeX source. A formula that cannot be rendered stays as TeX source, with a
+warning.
 
 Fenced code blocks containing an ASCII directory/hierarchy tree (lines with ├──, └──, │)
 are automatically detected and converted to a Graphviz tree diagram:
@@ -98,6 +99,7 @@ import html
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import struct
@@ -1036,6 +1038,11 @@ def _warn_bad_formula(tex: str, reason: str) -> None:
     print(f"Warning: formula left as TeX source ({reason}): {tex.strip()}", file=sys.stderr)
 
 
+def _warn_latex_rejected(tex: str, reason: str) -> None:
+    print(f"Warning: LaTeX rejected formula ({reason}), using MathJax: {tex.strip()}",
+          file=sys.stderr)
+
+
 def _walk_math(node, fn):
     """Return *node* with every pandoc Math element replaced by fn(element)."""
     if isinstance(node, dict):
@@ -1168,11 +1175,24 @@ def _mathjax_img(svg: str, tex: str, display: bool) -> str | None:
     root = svg[:svg.find(">") + 1]
     width = re.search(r'\bwidth="([\d.]+)ex"', root)
     height = re.search(r'\bheight="([\d.]+)ex"', root)
-    if not (width and height):
+    if not height:
         return None
+    if width:
+        width_ex = float(width[1])
+    else:
+        # A tagged display formula is width="100%": MathJax then gives its
+        # real width as a min-width style, or as the viewBox (1ex = 442 units).
+        floor = re.search(r"min-width:\s*([\d.]+)ex", root)
+        box = re.search(r'\bviewBox="\s*\S+\s+\S+\s+([\d.]+)\s+[\d.]+\s*"', root)
+        if floor:
+            width_ex = float(floor[1])
+        elif box:
+            width_ex = float(box[1]) / 442
+        else:
+            return None
     align = re.search(r"vertical-align:\s*(-?[\d.]+)ex", root)
     depth = -float(align[1]) if align else 0.0
-    return math_img_html(svg, tex, display, float(width[1]), float(height[1]), depth)
+    return math_img_html(svg, tex, display, width_ex, float(height[1]), depth)
 
 
 def render_mathjax(items: list[MathItem]) -> dict[MathItem, str | None]:
@@ -1213,12 +1233,11 @@ def render_mathjax(items: list[MathItem]) -> dict[MathItem, str | None]:
 LATEX_PREAMBLE = (
     "\\documentclass{article}\n"
     "\\usepackage{amsmath,amssymb}\n"
-    "\\usepackage[active,tightpage]{preview}\n"
+    "\\newbox\\mdbox\n"
     "\\begin{document}\n"
 )
 LATEX_EX_PT = 4.30554  # x-height of Computer Modern at 10pt: LaTeX sizes become ex
 
-_DVISVGM_SIZE_RE = re.compile(r"width=(-?[\d.]+)pt, height=(-?[\d.]+)pt, depth=(-?[\d.]+)pt")
 _LATEX_ERROR_LINE_RE = re.compile(r"^l\.(\d+)\b", re.MULTILINE)
 
 
@@ -1235,16 +1254,20 @@ def _braces_balanced(tex: str) -> bool:
     return depth == 0
 
 
-def _latex_document(items: list[MathItem]) -> tuple[str, list[tuple[int, int]]]:
-    """The batch document, one preview page per formula, and each formula's
-    first and last line. The newline before the closing $ keeps a % in the
-    formula from commenting it out."""
+def _latex_document(items: list[MathItem], tag: str) -> tuple[str, list[tuple[int, int]]]:
+    """The batch document and each formula's first and last line. A formula
+    is boxed, measured on the log (the random *tag* keeps a formula from
+    forging a size line) and shipped out as its own page, its baseline raised
+    by its depth. The newline before the closing $ keeps a % in the formula
+    from commenting it out."""
     parts = [LATEX_PREAMBLE]
     spans = []
     line = LATEX_PREAMBLE.count("\n") + 1
     for tex, display in items:
-        snippet = ("\\begin{preview}$" + ("\\displaystyle " if display else "")
-                   + tex + "\n$\\end{preview}\n")
+        snippet = ("\\setbox\\mdbox\\hbox{$" + ("\\displaystyle " if display else "")
+                   + tex + "\n$}\\typeout{" + tag
+                   + ":\\the\\wd\\mdbox,\\the\\ht\\mdbox,\\the\\dp\\mdbox}"
+                   "\\shipout\\hbox{\\raise\\dp\\mdbox\\box\\mdbox}\n")
         last = line + snippet.count("\n") - 1
         spans.append((line, last))
         parts.append(snippet)
@@ -1278,28 +1301,41 @@ def render_latex(items: list[MathItem]) -> dict[MathItem, str | None]:
         if _braces_balanced(item[0]):
             batch.append(item)
         else:
-            _warn_bad_formula(item[0], "unbalanced braces")
+            _warn_latex_rejected(item[0], "unbalanced braces")
             rendered[item] = None
     if not batch:
         return rendered
-    source, spans = _latex_document(batch)
+    tag = "md2pdf-" + secrets.token_hex(8)
+    source, spans = _latex_document(batch, tag)
+    size_re = re.compile(
+        rf"^{re.escape(tag)}:(-?[\d.]+)pt,(-?[\d.]+)pt,(-?[\d.]+)pt$", re.MULTILINE)
     try:
         with tempfile.TemporaryDirectory(prefix="md2pdf-math-") as tmp:
             with open(os.path.join(tmp, "math.tex"), "w", encoding="utf-8") as f:
                 f.write(source)
             # No shell escape, no reading or writing outside the directory.
-            env = {**os.environ, "openin_any": "p", "openout_any": "p"}
+            env = {**os.environ, "openin_any": "p", "openout_any": "p",
+                   "max_print_line": "1000"}
             _run_math_tool(["latex", "-no-shell-escape", "-interaction=nonstopmode",
                             "math.tex"], tmp, env)
-            dvi = _run_math_tool(["dvisvgm", "--page=1-", "--no-fonts", "--bbox=preview",
-                                  "-o", "p%p.svg", "math.dvi"], tmp)
-            sizes = _DVISVGM_SIZE_RE.findall(dvi.stdout + dvi.stderr)
+            # All specials off: dvisvgm would run a PostScript special unsandboxed.
+            _run_math_tool(["dvisvgm", "--page=1-", "--no-fonts", "--no-specials",
+                            "--bbox=none", "-o", "p%p.svg", "math.dvi"], tmp)
+            try:
+                with open(os.path.join(tmp, "math.log"), encoding="utf-8",
+                          errors="replace") as f:
+                    log = f.read()
+            except OSError:
+                log = ""
+            sizes = size_re.findall(log)
             # %p is zero-padded, so the names sort in page order.
             pages = sorted(n for n in os.listdir(tmp) if n.startswith("p") and n.endswith(".svg"))
             if len(pages) != len(batch) or len(sizes) != len(batch):
-                raise MathError(f"LaTeX produced {len(pages)} pages for {len(batch)} formulas")
-            with open(os.path.join(tmp, "math.log"), encoding="utf-8", errors="replace") as f:
-                error_lines = [int(n) for n in _LATEX_ERROR_LINE_RE.findall(f.read())]
+                first_error = re.search(r"^! .*", log, re.MULTILINE)
+                detail = f": {first_error[0]}" if first_error else ""
+                raise MathError(
+                    f"LaTeX produced {len(pages)} pages for {len(batch)} formulas{detail}")
+            error_lines = [int(n) for n in _LATEX_ERROR_LINE_RE.findall(log)]
             bad = set()
             for n in error_lines:
                 owners = [i for i, (first, last) in enumerate(spans) if first <= n <= last]
@@ -1308,14 +1344,19 @@ def render_latex(items: list[MathItem]) -> dict[MathItem, str | None]:
                 bad.update(owners)
             for i, ((tex, display), page, size) in enumerate(zip(batch, pages, sizes)):
                 if i in bad:
-                    _warn_bad_formula(tex, "LaTeX error")
+                    _warn_latex_rejected(tex, "LaTeX error")
                     rendered[(tex, display)] = None
                     continue
                 with open(os.path.join(tmp, page), encoding="utf-8") as f:
                     svg = f.read()
-                width, height, depth = (float(v) / LATEX_EX_PT for v in size)
-                rendered[(tex, display)] = math_img_html(svg, tex, display,
-                                                         width, height + depth, depth)
+                wd, ht, dp = (float(v) for v in size)
+                w, h = wd * 72 / 72.27, (ht + dp) * 72 / 72.27  # TeX pt to SVG pt
+                svg = svg.replace(
+                    "<svg ", f"<svg width='{w:.6f}pt' height='{h:.6f}pt' "
+                    f"viewBox='0 0 {w:.6f} {h:.6f}' ", 1)
+                rendered[(tex, display)] = math_img_html(
+                    svg, tex, display, wd / LATEX_EX_PT, (ht + dp) / LATEX_EX_PT,
+                    dp / LATEX_EX_PT)
     except OSError as exc:
         raise MathError(f"LaTeX math failed: {exc}") from None
     return rendered
@@ -1327,10 +1368,18 @@ def render_math(items: list[MathItem], engine: str) -> dict[MathItem, str | None
         return {}
     if engine == "latex":
         try:
-            return render_latex(items)
+            rendered = render_latex(items)
         except MathError as exc:
             print(f"Warning: LaTeX math rendering unavailable ({exc}), using MathJax",
                   file=sys.stderr)
+        else:
+            retry = [item for item in items if rendered.get(item) is None]
+            if retry:
+                try:
+                    rendered.update(render_mathjax(retry))
+                except MathError as exc:
+                    print(f"Warning: math left as TeX source: {exc}", file=sys.stderr)
+            return rendered
     try:
         return render_mathjax(items)
     except MathError as exc:
@@ -1356,16 +1405,24 @@ def math_ast_path(md_path: str, md_dir: str, engine: str) -> str | None:
         ast = json.loads(result.stdout)
     except ValueError:
         return give_up("pandoc returned an invalid JSON AST")
+    if result.stderr.strip():
+        print(result.stderr.strip(), file=sys.stderr)
     items = collect_math(ast)
     if not items:
         return None
     ast = replace_math(ast, render_math(items, engine))
+    f = None
     try:
         with tempfile.NamedTemporaryFile("w", suffix=".json", dir=md_dir, delete=False,
                                          encoding="utf-8") as f:
             json.dump(ast, f)
             return f.name
     except OSError as exc:
+        if f is not None:
+            try:
+                os.unlink(f.name)
+            except OSError:
+                pass
         return give_up(str(exc))
 
 

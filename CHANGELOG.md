@@ -20,8 +20,9 @@ uses [Semantic Versioning](https://semver.org/).
   off.
 - Math formulas (`$…$`, `$$…$$`) rendered as vector images with a pinned
   MathJax (3.2.2, installed with npm on first use) or with `latex` +
-  `dvisvgm` (`--math mathjax|latex|none`); a formula that cannot be rendered
-  stays as TeX source, with a warning.
+  `dvisvgm` (`--math mathjax|latex|none`); LaTeX falls back to MathJax per
+  formula, and a formula that cannot be rendered stays as TeX source, with a
+  warning.
 - Diagrams taller than the page are scaled down instead of being clipped.
 - The first line of code blocks is no longer indented by the inline code
   padding.

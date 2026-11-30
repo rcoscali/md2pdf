@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: System dependencies
-        run: sudo apt-get update && sudo apt-get install -y pandoc graphviz libpango-1.0-0 libpangoft2-1.0-0 shellcheck texlive-latex-base texlive-base preview-latex-style dvisvgm
+        run: sudo apt-get update && sudo apt-get install -y pandoc graphviz libpango-1.0-0 libpangoft2-1.0-0 shellcheck texlive-latex-base texlive-base dvisvgm
       - name: Allow Chrome's sandbox (Mermaid rendering)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: actions/cache@v4

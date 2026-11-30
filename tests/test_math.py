@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import shutil
 import subprocess
 
@@ -99,6 +100,20 @@ def write_mathjax_package(root, version=cli.MATHJAX_VERSION):
     pkg = root / "node_modules" / "mathjax-full" / "package.json"
     pkg.parent.mkdir(parents=True, exist_ok=True)
     pkg.write_text(json.dumps({"name": "mathjax-full", "version": version}))
+
+
+def test_mathjax_img_takes_a_tagged_formula_width_from_the_viewbox():
+    svg = ('<svg style="vertical-align: -0.566ex;" xmlns="http://www.w3.org/2000/svg" '
+           'width="100%" height="2.262ex" role="img" focusable="false" '
+           'viewBox="0 -750 4420 1000"></svg>')
+    assert 'style="width:10.000ex;height:2.262ex;vertical-align:-0.566ex"' in cli._mathjax_img(
+        svg, "x \\tag{1}", True)
+
+
+def test_mathjax_img_takes_a_tagged_formula_width_from_min_width():
+    svg = ('<svg style="vertical-align: -0.566ex; min-width: 10.697ex;" '
+           'xmlns="http://www.w3.org/2000/svg" width="100%" height="2.262ex"></svg>')
+    assert "width:10.697ex;height:2.262ex" in cli._mathjax_img(svg, "x", True)
 
 
 def test_pinned_mathjax_already_installed_skips_npm(monkeypatch, data_home):
@@ -216,12 +231,16 @@ def test_braces_balanced(tex, balanced):
 
 
 def test_latex_document_maps_each_formula_to_its_lines():
-    source, spans = cli._latex_document([("a", False), ("b\nc", True), ("d % e", False)])
+    source, spans = cli._latex_document([("a", False), ("b\nc", True), ("d % e", False)], "md2pdf-t")
     lines = source.splitlines()
+    box = "\\setbox\\mdbox\\hbox{$"
+    end = ("$}\\typeout{md2pdf-t:\\the\\wd\\mdbox,\\the\\ht\\mdbox,\\the\\dp\\mdbox}"
+           "\\shipout\\hbox{\\raise\\dp\\mdbox\\box\\mdbox}")
     assert spans == [(5, 6), (7, 9), (10, 11)]
-    assert lines[4] == "\\begin{preview}$a"
-    assert lines[6:9] == ["\\begin{preview}$\\displaystyle b", "c", "$\\end{preview}"]
-    assert lines[9] == "\\begin{preview}$d % e"
+    assert lines[4] == box + "a"
+    assert lines[5] == end
+    assert lines[6:9] == [box + "\\displaystyle b", "c", end]
+    assert lines[9] == box + "d % e"
     assert lines[-1] == "\\end{document}"
 
 
@@ -232,28 +251,46 @@ def test_render_latex_without_tools_raises(monkeypatch):
 
 
 def fake_tex_tools(monkeypatch, log="", pages=1, sizes=None):
-    """latex writes *log*; dvisvgm writes *pages* SVGs and prints *sizes* lines."""
+    """latex writes *log* and one size line per formula (*sizes* of them);
+    dvisvgm writes *pages* SVGs. Returns the recorded dvisvgm command."""
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/" + name)
-    sizes = pages if sizes is None else sizes
+    seen = {}
 
     def run(cmd, cwd=None, **kw):
         if cmd[0] == "latex":
+            with open(f"{cwd}/math.tex", encoding="utf-8") as f:
+                source = f.read()
+            tag = re.search(r"\\typeout\{(md2pdf-[0-9a-f]+):", source)[1]
+            count = source.count("\\typeout{") if sizes is None else sizes
             with open(f"{cwd}/math.log", "w") as f:
-                f.write(log)
+                f.write("".join(f"{tag}:4.30554pt,4.30554pt,0.0pt\n" for _ in range(count)) + log)
             return done(rc=1 if log else 0)
+        seen["cmd"] = cmd
         for n in range(1, pages + 1):
             with open(f"{cwd}/p{n}.svg", "w") as f:
-                f.write("<svg/>")
-        return done(err="".join("  width=4.30554pt, height=4.30554pt, depth=0pt\n"
-                                for _ in range(sizes)))
+                f.write("<svg version='1.1' xmlns='http://www.w3.org/2000/svg'></svg>")
+        return done()
 
     monkeypatch.setattr(cli.subprocess, "run", run)
+    return seen
 
 
 def test_render_latex_page_count_mismatch_raises(monkeypatch):
     fake_tex_tools(monkeypatch, pages=1)
     with pytest.raises(cli.MathError, match="1 pages for 2 formulas"):
         cli.render_latex([("a", False), ("b", False)])
+
+
+def test_render_latex_count_error_names_the_first_latex_error(monkeypatch):
+    fake_tex_tools(monkeypatch, log="! Emergency stop.\n", pages=0, sizes=0)
+    with pytest.raises(cli.MathError, match=r"0 pages for 2 formulas: ! Emergency stop\."):
+        cli.render_latex([("a", False), ("b", False)])
+
+
+def test_render_latex_size_line_mismatch_raises(monkeypatch):
+    fake_tex_tools(monkeypatch, pages=1, sizes=0)
+    with pytest.raises(cli.MathError, match="1 pages for 1 formulas"):
+        cli.render_latex([("a", False)])
 
 
 def test_render_latex_error_outside_the_formulas_raises(monkeypatch):
@@ -264,8 +301,17 @@ def test_render_latex_error_outside_the_formulas_raises(monkeypatch):
 
 def test_render_latex_sizes_in_ex(monkeypatch):
     fake_tex_tools(monkeypatch, pages=1)
+    svg = ("<svg width='4.289455pt' height='4.289455pt' viewBox='0 0 4.289455 4.289455' "
+           "version='1.1' xmlns='http://www.w3.org/2000/svg'></svg>")
     assert cli.render_latex([("a", False)]) == {
-        ("a", False): cli.math_img_html("<svg/>", "a", False, 1.0, 1.0, 0.0)}
+        ("a", False): cli.math_img_html(svg, "a", False, 1.0, 1.0, 0.0)}
+
+
+def test_render_latex_turns_every_dvisvgm_special_off(monkeypatch):
+    seen = fake_tex_tools(monkeypatch, pages=1)
+    cli.render_latex([("a", False)])
+    assert "--no-specials" in seen["cmd"]
+    assert "--bbox=none" in seen["cmd"]
 
 
 @needs_latex
@@ -280,8 +326,18 @@ def test_render_latex_real_batch(capsys):
     assert "vertical-align:-0.000ex" not in rendered[items[0]]  # a fraction has depth
     assert rendered[items[4]].startswith('<span class="math display">')
     err = capsys.readouterr().err
-    assert "Warning: formula left as TeX source (LaTeX error): \\undefinedmacro x" in err
-    assert "Warning: formula left as TeX source (unbalanced braces): \\frac{a}{" in err
+    assert "Warning: LaTeX rejected formula (LaTeX error), using MathJax: \\undefinedmacro x" in err
+    assert "Warning: LaTeX rejected formula (unbalanced braces), using MathJax: \\frac{a}{" in err
+
+
+@needs_latex
+def test_render_latex_postscript_special_cannot_write_files(tmp_path):
+    target = tmp_path / "pwned"
+    tex = ("x\\special{ps: (" + str(target)
+           + ") (w) file dup (owned) writestring closefile}")
+    rendered = cli.render_latex([(tex, False)])
+    assert not target.exists()
+    assert "<img" in rendered[(tex, False)]
 
 
 # --- Engine chain, convert() and CLI wiring ---
@@ -313,6 +369,32 @@ def test_render_math_latex_success_skips_mathjax(monkeypatch):
     monkeypatch.setattr(cli, "render_latex", lambda items: {items[0]: "<img L>"})
     monkeypatch.setattr(cli, "render_mathjax", lambda items: pytest.fail("MathJax called"))
     assert cli.render_math([("a", False)], "latex") == {("a", False): "<img L>"}
+
+
+def test_render_math_latex_retries_rejected_formulas_with_mathjax(monkeypatch):
+    a, b = ("a", False), ("b", False)
+    seen = []
+
+    def mathjax(items):
+        seen.append(items)
+        return {b: "<img M>"}
+
+    monkeypatch.setattr(cli, "render_latex", lambda items: {a: "<img L>", b: None})
+    monkeypatch.setattr(cli, "render_mathjax", mathjax)
+    assert cli.render_math([a, b], "latex") == {a: "<img L>", b: "<img M>"}
+    assert seen == [[b]]
+
+
+def test_render_math_latex_retry_failure_leaves_tex_source(monkeypatch, capsys):
+    a = ("a", False)
+
+    def no_node(items):
+        raise cli.MathError("npm not found")
+
+    monkeypatch.setattr(cli, "render_latex", lambda items: {a: None})
+    monkeypatch.setattr(cli, "render_mathjax", no_node)
+    assert cli.render_math([a], "latex") == {a: None}
+    assert "Warning: math left as TeX source: npm not found" in capsys.readouterr().err
 
 
 def capture_math_pandoc(monkeypatch):
@@ -390,6 +472,31 @@ def test_math_ast_path_failure_warns_and_returns_none(monkeypatch, tmp_path, cap
                         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "pandoc: boom\n"))
     assert cli.math_ast_path(str(tmp_path / "x.md"), str(tmp_path), "mathjax") is None
     assert "Warning: math formulas not rendered: pandoc: boom" in capsys.readouterr().err
+
+
+def test_math_ast_path_prints_pandoc_warnings(monkeypatch, tmp_path, capsys):
+    ast = json.dumps({"pandoc-api-version": [1, 23], "meta": {}, "blocks": []})
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 0, ast, "[WARNING] Duplicate link reference\n"))
+    assert cli.math_ast_path(str(tmp_path / "x.md"), str(tmp_path), "mathjax") is None
+    assert "[WARNING] Duplicate link reference" in capsys.readouterr().err
+
+
+def test_math_ast_path_removes_a_partial_file(monkeypatch, tmp_path, capsys):
+    ast = json.dumps({"pandoc-api-version": [1, 23], "meta": {}, "blocks": [
+        {"t": "Para", "c": [{"t": "Math", "c": [{"t": "InlineMath"}, "x"]}]}]})
+    monkeypatch.setattr(cli.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, ast, ""))
+    monkeypatch.setattr(cli, "render_math", lambda items, engine: {})
+
+    def full_disk(obj, f):
+        f.write("{")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli.json, "dump", full_disk)
+    assert cli.math_ast_path(str(tmp_path / "x.md"), str(tmp_path), "mathjax") is None
+    assert list(tmp_path.iterdir()) == []
+    assert "Warning: math formulas not rendered: disk full" in capsys.readouterr().err
 
 
 def test_parser_math_default_and_choices(capsys):
