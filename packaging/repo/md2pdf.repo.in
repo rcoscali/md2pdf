@@ -1,0 +1,7 @@
+[md2pdf]
+name=md2pdf
+baseurl=@BASE_URL@/rpm
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=@BASE_URL@/md2pdf.asc

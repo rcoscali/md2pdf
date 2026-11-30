@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>md2pdf package repositories</title>
+</head>
+<body>
+<h1>md2pdf package repositories</h1>
+<p>Signed apt and dnf repositories for
+<a href="https://github.com/rcoscali/md2pdf">md2pdf</a>.
+Signing key: <a href="@BASE_URL@/md2pdf.asc">md2pdf.asc</a>,
+fingerprint <code>@KEY_FPR@</code>.</p>
+
+<h2>Debian, Ubuntu</h2>
+<pre>sudo install -d /etc/apt/keyrings
+sudo curl -fsSL @BASE_URL@/md2pdf.asc -o /etc/apt/keyrings/md2pdf.asc
+echo "deb [signed-by=/etc/apt/keyrings/md2pdf.asc] @BASE_URL@/apt ./" \
+  | sudo tee /etc/apt/sources.list.d/md2pdf.list
+sudo apt update &amp;&amp; sudo apt install md2pdf</pre>
+
+<h2>Fedora, RHEL/Rocky/Alma 10</h2>
+<pre>sudo curl -fsSL @BASE_URL@/rpm/md2pdf.repo -o /etc/yum.repos.d/md2pdf.repo
+sudo dnf install md2pdf</pre>
+<p>On RHEL-compatible systems, enable EPEL first for pandoc.
+EL9 is not supported: its python3 is 3.9.</p>
+</body>
+</html>
