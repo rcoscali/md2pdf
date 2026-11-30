@@ -66,3 +66,21 @@ def test_code_block_lines_are_aligned(tmp_path):
         page.extract_text(visitor_text=visit)
     assert set(starts) == {"alpha", "bravo", "charlie"}, starts
     assert max(starts.values()) - min(starts.values()) < 0.5, starts
+
+
+@pytest.mark.skipif(shutil.which("npm") is None, reason="npm not installed")
+def test_mermaid_block_becomes_an_image(tmp_path):
+    from md2pdf.cli import mermaid_browser
+    if mermaid_browser() is None:
+        pytest.skip("no system Chrome/Chromium")
+    md = tmp_path / "flow.md"
+    md.write_text("# Flow\n\n```mermaid\ngraph TD\n  Start --> Done\n```\n", encoding="utf-8")
+    out = tmp_path / "flow.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    res = subprocess.run([sys.executable, "-m", "md2pdf", str(md), str(out)],
+                         capture_output=True, text=True, env=env, timeout=900)
+    assert res.returncode == 0, res.stderr
+    assert "left as code" not in res.stderr, res.stderr
+    reader = pypdf.PdfReader(str(out))
+    assert sum(len(p.images) for p in reader.pages) == 1
+    assert "graph TD" not in "".join(p.extract_text() for p in reader.pages)

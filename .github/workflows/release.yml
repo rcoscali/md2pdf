@@ -19,6 +19,8 @@ jobs:
           python-version: "3.12"
       - name: System dependencies
         run: sudo apt-get update && sudo apt-get install -y pandoc graphviz libpango-1.0-0 libpangoft2-1.0-0
+      - name: Allow Chrome's sandbox (Mermaid rendering)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Tag matches __version__
         run: |
           v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/md2pdf/cli.py)

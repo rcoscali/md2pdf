@@ -366,3 +366,63 @@ def test_render_success_without_output_file_raises(monkeypatch):
     fake_which(monkeypatch, {})
     with pytest.raises(MermaidError, match="mmdc failed"):
         cli.render_mermaid_png("/x/mmdc", "graph TD", 150, None)
+
+
+# --- wiring ---
+
+def test_parser_mermaid_flags():
+    args = cli.build_parser().parse_args(["--no-mermaid", "--mermaid-theme", "dark", "in.md"])
+    assert args.no_mermaid is True and args.mermaid_theme == "dark"
+    args = cli.build_parser().parse_args(["in.md"])
+    assert args.no_mermaid is False and args.mermaid_theme is None
+
+
+def test_parser_rejects_unknown_theme(capsys):
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["--mermaid-theme", "pink", "in.md"])
+
+
+def test_main_passes_mermaid_options_to_convert(monkeypatch, tmp_path):
+    md = tmp_path / "doc.md"
+    md.write_text("# T\n")
+    seen = {}
+
+    def fake_convert(input_path, output_path, **kw):
+        seen.update(kw)
+        return True
+
+    monkeypatch.setattr(cli, "pandoc_available", lambda: True)
+    monkeypatch.setattr(cli, "pinned_weasyprint", lambda: "/x/weasyprint")
+    monkeypatch.setattr(cli, "convert", fake_convert)
+    monkeypatch.setattr(cli.sys, "argv", ["md2pdf", "--no-mermaid", "--mermaid-theme",
+                                          "neutral", str(md), str(tmp_path / "o.pdf")])
+    try:
+        cli.main()
+    except SystemExit as exc:
+        assert not exc.code
+    assert seen["use_mermaid"] is False and seen["mermaid_theme"] == "neutral"
+
+
+def test_convert_runs_mermaid_after_dot(monkeypatch, tmp_path):
+    md = tmp_path / "doc.md"
+    md.write_text("# T\n\n```mermaid\ngraph TD\n```\n")
+    order = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_dot(text, *a, **kw):
+        order.append("dot")
+        return text
+
+    def fake_mermaid(text, use_mermaid, dpi, cli_theme=None):
+        order.append(("mermaid", use_mermaid, dpi, cli_theme))
+        raise Stop
+
+    monkeypatch.setattr(cli, "dot_available", lambda: True)
+    monkeypatch.setattr(cli, "preprocess_dot_blocks", fake_dot)
+    monkeypatch.setattr(cli, "preprocess_mermaid_blocks", fake_mermaid)
+    with pytest.raises(Stop):
+        cli.convert(str(md), str(tmp_path / "o.pdf"), dpi=120,
+                    use_mermaid=True, mermaid_theme="forest")
+    assert order == ["dot", ("mermaid", True, 120, "forest")]

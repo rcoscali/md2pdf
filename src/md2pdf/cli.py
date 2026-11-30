@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-md2pdf - Convert Markdown to PDF via pandoc, rendering embedded DOT diagrams
+md2pdf - Convert Markdown to PDF via pandoc, rendering embedded DOT and Mermaid diagrams
 and ASCII trees as images, and adding a linked table of contents.
 
 Usage: md2pdf [OPTIONS] input.md [output.pdf|output_dir]
@@ -29,6 +29,13 @@ Layout can be tuned per block with KEY=VALUE words on the opening line
 (```dot rankdir=TB engine=neato auto=yes), or for every diagram with
 --dot-engine, --dot-attr KEY=VALUE, --dot-rankdir and --dot-auto-layout.
 Block options win over the command line, which wins over the graph source.
+
+Mermaid diagrams are fenced code blocks tagged 'mermaid'. They are rendered
+with a pinned mermaid-cli (MERMAID_CLI_VERSION) that md2pdf installs with npm
+in ${XDG_DATA_HOME:-~/.local/share}/md2pdf/mermaid-cli-<version>/ on first
+use; a system Chrome/Chromium is used when found. ```mermaid theme=forest
+sets a block's theme, --mermaid-theme every block's; --no-mermaid keeps them
+as code, as does any failure (with a warning).
 
 Fenced code blocks containing an ASCII directory/hierarchy tree (lines with ├──, └──, │)
 are automatically detected and converted to a Graphviz tree diagram:
@@ -960,6 +967,8 @@ def convert(
     toc_depth: int = 3,
     page_numbers: bool = True,
     dot_options: DotOptions | None = None,
+    use_mermaid: bool = True,
+    mermaid_theme: str | None = None,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -968,9 +977,10 @@ def convert(
         print("Warning: graphviz 'dot' not found — DOT blocks will be kept as code.", file=sys.stderr)
         use_dot = False
 
-    # Pre-process DOT blocks and ASCII trees before pandoc sees them (pandoc has
+    # Pre-process DOT and Mermaid blocks and ASCII trees before pandoc sees them (pandoc has
     # no notion of either; they must become images in the markdown source).
     preprocessed = preprocess_dot_blocks(source, use_dot, dpi, dot_options)
+    preprocessed = preprocess_mermaid_blocks(preprocessed, use_mermaid, dpi, mermaid_theme)
     preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi, dot_options)
     # BEFORE pandoc, without touching the document: see
     # `preprocess_horizontal_rules` for the defect (a lone `---` read as a
@@ -1139,7 +1149,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="md2pdf",
         description="Convert a Markdown file to PDF via pandoc, with a linked "
-                     "table of contents and rendered DOT diagrams.",
+                     "table of contents and rendered DOT and Mermaid diagrams.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
         usage="%(prog)s [OPTIONS] input.md [output.pdf|output_dir]\n"
@@ -1201,6 +1211,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--dot-auto-layout", action="store_true",
         help="Re-lay out diagrams too large for the page (flipped rankdir, "
              "unflatten) and keep the one shown largest",
+    )
+    parser.add_argument(
+        "--no-mermaid", action="store_true",
+        help="Keep Mermaid blocks as code (no mermaid-cli install or rendering)",
+    )
+    parser.add_argument(
+        "--mermaid-theme", choices=MERMAID_THEMES, default=None,
+        help="Mermaid theme for every diagram (a block's theme= wins)",
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}",
@@ -1270,6 +1288,8 @@ def main():
                 toc_depth=args.toc_depth,
                 page_numbers=not args.no_page_numbers,
                 dot_options=dot_options_from_args(args),
+                use_mermaid=not args.no_mermaid,
+                mermaid_theme=args.mermaid_theme,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)
