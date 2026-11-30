@@ -75,6 +75,7 @@ __version__ = "1.0.1"
 import argparse
 import base64
 import fcntl
+import json
 import os
 import re
 import shlex
@@ -556,6 +557,96 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
         return m.group(0)
 
     return FENCED_BLOCK_RE.sub(replace, text)
+
+
+# --- Mermaid diagrams ---------------------------------------------------------
+#
+# ```mermaid blocks are rendered to PNG by a pinned mermaid-cli (`mmdc`) that
+# md2pdf installs with npm in its data dir on first use, like WeasyPrint. Unlike
+# WeasyPrint it is optional: any failure leaves the block as code.
+
+MERMAID_CLI_VERSION = "11.17.1"  # 12.x needs Node >= 22.13
+MERMAID_THEMES = ("default", "forest", "dark", "neutral")
+MERMAID_BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
+MERMAID_RENDER_TIMEOUT = 60
+MERMAID_INSTALL_TIMEOUT = 600
+
+
+class MermaidError(Exception):
+    """Why a Mermaid diagram could not be rendered."""
+
+
+def mermaid_dir() -> str:
+    data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(data_home, "md2pdf", f"mermaid-cli-{MERMAID_CLI_VERSION}")
+
+
+def mermaid_browser() -> str | None:
+    """A system Chrome/Chromium for puppeteer, or None to use its own download."""
+    for name in MERMAID_BROWSERS:
+        path = shutil.which(name)
+        if path:
+            return path
+    return None
+
+
+def _mermaid_reason(stderr: str) -> str:
+    # mmdc prints "Error: ..." followed by a stack trace; npm ends with its error.
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    for line in lines:
+        if line.startswith("Error:"):
+            return line
+    return lines[-1] if lines else "no error message"
+
+
+def _mmdc_version(exe: str) -> str | None:
+    if not os.path.isfile(exe):
+        return None
+    try:
+        result = subprocess.run([exe, "--version"], capture_output=True, text=True,
+                                timeout=MERMAID_RENDER_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def pinned_mmdc() -> str:
+    """Return the pinned mmdc, installing it with npm on first use."""
+    root = mermaid_dir()
+    exe = os.path.join(root, "node_modules", ".bin", "mmdc")
+    if _mmdc_version(exe) == MERMAID_CLI_VERSION:
+        return exe
+    npm = shutil.which("npm")
+    if npm is None:
+        raise MermaidError("npm not found (install Node.js >= 18.19 and npm)")
+
+    os.makedirs(os.path.dirname(root), exist_ok=True)
+    # Same locking as pinned_weasyprint: concurrent runs wait for one install.
+    with open(root + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if _mmdc_version(exe) == MERMAID_CLI_VERSION:
+            return exe
+        print(f"md2pdf: installing mermaid-cli {MERMAID_CLI_VERSION} in {root} (once) …",
+              file=sys.stderr)
+        shutil.rmtree(root, ignore_errors=True)
+        env = dict(os.environ)
+        if mermaid_browser():
+            env["PUPPETEER_SKIP_DOWNLOAD"] = "1"
+        cmd = [npm, "install", "--prefix", root, "--no-audit", "--no-fund",
+               "--loglevel=error", f"@mermaid-js/mermaid-cli@{MERMAID_CLI_VERSION}"]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, env=env,
+                                    timeout=MERMAID_INSTALL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            shutil.rmtree(root, ignore_errors=True)
+            raise MermaidError("npm install timed out") from None
+        if result.returncode != 0:
+            shutil.rmtree(root, ignore_errors=True)
+            raise MermaidError(f"npm install failed: {_mermaid_reason(result.stderr)}")
+        found = _mmdc_version(exe)
+        if found != MERMAID_CLI_VERSION:
+            raise MermaidError(f"{exe} reports version {found!r}, expected {MERMAID_CLI_VERSION}")
+        return exe
 
 
 def preprocess_horizontal_rules(text: str) -> str:
