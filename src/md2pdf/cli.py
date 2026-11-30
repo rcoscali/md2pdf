@@ -1313,8 +1313,10 @@ def render_latex(items: list[MathItem]) -> dict[MathItem, str | None]:
             _run_math_tool(["latex", "-no-shell-escape", "-interaction=nonstopmode",
                             "math.tex"], tmp, env)
             # All specials off: dvisvgm would run a PostScript special unsandboxed.
+            # Cache and temp files stay in the work dir, so a timeout kill leaves nothing behind.
             _run_math_tool(["dvisvgm", "--page=1-", "--no-fonts", "--no-specials",
-                            "--no-mktexmf", "--bbox=none", "-o", "p%p.svg", "math.dvi"],
+                            "--no-mktexmf", "--bbox=none", "--cache=none", "--tmpdir=.",
+                            "-o", "p%p.svg", "math.dvi"],
                            tmp, env)
             try:
                 with open(os.path.join(tmp, "math.log"), encoding="utf-8",

@@ -377,6 +377,13 @@ def test_render_latex_turns_every_dvisvgm_special_off(monkeypatch):
     assert "--bbox=none" in seen["cmd"]
 
 
+def test_render_latex_keeps_dvisvgm_cache_and_tmp_in_the_work_dir(monkeypatch):
+    seen = fake_tex_tools(monkeypatch, pages=1)
+    cli.render_latex([("a", False)])
+    assert "--cache=none" in seen["cmd"]
+    assert "--tmpdir=." in seen["cmd"]
+
+
 @needs_latex
 def test_render_latex_real_batch(capsys):
     items = [("\\frac{a}{b}", False), ("\\undefinedmacro x", False), ("\\frac{a}{", False),
