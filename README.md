@@ -1,3 +1,160 @@
 # md2pdf
 
-Markdown to PDF through pandoc and a pinned WeasyPrint.
+[![ci](https://github.com/rcoscali/md2pdf/actions/workflows/ci.yml/badge.svg)](https://github.com/rcoscali/md2pdf/actions/workflows/ci.yml)
+
+`md2pdf` converts Markdown to PDF through [pandoc](https://pandoc.org/) and a
+pinned [WeasyPrint](https://weasyprint.org/). It produces a linked table of
+contents, working internal links, "page N / total" footers, and renders
+` ```dot ` blocks and ASCII directory trees as diagrams with graphviz. The whole
+tool is a single Python file with no runtime dependency beyond the standard
+library.
+
+## Features
+
+- Markdown to PDF through pandoc, with a linked table of contents
+  (`--toc-depth`), a "page N / total" footer and a running head
+  (`--no-page-numbers`).
+- WeasyPrint pinned to 67.0 in a dedicated venv, built on first use
+  (`MD2PDF_VENV` to relocate it); `--pdf-engine` selects another engine.
+- ` ```dot ` blocks and ASCII trees rendered as images with graphviz
+  (`--dpi`, `--no-dot`).
+- Several inputs into one output directory; missing directories are created.
+- Lone `---` rules are no longer read by pandoc as YAML metadata.
+
+## Requirements
+
+- Linux or macOS (md2pdf uses `fcntl`).
+- Python ≥ 3.10.
+- pandoc (required).
+- graphviz `dot` (optional: without it, diagrams and trees stay as code blocks).
+- Network access once, the first time WeasyPrint is installed in its venv.
+- WeasyPrint's system libraries; on Debian/Ubuntu:
+  `sudo apt install libpango-1.0-0 libpangoft2-1.0-0`.
+- Pillow (optional, extra `images`) to warn about oversized images.
+
+## Install
+
+With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
+
+```sh
+uv tool install git+https://github.com/rcoscali/md2pdf@v1.0.0
+# or
+pipx install git+https://github.com/rcoscali/md2pdf@v1.0.0
+```
+
+As a single file in `~/.local/bin` (checksum verified):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rcoscali/md2pdf/main/install.sh | bash
+# options: --version vX.Y.Z  --prefix DIR
+curl -fsSL https://raw.githubusercontent.com/rcoscali/md2pdf/main/install.sh | bash -s -- --version v1.0.0
+```
+
+By hand: download `md2pdf` and `SHA256SUMS` from the
+[release page](https://github.com/rcoscali/md2pdf/releases), then:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+install -m 0755 md2pdf ~/.local/bin/md2pdf
+```
+
+## Usage
+
+```text
+md2pdf [OPTIONS] input.md [output.pdf|output_dir]
+md2pdf [OPTIONS] input1.md input2.md ... output_dir
+```
+
+```sh
+md2pdf doc.md                 # writes doc.pdf beside doc.md
+md2pdf doc.md out/            # writes out/doc.pdf (out/ created if missing)
+md2pdf a.md b.md pdf/         # writes pdf/a.pdf and pdf/b.pdf
+```
+
+An output path is a directory when it exists as one, ends with `/`, or has no
+extension. Any extension other than `.pdf` is refused. With several inputs,
+the last argument must be a directory; two inputs with the same basename are
+refused before anything is converted. A failed conversion does not stop the
+others, and the exit status is 1 if any failed.
+
+| Option | Default | Effect |
+|---|---|---|
+| `--dpi N` | 150 | Resolution of the rendered diagrams |
+| `--no-dot` | off | Keep DOT blocks and trees as code |
+| `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
+| `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
+| `--toc-depth N` | 3 | Depth of the table of contents |
+| `--version` | | Print the version and exit |
+
+## Diagrams and trees
+
+Fenced blocks tagged `dot` are rendered with graphviz:
+
+    ```dot
+    digraph G { A -> B; }
+    ```
+
+Untagged fenced blocks that contain an ASCII tree (`├──`, `└──`, `│`) become a
+tree diagram:
+
+    ```
+    project/
+    ├── src/
+    │   ├── main.c
+    │   └── utils.c
+    └── Makefile
+    ```
+
+Each diagram is rendered to PNG and embedded in the document before pandoc
+runs. Without graphviz, or with `--no-dot`, the blocks stay as code.
+
+## Why a pinned WeasyPrint
+
+Two WeasyPrint versions can lay out the same table differently: 61.1 pushed a
+wide table off the page where 67.0 fits it. md2pdf therefore never uses the
+WeasyPrint found on the `PATH` by default. On first use it creates a venv of
+its own at `${XDG_DATA_HOME:-~/.local/share}/md2pdf/weasyprint-67.0/` (with
+`uv` when available, `python3 -m venv` + pip otherwise). `MD2PDF_VENV`
+overrides that location, and `--pdf-engine=/path/to/weasyprint` uses another
+installation.
+
+WeasyPrint is the default engine because it turns `[text](#anchor)` links and
+the table of contents into real PDF destinations and supports the CSS
+`@page` margin boxes used for page numbers. wkhtmltopdf turns internal links
+into `file://` URIs to a deleted temporary file and has no page numbers;
+`--pdf-engine=wkhtmltopdf` still works, with a warning.
+
+## Horizontal rules
+
+pandoc reads a lone `---` line as the start of a YAML metadata block, which
+can swallow part of the document or fail the conversion. md2pdf rewrites such
+rules as `***` before conversion. A real frontmatter at the top of the file,
+setext heading underlines and the content of code blocks are left untouched.
+
+## Development
+
+```sh
+uv run --extra test pytest                       # all tests
+uv run --extra test pytest -m "not integration"  # skip the real conversion
+```
+
+The integration test needs pandoc and installs WeasyPrint on its first run.
+The tool lives in `src/md2pdf/cli.py`; that file is also published as-is as
+the single-file `md2pdf` release asset.
+
+## Releasing
+
+1. Bump `__version__` in `src/md2pdf/cli.py`.
+2. Add a `## [X.Y.Z]` section to `CHANGELOG.md`.
+3. Tag and push:
+
+   ```sh
+   git tag -s vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
+   ```
+
+The release workflow checks that the tag matches `__version__`, runs the
+tests, and publishes the single file, the wheel, the sdist and `SHA256SUMS`.
+
+## License
+
+[MIT](LICENSE) © Rémi Cohen-Scali

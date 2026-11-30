@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+uses [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-11-30
+
+First public release.
+
+- Markdown to PDF through pandoc, with a linked table of contents
+  (`--toc-depth`), "page N / total" footer and running head
+  (`--no-page-numbers`).
+- WeasyPrint pinned to 67.0 in a dedicated venv, built on first use
+  (`MD2PDF_VENV` to relocate it); `--pdf-engine` selects another engine.
+- ```` ```dot ```` blocks and ASCII trees rendered as images with graphviz
+  (`--dpi`, `--no-dot`).
+- Several inputs into one output directory; missing directories created.
+- Lone `---` rules no longer read by pandoc as YAML metadata.
+- `--version`; `install.sh` for the single-file release.
+
+[1.0.0]: https://github.com/rcoscali/md2pdf/releases/tag/v1.0.0
