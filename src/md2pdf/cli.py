@@ -183,6 +183,7 @@ pre, code {
   padding: 2px 4px;
   border-radius: 3px;
 }
+pre code { padding: 0; background: none; border-radius: 0; }
 pre { padding: 8px; white-space: pre-wrap; word-wrap: break-word; }
 blockquote {
   border-left: 3px solid #aaa;

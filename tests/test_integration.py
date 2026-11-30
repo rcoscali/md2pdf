@@ -40,3 +40,29 @@ def test_real_conversion(tmp_path):
     assert "last-section" in reader.named_destinations
     assert "page 2 /" in reader.pages[1].extract_text()
     assert "Section 8" in "".join(p.extract_text() for p in reader.pages)
+
+
+def test_code_block_lines_are_aligned(tmp_path):
+    # Regression: the inline padding of <code> inside <pre> shifted only the
+    # first line of every code block to the right.
+    md = tmp_path / "code.md"
+    md.write_text("# Code\n\n```bash\nalpha one\nbravo two\ncharlie three\n```\n",
+                  encoding="utf-8")
+    out = tmp_path / "code.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    res = subprocess.run([sys.executable, "-m", "md2pdf", "--no-page-numbers",
+                          str(md), str(out)],
+                         capture_output=True, text=True, env=env, timeout=900)
+    assert res.returncode == 0, res.stderr
+
+    starts = {}
+
+    def visit(text, cm, tm, font, size):
+        word = (text.split() or [""])[0]
+        if word in ("alpha", "bravo", "charlie") and word not in starts:
+            starts[word] = cm[0] * tm[4] + cm[2] * tm[5] + cm[4]
+
+    for page in pypdf.PdfReader(str(out)).pages:
+        page.extract_text(visitor_text=visit)
+    assert set(starts) == {"alpha", "bravo", "charlie"}, starts
+    assert max(starts.values()) - min(starts.values()) < 0.5, starts

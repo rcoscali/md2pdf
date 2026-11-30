@@ -12,6 +12,8 @@ uses [Semantic Versioning](https://semver.org/).
   per-block options on the ` ```dot ` line, and an opt-in
   `--dot-auto-layout` that re-lays out diagrams too large for the page.
 - Diagrams taller than the page are scaled down instead of being clipped.
+- The first line of code blocks is no longer indented by the inline code
+  padding.
 - ` ```dot ` opening lines with extra words are now read as layout options;
   previously such blocks were left as code.
 
