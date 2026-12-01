@@ -16,6 +16,10 @@ uses [Semantic Versioning](https://semver.org/).
 - `--gen-completion sh|csh|zsh` prints a shell completion script to stdout,
   generated from the option parser: it completes the options, the values of
   the enumerated ones and the input/output paths.
+- An [example document](example/example.md) exercising everything md2pdf
+  renders (Latin filler text, code in nine languages, very wide and very tall
+  ASCII art, diagrams and math), shipped with the PDFs it produces under four
+  highlight themes and with `--dot-auto-layout`.
 
 ## [1.1.0] - 2026-11-30
 

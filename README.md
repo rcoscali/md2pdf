@@ -367,6 +367,35 @@ The script completes the options, the values of the enumerated ones
 parser, so it always matches the md2pdf that produced it: regenerate it after an
 upgrade (the script carries the md2pdf version in a comment).
 
+## Example document
+
+[`example/example.md`](example/example.md) is a single document exercising
+everything md2pdf renders: Latin filler text, tables, lists, code in nine
+languages, very wide and very tall ASCII art, a directory tree, `dot` and
+`mermaid` diagrams, and math formulas. The PDFs it produces sit next to it:
+
+| File | `--highlight-style` | `--dot-auto-layout` |
+|:-----|:--------------------|:--------------------|
+| `pygments.pdf` | `pygments` | off |
+| `tango.pdf` | `tango` | off |
+| `zenburn.pdf` | `zenburn` | off |
+| `breezedark.pdf` | `breezedark` | off |
+| `pygments-auto.pdf` | `pygments` | on |
+
+`pygments.pdf` and `pygments-auto.pdf` are the same document, so comparing them
+shows what the auto layout does: the very wide directory tree collapses to a
+12 mm strip without the option, and fills the page (73 × 257 mm) with it.
+
+Regenerate them all with:
+
+```sh
+for theme in pygments tango zenburn breezedark; do
+  md2pdf --highlight-style "$theme" example/example.md "example/$theme.pdf"
+done
+md2pdf --highlight-style pygments --dot-auto-layout \
+  example/example.md example/pygments-auto.pdf
+```
+
 ## Development
 
 ```sh
