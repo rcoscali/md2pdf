@@ -11,6 +11,10 @@ standard library.
 
 ## Features
 
+[Screenshots](https://packages.cohenscali.net/images/screenshots.html) of the
+rendered output, including the auto-layout of ASCII art and the syntax
+highlighting.
+
 - Markdown to PDF through pandoc, with a linked table of contents
   (`--toc-depth`), working internal links, a "page N / total" footer and a
   running head (`--no-page-numbers`).
@@ -52,7 +56,8 @@ standard library.
 ### From the apt repository (Debian, Ubuntu)
 
 The signed repository at <https://packages.cohenscali.net/> tracks every
-release. Its key fingerprint is
+release, and also hosts [screenshots](https://packages.cohenscali.net/images/screenshots.html)
+of the rendered output. Its key fingerprint is
 `4A6E 4096 F9BE 0B04 0883 D408 F8BE DAAC 9AB6 67D2`; the public key is also
 published on [keys.openpgp.org](https://keys.openpgp.org/vks/v1/by-fingerprint/4A6E4096F9BE0B040883D408F8BEDAAC9AB667D2).
 

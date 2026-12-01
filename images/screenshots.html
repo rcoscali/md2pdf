@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232f6f4f'/%3E%3C/svg%3E">
+<title>md2pdf screenshots</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto;
+    padding: 2.5rem 1.25rem 4rem;
+    max-width: 72rem;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.55;
+    background: #ffffff;
+    color: #1f2328;
+  }
+  header { max-width: 46rem; }
+  h1 { margin: 0 0 .75rem; font-size: 1.9rem; letter-spacing: -.01em; }
+  .intro { margin: 0; font-size: 1.03rem; }
+  .intro code {
+    padding: .12em .38em;
+    border-radius: .3em;
+    background: #eff1f4;
+    color: #1f2328;
+    font-size: .92em;
+  }
+  main {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 1.5rem 1.25rem;
+    margin-top: 2.25rem;
+  }
+  figure { margin: 0; }
+  a.thumb {
+    display: block;
+    position: relative;
+    border: 1px solid #d7dbe0;
+    border-radius: .6rem;
+    overflow: hidden;
+    background: #f6f7f9;
+    transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+  }
+  a.thumb::after {
+    content: "Click to enlarge";
+    position: absolute;
+    inset: auto 0 0 0;
+    padding: .35rem .55rem;
+    font-size: .72rem;
+    text-align: center;
+    color: #f5f5f5;
+    background: rgba(20, 20, 22, .72);
+    opacity: 0;
+    transition: opacity .15s ease;
+  }
+  a.thumb:hover::after,
+  a.thumb:focus-visible::after { opacity: 1; }
+  a.thumb:hover,
+  a.thumb:focus-visible {
+    transform: translateY(-2px);
+    border-color: #8b949e;
+    box-shadow: 0 8px 20px rgba(16, 20, 26, .16);
+    outline: none;
+  }
+  a.thumb img {
+    display: block;
+    width: 100%;
+    height: 11rem;
+    object-fit: cover;
+    object-position: top center;
+  }
+  figcaption { margin-top: .5rem; font-size: .86rem; color: #57606a; }
+  dialog {
+    padding: 0;
+    border: none;
+    max-width: min(96vw, 90rem);
+    max-height: 94vh;
+    border-radius: .6rem;
+    background: #14161a;
+    color: #f0f2f4;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .5);
+  }
+  dialog::backdrop { background: rgba(10, 12, 15, .78); }
+  dialog > img {
+    display: block;
+    max-width: 100%;
+    max-height: 82vh;
+    margin: 0 auto;
+    object-fit: contain;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: .5rem .75rem;
+    font-size: .85rem;
+  }
+  .bar span { flex: 1; }
+  .bar button {
+    padding: .3rem .8rem;
+    border: 1px solid #3d434b;
+    border-radius: .4rem;
+    background: #22262c;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .bar button:hover { background: #2e343c; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0f1115; color: #e6e9ed; }
+    .intro code { background: #22272e; color: #e6e9ed; }
+    a.thumb { border-color: #30363d; background: #161a1f; }
+    figcaption { color: #9aa4af; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>md2pdf screenshots</h1>
+  <p class="intro">These screenshots show what <strong>md2pdf</strong> produces when it
+  lays ASCII art out automatically to fit the page, and when it highlights code
+  blocks with pandoc's <code>tango</code> and <code>pygments</code> themes: trees
+  redrawn with graphviz, line-numbered sources, diffs, and shell and CMake
+  snippets, each rendered as page content rather than as a raw code block. Click
+  a thumbnail to open the screenshot at full size; press <kbd>Esc</kbd> or click
+  outside the image to close it.</p>
+</header>
+
+<main>
+  <figure>
+    <a class="thumb" href="2026-12-01_12-26.jpg" data-caption="ASCII tree, target layout of UserLand/fwder/">
+      <img src="2026-12-01_12-26.jpg" width="1080" height="1023" loading="lazy"
+           alt="ASCII tree of the UserLand/fwder directory, laid out to fit the page">
+    </a>
+    <figcaption>ASCII tree: the target layout of UserLand/fwder/</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-27.jpg" data-caption="ASCII tree, continued: commands and include directories">
+      <img src="2026-12-01_12-27.jpg" width="1086" height="972" loading="lazy"
+           alt="Second screen of the ASCII tree, showing the commands and include directories with their annotations">
+    </a>
+    <figcaption>Tree, continued: the commands and include directories</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-28.jpg" data-caption="Highlighted shell commands moving the dta_lint sources">
+      <img src="2026-12-01_12-28.jpg" width="1068" height="336" loading="lazy"
+           alt="Highlighted shell block with mkdir and git mv commands moving the dta_lint sources">
+    </a>
+    <figcaption>Shell block: moving the dta_lint sources</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-28_1.jpg" data-caption="Line-numbered CMakeLists for the dta_lint command">
+      <img src="2026-12-01_12-28_1.jpg" width="1083" height="1023" loading="lazy"
+           alt="Line-numbered CMakeLists snippet for the dta_lint command, with a license header and add_executable">
+    </a>
+    <figcaption>CMake: the dta_lint CMakeLists, with line numbers</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-29.jpg" data-caption="fwder CMakeLists: USE_CONDVAR and USE_SERIALIZATION options">
+      <img src="2026-12-01_12-29.jpg" width="1162" height="972" loading="lazy"
+           alt="CMakeLists for the fwder command, documenting the USE_CONDVAR and USE_SERIALIZATION definitions">
+    </a>
+    <figcaption>CMake: the fwder CMakeLists and its build options</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-30.jpg" data-caption="Key files table and the fwder_main.c mode dispatch">
+      <img src="2026-12-01_12-30.jpg" width="756" height="994" loading="lazy"
+           alt="Page with a key files table and an excerpt of fwder_main.c describing mode dispatch">
+    </a>
+    <figcaption>Key files table and the fwder_main.c excerpt</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-31.jpg" data-caption="Removing hex/hexdump, then the new fwder CMakeLists">
+      <img src="2026-12-01_12-31.jpg" width="718" height="939" loading="lazy"
+           alt="Steps deleting the hex and hexdump files, then creating the fwder CMakeLists">
+    </a>
+    <figcaption>Steps: dropping hex/hexdump, adding the CMakeLists</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-32.jpg" data-caption="Diff of the include directories for receiver_srv, dta_xcode and dta_lint">
+      <img src="2026-12-01_12-32.jpg" width="717" height="991" loading="lazy"
+           alt="Highlighted diff of target_include_directories and add_dependencies for receiver_srv, dta_xcode and dta_lint">
+    </a>
+    <figcaption>Diff: include directories of the three commands</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-35.jpg" data-caption="CMake helper for split-DWARF .dwp packaging">
+      <img src="2026-12-01_12-35.jpg" width="909" height="1000" loading="lazy"
+           alt="CMake macro packaging split-DWARF debug information into a .dwp file">
+    </a>
+    <figcaption>CMake: the split-DWARF packaging helper</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_12-36.jpg" data-caption="Moving dta_xcode and its new CMakeLists">
+      <img src="2026-12-01_12-36.jpg" width="706" height="999" loading="lazy"
+           alt="Shell commands moving the dta_xcode sources followed by the new CMakeLists for the command">
+    </a>
+    <figcaption>Shell and CMake: the dta_xcode move</figcaption>
+  </figure>
+</main>
+
+<dialog id="lightbox" aria-label="Screenshot viewer">
+  <div class="bar">
+    <span id="lightbox-caption"></span>
+    <button type="button" data-close="">Close</button>
+  </div>
+</dialog>
+
+<script>
+  (function () {
+    var lightbox = document.getElementById("lightbox");
+    var caption = document.getElementById("lightbox-caption");
+    var full = null;
+
+    function show(link) {
+      var thumb = link.querySelector("img");
+      if (!full) {
+        full = document.createElement("img");
+        lightbox.appendChild(full);
+      }
+      full.src = link.getAttribute("href");
+      full.alt = thumb ? thumb.alt : "";
+      caption.textContent = link.dataset.caption || "";
+      lightbox.showModal();
+    }
+
+    document.querySelectorAll("a.thumb").forEach(function (link) {
+      link.addEventListener("click", function (event) {
+        if (typeof lightbox.showModal !== "function") return; // follow the link
+        event.preventDefault();
+        show(link);
+      });
+    });
+
+    lightbox.addEventListener("click", function (event) {
+      if (event.target === lightbox || event.target.hasAttribute("data-close")) {
+        lightbox.close();
+      }
+    });
+  }());
+</script>
+</body>
+</html>

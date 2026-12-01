@@ -83,4 +83,13 @@ listing() {
 listing "$out/apt" apt
 listing "$out/rpm" rpm
 
+# The screenshots in images/ are part of the published site; screenshots.html
+# is the gallery, screenshots.md its Markdown counterpart.
+images_src="$here/../../images"
+if [ -d "$images_src" ] && [ -n "$(ls -A "$images_src")" ]; then
+  mkdir -p "$out/images"
+  find "$images_src" -maxdepth 1 -type f -exec cp {} "$out/images/" \;
+  listing "$out/images" images
+fi
+
 echo "repositories built in $out for $base"

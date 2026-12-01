@@ -6,6 +6,14 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A [screenshots page](images/screenshots.html) of the rendered output,
+  showing the auto-layout of ASCII art and the syntax highlighting with the
+  `tango` and `pygments` themes, with the same gallery in
+  [screenshots.md](images/screenshots.md). The gallery, `screenshots.md` and
+  the images are published on GitHub Pages under `images/`.
+
 ## [1.1.0] - 2026-11-30
 
 - Signed apt and dnf repositories on GitHub Pages

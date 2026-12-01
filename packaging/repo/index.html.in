@@ -11,6 +11,8 @@
 Signing key: <a href="@BASE_URL@/md2pdf.asc">md2pdf.asc</a>,
 fingerprint <code>@KEY_FPR@</code>.</p>
 
+<p>Screenshots of what md2pdf renders: <a href="@BASE_URL@/images/screenshots.html">screenshots</a>.</p>
+
 <h2>Debian, Ubuntu</h2>
 <pre>sudo install -d /etc/apt/keyrings
 sudo curl -fsSL @BASE_URL@/md2pdf.asc -o /etc/apt/keyrings/md2pdf.asc

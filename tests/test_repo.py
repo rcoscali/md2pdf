@@ -75,6 +75,19 @@ def test_directory_listings(site):
     assert "index.html" not in (site / "apt" / "Release").read_text()
 
 
+def test_screenshots_are_published(site):
+    images = site / "images"
+    gallery = (images / "screenshots.html").read_text()
+    thumbs = sorted({p.name for p in images.glob("*.jpg")})
+    assert thumbs, "no screenshot published"
+    for name in thumbs:
+        assert f'href="{name}"' in gallery, name
+        assert f'src="{name}"' in gallery, name
+    assert (images / "screenshots.md").is_file()
+    assert '<a href="screenshots.html">' in (images / "index.html").read_text()
+    assert f'<a href="{URL}/images/screenshots.html">' in (site / "index.html").read_text()
+
+
 def test_metadata_signatures(site, keyring):
     env, fpr = keyring
     shown = _run("gpg", "--with-colons", "--show-keys", str(site / "md2pdf.asc"), env=env).stdout
