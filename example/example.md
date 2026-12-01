@@ -220,10 +220,11 @@ int main(void) {
 
 ## Très large
 
-Le bloc ci-dessous dépasse la largeur d'une page A4. Comme un bloc de code
-ordinaire, il est replié sur la largeur disponible (`pre-wrap`) : rien n'est
-perdu, mais la mise en page se casse. C'est le compromis assumé du code
-source ; les diagrammes, eux, sont mis à l'échelle.
+Le bloc ci-dessous dépasse la largeur d'une page A4. Il n'est pas replié
+(`pre-wrap`) : md2pdf le redessine avec les caractères de boîte (`┌ ─ │ └ ▶ ▼`)
+et réduit la police jusqu'à ce que la ligne la plus longue tienne sur une seule
+ligne. La forme dessinée est conservée au caractère près, la taille du texte
+non.
 
 ```text
 +------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+

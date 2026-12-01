@@ -6,11 +6,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-01
+
 ### Added
 
 - A [screenshots page](images/screenshots.html) of the rendered output,
-  showing the auto-layout of ASCII art and the syntax highlighting with the
-  `tango` and `pygments` themes, with the same gallery in
+  showing the source markdown and the PDF it produces, with the syntax
+  highlighting of the `tango` and `pygments` themes, with the same gallery in
   [screenshots.md](images/screenshots.md). The gallery, `screenshots.md` and
   the images are published on GitHub Pages under `images/`.
 - `--gen-completion sh|csh|zsh` prints a shell completion script to stdout,
@@ -20,6 +22,18 @@ uses [Semantic Versioning](https://semver.org/).
   renders (Latin filler text, code in nine languages, very wide and very tall
   ASCII art, diagrams and math), shipped with the PDFs it produces under four
   highlight themes and with `--dot-auto-layout`.
+- ASCII box art (a drawing made of `+`, `-` and `|`) is redrawn in place with
+  the box-drawing characters `┌ ─ │ └ ├ ┬ ▶ ▼` and set at a font size that
+  keeps the widest line on one line, instead of being folded into a staircase
+  by `pre-wrap`. A block qualifies when it is untagged or tagged `text`, `txt`,
+  `plain`, `ascii` or `art` and has two or more `+---+` border rows, so a tree
+  still goes to graphviz and real code is never touched; `--no-box-art` keeps
+  the plain code.
+
+### Fixed
+
+- The README and the `--help` text claimed that a `│` line was enough to
+  trigger the graphviz ASCII-tree rendering; only `├──` and `└──` do.
 
 ## [1.1.0] - 2026-11-30
 

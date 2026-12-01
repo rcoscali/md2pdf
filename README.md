@@ -23,6 +23,8 @@ highlighting.
 - ` ```dot ` blocks and ASCII trees rendered as images with graphviz
   (`--dpi`, `--no-dot`, layout options); diagrams taller than the page are
   scaled down instead of clipped.
+- ASCII box art (a drawing made of `+`, `-` and `|`) redrawn in place with
+  box-drawing characters, sized to fit the page width (`--no-box-art`).
 - Mermaid diagrams (` ```mermaid ` blocks) rendered with a pinned mermaid-cli
   (`--no-mermaid`, `--mermaid-theme`).
 - Syntax-highlighted code blocks, with the language of untagged blocks
@@ -208,8 +210,8 @@ Fenced blocks tagged `dot` are rendered with graphviz:
     digraph G { A -> B; }
     ```
 
-Untagged fenced blocks that contain an ASCII tree (`├──`, `└──`, `│`) become a
-tree diagram:
+Untagged fenced blocks that contain an ASCII tree (a line with `├──` or `└──`;
+`│` alone does not count) become a tree diagram:
 
     ```
     project/
@@ -245,6 +247,28 @@ and would be shrunk, md2pdf also renders it with the opposite direction
 `unflatten`, and with both. These variants are tried with the `dot` engine
 only; other engines keep their layout. It keeps the version shown largest on
 the page, if it is at least 10% larger than the original.
+
+### ASCII box art
+
+Trees are *re-laid out*: graphviz decides where the nodes go, so the drawing
+you wrote is not the drawing you get. A drawing that is already the shape you
+want — a box, a pipeline, a stack of layers — must instead keep its exact
+columns, so md2pdf does not hand it to graphviz. It redraws it in place with
+box-drawing characters and shrinks the font until the widest line fits on one
+line:
+
+    +----------+     ┌──────────┐
+    | ingest   |     │ ingest   │
+    +----------+  →  └──────────┘
+
+A block is treated as box art when it is untagged (or tagged `text`, `txt`,
+`plain`, `ascii`, `art`) and has at least three lines and at least two border
+rows, a border row being `+` and three or more `-` and `+`. A single border
+row is a `+----+` comment banner or a table rule, and a tagged `c` or `python`
+block is real code; both stay as they are. Only runs of two or more `-` become
+`─`, so a lone `-` in a label survives, `-->` becomes `─▶`, and `v` under a
+stem becomes `▼`. No image is involved, so `--no-box-art` is enough to get the
+plain code back.
 
 ## Mermaid diagrams
 

@@ -50,8 +50,9 @@ off) and falls back to MathJax, as a whole or per formula; --math none keeps
 the TeX source. A formula that cannot be rendered stays as TeX source, with a
 warning.
 
-Fenced code blocks containing an ASCII directory/hierarchy tree (lines with ├──, └──, │)
-are automatically detected and converted to a Graphviz tree diagram:
+Fenced code blocks containing an ASCII directory/hierarchy tree (lines with ├── or └──;
+│ alone does not count) are automatically detected and converted to a Graphviz
+tree diagram:
 
     ```
     project/
@@ -90,7 +91,7 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import argparse
 import base64
@@ -580,6 +581,136 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
                 )
         # Fallback: keep original code block
         return m.group(0)
+
+    return FENCED_BLOCK_RE.sub(replace, text)
+
+
+# --- ASCII box art -------------------------------------------------------------
+#
+# An ASCII-art block drawn with +, - and | (a box, a pipeline, a banner) is not a
+# tree, so `is_tree_content` leaves it alone and it reaches the PDF as plain
+# code: `pre-wrap` then folds a wide drawing into an unreadable staircase.
+# Such blocks are instead re-drawn with the Unicode box-drawing characters and
+# set at a font size that keeps every line on one line, so the drawing keeps its
+# exact shape. No image is involved and nothing is re-laid out.
+
+# A border row: a run of at least three `-` fenced by `+`. Two of them make a
+# drawing; one alone is a `+----+` comment banner or a table rule, which we
+# leave as code.
+_BOX_BORDER_RE = re.compile(r"\+[-]{3,}\+")
+# Untagged blocks and the ones explicitly tagged as text are candidates; a
+# `c` or `python` block is real code and must never be rewritten.
+_BOX_ART_LANGS = frozenset({"", "text", "txt", "plain", "ascii", "art"})
+# DejaVu Sans Mono advance width, and the A4 content box in points (210 mm
+# minus the 2 cm margins, less the <pre> padding).
+_MONO_ADVANCE = 1233 / 2048
+_PAGE_TEXT_WIDTH_PT = 470.0
+_BOX_ART_MAX_FONT_PT = 9.0
+
+
+def looks_like_box_art(text: str) -> bool:
+    """True for a drawing made of +, - and | boxes, as opposed to code."""
+    if len(text.split("\n")) < 3:
+        return False
+    return sum(1 for line in text.split("\n") if _BOX_BORDER_RE.search(line)) >= 2
+
+
+def _box_junction(grid: list, row: int, col: int) -> str:
+    """Pick the box character for a `+` from its four neighbours."""
+    def at(r: int, c: int) -> str:
+        if 0 <= r < len(grid) and 0 <= c < len(grid[r]):
+            return grid[r][c]
+        return " "
+
+    left = at(row, col - 1) in "-+"
+    right = at(row, col + 1) in "-+"
+    up = at(row - 1, col) in "|+"
+    down = at(row + 1, col) in "|+"
+    return {
+        (False, True, False, True): "\u250c",   # ┌
+        (True, False, False, True): "\u2510",   # ┐
+        (False, True, True, False): "\u2514",   # └
+        (True, False, True, False): "\u2518",   # ┘
+        (True, True, False, True): "\u252c",    # ┬
+        (True, True, True, False): "\u2534",    # ┴
+        (False, True, True, True): "\u251c",    # ├
+        (True, False, True, True): "\u2524",    # ┤
+        (True, True, True, True): "\u253c",     # ┼
+        (True, True, False, False): "\u2500",   # ─
+        (False, False, True, True): "\u2502",   # │
+    }.get((left, right, up, down), "\u2500" if (left or right) else "\u2502")
+
+
+def _in_dash_run(line: str, col: int) -> bool:
+    """True when line[col] belongs to a run of two or more dashes.
+
+    A lone `-` is a minus sign or a hyphen inside a label; only a run of
+    dashes draws a horizontal border, so only a run is converted.
+    """
+    start = col
+    while start and line[start - 1] == "-":
+        start -= 1
+    end = col
+    while end + 1 < len(line) and line[end + 1] == "-":
+        end += 1
+    return end - start + 1 >= 2
+
+
+def box_art_to_unicode(text: str) -> str:
+    """Redraw +, - and | as box-drawing characters, keeping every column."""
+    # Arrows first: their `-` runs must not become a horizontal border. The
+    # result uses ─ (already Unicode), so the character pass leaves it alone.
+    text = re.sub(r"-{2,}>", lambda m: "\u2500" * (len(m.group(0)) - 1) + "\u25b6", text)
+    text = re.sub(r"<-{2,}", lambda m: "\u25c0" + "\u2500" * (len(m.group(0)) - 1), text)
+
+    # Neighbours are always read from the original drawing: converting in
+    # place would hide the `-` and `|` a later `+` still needs to see.
+    source = text.split("\n")
+    out = []
+    for row, line in enumerate(source):
+        cells = []
+        for col, ch in enumerate(line):
+            if ch == "+":
+                cells.append(_box_junction(source, row, col))
+            elif ch == "-" and _in_dash_run(line, col):
+                cells.append("\u2500")
+            elif ch == "|":
+                cells.append("\u2502")
+            elif ch == "v" and row and source[row - 1][col:col + 1] in ("|", "+"):
+                cells.append("\u25bc")          # ▼ under a stem
+            elif ch == "^" and row + 1 < len(source) \
+                    and source[row + 1][col:col + 1] in ("|", "+"):
+                cells.append("\u25b2")          # ▲ above a stem
+            else:
+                cells.append(ch)
+        out.append("".join(cells))
+    return "\n".join(out)
+
+
+def box_art_font_size(text: str) -> float:
+    """A font size at which the widest line fits the content box in one line."""
+    widest = max((len(line) for line in text.split("\n")), default=0)
+    if widest <= 0:
+        return _BOX_ART_MAX_FONT_PT
+    return min(_BOX_ART_MAX_FONT_PT, _PAGE_TEXT_WIDTH_PT / (_MONO_ADVANCE * widest))
+
+
+def preprocess_box_art(text: str) -> str:
+    """Redraw ASCII box art with box-drawing characters, sized to fit the page."""
+    def replace(m: re.Match) -> str:
+        lang = m.group(1).lower()
+        content = m.group(2)
+        if lang in {"dot", "mermaid"} or lang not in _BOX_ART_LANGS:
+            return m.group(0)
+        if not looks_like_box_art(content):
+            return m.group(0)
+        drawn = box_art_to_unicode(content)
+        size = box_art_font_size(drawn)
+        escaped = drawn.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return (
+            f'<pre class="box-art" style="font-size:{size:.2f}pt;'
+            f'line-height:1.15;white-space:pre;overflow:hidden">{escaped}</pre>'
+        )
 
     return FENCED_BLOCK_RE.sub(replace, text)
 
@@ -1672,6 +1803,7 @@ def convert(
     use_highlight: bool = True,
     highlight_style: str = HIGHLIGHT_DEFAULT_STYLE,
     math_engine: str = MATH_DEFAULT_ENGINE,
+    use_box_art: bool = True,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -1685,6 +1817,8 @@ def convert(
     preprocessed = preprocess_dot_blocks(source, use_dot, dpi, dot_options)
     preprocessed = preprocess_mermaid_blocks(preprocessed, use_mermaid, dpi, mermaid_theme)
     preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi, dot_options)
+    if use_box_art:
+        preprocessed = preprocess_box_art(preprocessed)
     # Untagged blocks left after the diagram passes get a guessed language so
     # pandoc highlights them too.
     if use_highlight:
@@ -2118,6 +2252,11 @@ def build_parser() -> argparse.ArgumentParser:
              "unflatten) and keep the one shown largest",
     )
     parser.add_argument(
+        "--no-box-art",
+        action="store_true",
+        help="Keep ASCII box art as plain code (no box-drawing characters)",
+    )
+    parser.add_argument(
         "--no-mermaid", action="store_true",
         help="Keep Mermaid blocks as code (no mermaid-cli install or rendering)",
     )
@@ -2229,6 +2368,7 @@ def main():
                 use_highlight=not args.no_highlight,
                 highlight_style=args.highlight_style,
                 math_engine=args.math,
+                use_box_art=not args.no_box_art,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)
