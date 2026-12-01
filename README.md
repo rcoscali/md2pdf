@@ -24,7 +24,8 @@ highlighting.
   (`--dpi`, `--no-dot`, layout options); diagrams taller than the page are
   scaled down instead of clipped.
 - ASCII box art (a drawing made of `+`, `-` and `|`) redrawn in place with
-  box-drawing characters, sized to fit the page width (`--no-box-art`).
+  box-drawing characters, or as an SVG filling the page width
+  (`--ascii-art text|svg|none`).
 - Mermaid diagrams (` ```mermaid ` blocks) rendered with a pinned mermaid-cli
   (`--no-mermaid`, `--mermaid-theme`).
 - Syntax-highlighted code blocks, with the language of untagged blocks
@@ -267,8 +268,33 @@ rows, a border row being `+` and three or more `-` and `+`. A single border
 row is a `+----+` comment banner or a table rule, and a tagged `c` or `python`
 block is real code; both stay as they are. Only runs of two or more `-` become
 `─`, so a lone `-` in a label survives, `-->` becomes `─▶`, and `v` under a
-stem becomes `▼`. No image is involved, so `--no-box-art` is enough to get the
-plain code back.
+stem becomes `▼`. `--ascii-art none` gives the plain code back.
+
+### ASCII art as an SVG
+
+The text form has to shrink the type to keep every line on one line, so a wide
+drawing ends up at 4 pt or less. `--ascii-art svg` instead emits a vector image
+sized to the content width, which a viewer can zoom into without pixelation:
+
+    md2pdf doc.md doc.pdf --ascii-art svg
+
+The image is a data-URI SVG holding one `<text>` line per row, so the PDF keeps
+selectable text and depends on the DejaVu Sans Mono the rest of the document
+already uses. It is a single unbreakable image, so a drawing taller than the
+content box is scaled down to fit one page rather than flowing across pages,
+and it is only emitted for the weasyprint engine, which honours the size; other
+engines fall back to the text form.
+
+To make the artwork independent of any installed font, pass a TrueType font and
+each glyph becomes a filled vector path:
+
+    md2pdf doc.md doc.pdf --ascii-art svg \
+        --ascii-art-font /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+
+The font must contain the box-drawing characters; a missing one is reported and
+the text form for that block is used instead. Reading the font needs
+`fontTools`, which ships in the pinned weasyprint venv, so this form needs the
+default engine.
 
 ## Mermaid diagrams
 
@@ -398,17 +424,24 @@ everything md2pdf renders: Latin filler text, tables, lists, code in nine
 languages, very wide and very tall ASCII art, a directory tree, `dot` and
 `mermaid` diagrams, and math formulas. The PDFs it produces sit next to it:
 
-| File | `--highlight-style` | `--dot-auto-layout` |
-|:-----|:--------------------|:--------------------|
-| `pygments.pdf` | `pygments` | off |
-| `tango.pdf` | `tango` | off |
-| `zenburn.pdf` | `zenburn` | off |
-| `breezedark.pdf` | `breezedark` | off |
-| `pygments-auto.pdf` | `pygments` | on |
+| File | `--highlight-style` | `--dot-auto-layout` | ASCII art |
+|:-----|:--------------------|:--------------------|:----------|
+| `pygments.pdf` | `pygments` | off | text |
+| `tango.pdf` | `tango` | off | text |
+| `zenburn.pdf` | `zenburn` | off | text |
+| `breezedark.pdf` | `breezedark` | off | text |
+| `pygments-auto.pdf` | `pygments` | on | text |
+| `pygments-svg.pdf` | `pygments` | off | svg |
+| `pygments-svg-font.pdf` | `pygments` | off | svg, outlines |
 
 `pygments.pdf` and `pygments-auto.pdf` are the same document, so comparing them
 shows what the auto layout does: the very wide directory tree collapses to a
 12 mm strip without the option, and fills the page (73 × 257 mm) with it.
+`pygments.pdf` and `pygments-svg.pdf` likewise show the two ASCII-art forms: as
+text the 129-row drawing flows across three pages, as an SVG it is scaled to fit
+one. `pygments-svg-font.pdf` repeats the SVG form with
+`--ascii-art-font .../FreeMono.ttf`, whose glyphs are vector outlines: its ASCII
+art is no longer selectable text, and it depends on no installed font.
 
 Regenerate them all with:
 
@@ -418,6 +451,11 @@ for theme in pygments tango zenburn breezedark; do
 done
 md2pdf --highlight-style pygments --dot-auto-layout \
   example/example.md example/pygments-auto.pdf
+md2pdf --highlight-style pygments --ascii-art svg \
+  example/example.md example/pygments-svg.pdf
+md2pdf --highlight-style pygments --ascii-art svg \
+  --ascii-art-font /usr/share/fonts/truetype/freefont/FreeMono.ttf \
+  example/example.md example/pygments-svg-font.pdf
 ```
 
 ## Development

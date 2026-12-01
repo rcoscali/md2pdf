@@ -91,11 +91,12 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 import argparse
 import base64
 import fcntl
+import glob
 import html
 import json
 import os
@@ -437,6 +438,7 @@ def dot_available():
 # A4 with `@page { margin: 2cm }` leaves 170 x 257 mm; WeasyPrint shows one
 # PNG pixel as one CSS pixel (1/96 in), before `max-width: 100%` shrinks it.
 PAGE_CONTENT_PX = (170 / 25.4 * 96, 257 / 25.4 * 96)
+PAGE_CONTENT_PT = (170 / 25.4 * 72, 257 / 25.4 * 72)
 AUTO_MIN_GAIN = 1.10
 _FLIPPED_RANKDIR = {"TB": "LR", "LR": "TB", "BT": "RL", "RL": "BT"}
 _RANKDIR_RE = re.compile(r'\brankdir\s*=\s*"?(\w+)', re.IGNORECASE)
@@ -687,6 +689,16 @@ def box_art_to_unicode(text: str) -> str:
     return "\n".join(out)
 
 
+BOX_ART_MODES = ("text", "svg", "none")
+BOX_ART_DEFAULT_MODE = "text"
+# An SVG is emitted at the content-box width in points, so the drawing fills the
+# width whatever the source had. Used when the engine is not weasyprint (a
+# non-weasyprint engine may not scale an SVG the way we ask), and as the unit
+# of the viewBox.
+_BOX_ART_SVG_WIDTH_PT = _PAGE_TEXT_WIDTH_PT
+_BOX_ART_LINE_HEIGHT = 1.15
+
+
 def box_art_font_size(text: str) -> float:
     """A font size at which the widest line fits the content box in one line."""
     widest = max((len(line) for line in text.split("\n")), default=0)
@@ -695,8 +707,173 @@ def box_art_font_size(text: str) -> float:
     return min(_BOX_ART_MAX_FONT_PT, _PAGE_TEXT_WIDTH_PT / (_MONO_ADVANCE * widest))
 
 
-def preprocess_box_art(text: str) -> str:
-    """Redraw ASCII box art with box-drawing characters, sized to fit the page."""
+def box_art_metrics(text: str) -> tuple[float, float, float]:
+    """Font size, advance and line height for a drawing, filling the width.
+
+    The font size is the one at which the widest line spans the whole content
+    box, so a 193-column drawing is set larger than 9 pt would allow as text
+    and a narrow one is not blown up beyond legibility.
+    """
+    lines = text.rstrip("\n").split("\n")
+    cols = max((len(line) for line in lines), default=0) or 1
+    # Filling the width, and nothing else: a 60-column drawing is set large and
+    # a 200-column one small. Unlike `box_art_font_size` there is no 9 pt cap,
+    # because the caller may scale the image down anyway.
+    size = _PAGE_TEXT_WIDTH_PT / (_MONO_ADVANCE * cols)
+    return size, size * _MONO_ADVANCE, size * _BOX_ART_LINE_HEIGHT
+
+
+def _xml_escape(text: str) -> str:
+    return (text.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+# A TrueType font supplied with --ascii-art-font, read once. Approach B: every
+# glyph becomes a vector outline, so the SVG needs no font at all.
+_BOX_ART_FONT_CACHE: dict = {}
+
+
+class BoxArtFontError(Exception):
+    """Why a --ascii-art-font file could not be used."""
+
+
+def _import_fonttools():
+    """fontTools, from this interpreter or from the pinned weasyprint venv.
+
+    md2pdf runs under the user's python, where fontTools is not installed; the
+    pinned weasyprint venv is guaranteed to have it, since weasyprint 67
+    depends on it. That venv is therefore the fallback source.
+    """
+    try:
+        import fontTools  # noqa: F401
+        from fontTools.ttLib import TTFont
+        return TTFont
+    except ImportError:
+        pass
+    venv = weasyprint_venv_dir()
+    for lib in sorted(glob.glob(os.path.join(venv, "lib", "python*", "site-packages"))):
+        if os.path.isdir(lib):
+            sys.path.insert(0, lib)
+    try:
+        from fontTools.ttLib import TTFont
+        return TTFont
+    except ImportError as exc:
+        raise BoxArtFontError(
+            "fontTools is not installed; --ascii-art-font needs it, and it "
+            f"ships with the pinned weasyprint ({venv}) once that is built"
+        ) from exc
+
+
+def load_box_art_font(path: str):
+    """Load a TrueType/OpenType font for outline extraction, or raise."""
+    cached = _BOX_ART_FONT_CACHE.get(path)
+    if cached is not None:
+        return cached
+    TTFont = _import_fonttools()
+    try:
+        font = TTFont(path, fontNumber=0)
+        upm = font["head"].unitsPerEm
+        cmap = font.getBestCmap()
+        glyphs = font.getGlyphSet()
+    except Exception as exc:
+        raise BoxArtFontError(f"{path}: {exc}") from exc
+    _BOX_ART_FONT_CACHE[path] = (font, upm, cmap, glyphs)
+    return _BOX_ART_FONT_CACHE[path]
+
+
+def box_art_font_advance(path: str) -> float:
+    """Advance width of the font as a fraction of the em, for the mono grid."""
+    _font, upm, cmap, glyphs = load_box_art_font(path)
+    space = cmap.get(ord(" "))
+    if space is None:
+        raise BoxArtFontError(f"{path}: no space glyph")
+    return glyphs[space].width / upm
+
+
+def box_art_svg_outlines(text: str, font_path: str) -> str:
+    """An SVG where every glyph of the drawing is a filled vector path."""
+    _import_fonttools()
+    from fontTools.pens.svgPathPen import SVGPathPen
+    from fontTools.pens.transformPen import TransformPen
+
+    _font, upm, cmap, glyphs = load_box_art_font(font_path)
+    advance = box_art_font_advance(font_path)
+    lines = text.rstrip("\n").split("\n")
+    cols = max((len(line) for line in lines), default=0) or 1
+    width = cols * advance
+    height = len(lines) * _BOX_ART_LINE_HEIGHT
+
+    # A glyph outline is in font units with y up; the pen is given y down and
+    # one em per line, so the transform flips, scales and lowers the baseline.
+    scale = 1.0 / upm
+    missing = set()
+    parts = []
+    for row, line in enumerate(lines):
+        baseline = row * _BOX_ART_LINE_HEIGHT + _BOX_ART_LINE_HEIGHT * 0.8
+        for col, ch in enumerate(line):
+            if ch == " ":
+                continue
+            name = cmap.get(ord(ch))
+            if name is None:
+                missing.add(ch)
+                continue
+            pen = SVGPathPen(glyphs)
+            # Scale, flip y, then translate: (x, y) -> (col*adv + x*s, base - y*s).
+            glyphs[name].draw(TransformPen(
+                pen, (scale, 0, 0, -scale,
+                      col * advance, baseline)))
+            commands = pen.getCommands()
+            if commands:
+                parts.append(f'<path d="{commands}"/>')
+    if missing:
+        raise BoxArtFontError(
+            f"{font_path}: no glyph for {' '.join(sorted(missing))}")
+    body = "".join(parts)
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.4f}" '
+        f'height="{height:.4f}" viewBox="0 0 {width:.4f} {height:.4f}">'
+        f'{body}</svg>'
+    )
+    return svg, width, height
+
+
+def box_art_svg_text(text: str, size: float, advance: float) -> str:
+    """An SVG that draws the drawing as one <text> line per row."""
+    lines = text.rstrip("\n").split("\n")
+    cols = max((len(line) for line in lines), default=0) or 1
+    width = cols * advance
+    height = len(lines) * size * _BOX_ART_LINE_HEIGHT
+    rows = []
+    for row, line in enumerate(lines):
+        if not line:
+            continue
+        baseline = row * size * _BOX_ART_LINE_HEIGHT + size * 0.8
+        rows.append(
+            f'<text x="0" y="{baseline:.4f}">{_xml_escape(line)}</text>')
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.4f}" '
+        f'height="{height:.4f}" viewBox="0 0 {width:.4f} {height:.4f}">'
+        f'<g font-family="DejaVu Sans Mono,monospace" font-size="{size:.4f}" '
+        f'xml:space="preserve">{"".join(rows)}</g></svg>'
+    )
+    return svg, width, height
+
+
+def box_art_svg_data_uri(svg: str) -> str:
+    payload = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{payload}"
+
+
+def preprocess_box_art(text: str, mode: str = BOX_ART_DEFAULT_MODE,
+                       font_path: str | None = None,
+                       pdf_engine: str = "weasyprint") -> str:
+    """Redraw ASCII box art with box-drawing characters, as text or as an SVG.
+
+    `mode="svg"` fills the content width instead of shrinking the type, which
+    only works for an engine that scales the image as asked (weasyprint); other
+    engines get the text form. `font_path` switches SVG output to vector glyph
+    outlines so the result depends on no installed font.
+    """
     def replace(m: re.Match) -> str:
         lang = m.group(1).lower()
         content = m.group(2)
@@ -705,11 +882,32 @@ def preprocess_box_art(text: str) -> str:
         if not looks_like_box_art(content):
             return m.group(0)
         drawn = box_art_to_unicode(content)
-        size = box_art_font_size(drawn)
+
+        if mode == "svg" and "weasyprint" in (pdf_engine or "").lower():
+            try:
+                if font_path:
+                    svg, width, height = box_art_svg_outlines(drawn, font_path)
+                else:
+                    size, advance, _lh = box_art_metrics(drawn)
+                    svg, width, height = box_art_svg_text(drawn, size, advance)
+            except BoxArtFontError as exc:
+                print(f"Warning: --ascii-art-font ignored: {exc}", file=sys.stderr)
+                size, advance, _lh = box_art_metrics(drawn)
+                svg, width, height = box_art_svg_text(drawn, size, advance)
+            # An SVG is a single unbreakable image: a drawing taller than the
+            # content box cannot paginate the way the <pre> does, so a tall one
+            # is scaled to fit one page instead of being clipped.
+            style = "width:100%"
+            if height / PAGE_CONTENT_PT[1] > width / PAGE_CONTENT_PT[0]:
+                style = f"width:{PAGE_CONTENT_PT[1] * width / height:.1f}pt"
+            return (f'<img class="box-art" src="{box_art_svg_data_uri(svg)}" '
+                    f'alt="ASCII art" style="{style}">')
+
         escaped = drawn.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         return (
-            f'<pre class="box-art" style="font-size:{size:.2f}pt;'
-            f'line-height:1.15;white-space:pre;overflow:hidden">{escaped}</pre>'
+            f'<pre class="box-art" style="font-size:{box_art_font_size(drawn):.2f}pt;'
+            f'line-height:{_BOX_ART_LINE_HEIGHT};white-space:pre;overflow:hidden">'
+            f'{escaped}</pre>'
         )
 
     return FENCED_BLOCK_RE.sub(replace, text)
@@ -1803,7 +2001,8 @@ def convert(
     use_highlight: bool = True,
     highlight_style: str = HIGHLIGHT_DEFAULT_STYLE,
     math_engine: str = MATH_DEFAULT_ENGINE,
-    use_box_art: bool = True,
+    ascii_art: str = BOX_ART_DEFAULT_MODE,
+    ascii_art_font: str | None = None,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -1817,8 +2016,10 @@ def convert(
     preprocessed = preprocess_dot_blocks(source, use_dot, dpi, dot_options)
     preprocessed = preprocess_mermaid_blocks(preprocessed, use_mermaid, dpi, mermaid_theme)
     preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi, dot_options)
-    if use_box_art:
-        preprocessed = preprocess_box_art(preprocessed)
+    if ascii_art != "none":
+        preprocessed = preprocess_box_art(
+            preprocessed, mode=ascii_art, font_path=ascii_art_font,
+            pdf_engine=pdf_engine)
     # Untagged blocks left after the diagram passes get a guessed language so
     # pandoc highlights them too.
     if use_highlight:
@@ -2252,9 +2453,19 @@ def build_parser() -> argparse.ArgumentParser:
              "unflatten) and keep the one shown largest",
     )
     parser.add_argument(
-        "--no-box-art",
-        action="store_true",
-        help="Keep ASCII box art as plain code (no box-drawing characters)",
+        "--ascii-art",
+        choices=BOX_ART_MODES,
+        default=BOX_ART_DEFAULT_MODE,
+        metavar="{text,svg,none}",
+        help="How to draw ASCII box art: text (box-drawing characters, the "
+             "default), svg (a vector image filling the page width) or none "
+             "(keep the plain code)",
+    )
+    parser.add_argument(
+        "--ascii-art-font",
+        metavar="FONT.ttf",
+        help="Draw --ascii-art svg glyphs as vector outlines from this TrueType "
+             "font, so the PDF depends on no installed font",
     )
     parser.add_argument(
         "--no-mermaid", action="store_true",
@@ -2303,6 +2514,10 @@ def main():
 
     if not args.paths:
         parser.error("the following arguments are required: input.md [... output]")
+
+    if args.ascii_art_font and args.ascii_art != "svg":
+        print("Warning: --ascii-art-font only applies to --ascii-art svg.",
+              file=sys.stderr)
 
     if not pandoc_available():
         sys.exit(
@@ -2368,7 +2583,8 @@ def main():
                 use_highlight=not args.no_highlight,
                 highlight_style=args.highlight_style,
                 math_engine=args.math,
-                use_box_art=not args.no_box_art,
+                ascii_art=args.ascii_art,
+                ascii_art_font=args.ascii_art_font,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)

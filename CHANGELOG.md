@@ -6,10 +6,24 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.2.0] - 2026-12-01
+## [1.3.0] - 2026-12-01
 
 ### Added
 
+- `--ascii-art text|svg|none` chooses how box art is drawn. `svg`, which is
+  off by default, emits a vector image filling the content width instead of
+  shrinking the type, so a wide drawing stays readable; a drawing taller than
+  the page is scaled to fit one page instead of flowing across pages.
+  `--ascii-art-font FONT.ttf` draws the glyphs as vector outlines from that
+  TrueType font, so the artwork depends on no installed font.
+- ASCII box art (a drawing made of `+`, `-` and `|`) is redrawn in place with
+  the box-drawing characters `┌ ─ │ └ ├ ┬ ▶ ▼` and set at a font size that
+  keeps the widest line on one line, instead of being folded into a staircase
+  by `pre-wrap`. A block qualifies when it is untagged or tagged `text`, `txt`,
+  `plain`, `ascii` or `art` and has two or more `+---+` border rows, so a tree
+  still goes to graphviz and real code is never touched.
+- Two example PDFs of that: `pygments-svg.pdf` for the SVG form and
+  `pygments-svg-font.pdf` for the vector-outline form with FreeMono.
 - A [screenshots page](images/screenshots.html) of the rendered output,
   showing the source markdown and the PDF it produces, with the syntax
   highlighting of the `tango` and `pygments` themes, with the same gallery in
@@ -22,13 +36,6 @@ uses [Semantic Versioning](https://semver.org/).
   renders (Latin filler text, code in nine languages, very wide and very tall
   ASCII art, diagrams and math), shipped with the PDFs it produces under four
   highlight themes and with `--dot-auto-layout`.
-- ASCII box art (a drawing made of `+`, `-` and `|`) is redrawn in place with
-  the box-drawing characters `┌ ─ │ └ ├ ┬ ▶ ▼` and set at a font size that
-  keeps the widest line on one line, instead of being folded into a staircase
-  by `pre-wrap`. A block qualifies when it is untagged or tagged `text`, `txt`,
-  `plain`, `ascii` or `art` and has two or more `+---+` border rows, so a tree
-  still goes to graphviz and real code is never touched; `--no-box-art` keeps
-  the plain code.
 
 ### Fixed
 

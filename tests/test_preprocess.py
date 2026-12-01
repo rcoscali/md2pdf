@@ -1,5 +1,10 @@
+import base64
+import os
+
 from md2pdf.cli import (
+    box_art_font_advance,
     box_art_font_size,
+    box_art_svg_outlines,
     box_art_to_unicode,
     extract_title,
     is_tree_content,
@@ -99,5 +104,36 @@ def test_convert_box_art_round_trip(monkeypatch, tmp_path):
     assert cli.convert(str(md), str(tmp_path / "a.pdf"), **kw)
     assert '<pre class="box-art"' in seen["md"]
 
-    assert cli.convert(str(md), str(tmp_path / "b.pdf"), use_box_art=False, **kw)
+    assert cli.convert(str(md), str(tmp_path / "b.pdf"), ascii_art="none", **kw)
     assert "box-art" not in seen["md"] and "+------+" in seen["md"]
+
+
+def test_box_art_svg_fills_the_content_width():
+    out = preprocess_box_art(f"```text\n{BOX_ART}```\n", mode="svg")
+    assert 'class="box-art"' in out and "data:image/svg+xml;base64," in out
+    assert "<pre" not in out
+
+
+def test_box_art_svg_needs_a_scaling_engine():
+    md = f"```text\n{BOX_ART}```\n"
+    assert "<pre" in preprocess_box_art(md, mode="svg", pdf_engine="wkhtmltopdf")
+
+
+def test_box_art_svg_text_is_wider_than_the_shrunk_type():
+    # 8 columns: filling the width means a font far larger than the 9 pt cap.
+    narrow = preprocess_box_art(f"```text\n{BOX_ART}```\n", mode="svg")
+    assert "<svg" in base64.b64decode(
+        narrow.split("base64,")[1].split('"')[0]).decode()
+
+
+def test_box_art_svg_outlines_come_from_the_given_font(tmp_path):
+    import pytest
+    font = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+    if not os.path.exists(font):
+        pytest.skip("DejaVu Sans Mono is not installed")
+    svg, width, height = box_art_svg_outlines(box_art_to_unicode(BOX_ART), font)
+    assert "<path" in svg and "<text" not in svg
+    # 8 columns of a monospaced font, 5 rows: the aspect ratio is the drawing's.
+    assert width == pytest.approx(8 * 1233 / 2048, rel=1e-2)
+    assert height == pytest.approx(5 * 1.15, rel=1e-2)
+    assert box_art_font_advance(font) == pytest.approx(1233 / 2048, rel=1e-3)
