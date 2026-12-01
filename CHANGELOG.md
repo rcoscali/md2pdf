@@ -23,7 +23,7 @@ uses [Semantic Versioning](https://semver.org/).
   `plain`, `ascii` or `art` and has two or more `+---+` border rows, so a tree
   still goes to graphviz and real code is never touched.
 - Two example PDFs of that: `pygments-svg.pdf` for the SVG form and
-  `pygments-svg-font.pdf` for the vector-outline form with FreeMono.
+  `pygments-svg-font.pdf` for the vector-outline form with Hack.
 - A [screenshots page](images/screenshots.html) of the rendered output,
   showing the source markdown and the PDF it produces, with the syntax
   highlighting of the `tango` and `pygments` themes, with the same gallery in

@@ -289,7 +289,7 @@ To make the artwork independent of any installed font, pass a TrueType font and
 each glyph becomes a filled vector path:
 
     md2pdf doc.md doc.pdf --ascii-art svg \
-        --ascii-art-font /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+        --ascii-art-font /usr/share/fonts/truetype/hack/Hack-Regular.ttf
 
 The font must contain the box-drawing characters; a missing one is reported and
 the text form for that block is used instead. Reading the font needs
@@ -432,7 +432,7 @@ languages, very wide and very tall ASCII art, a directory tree, `dot` and
 | `breezedark.pdf` | `breezedark` | off | text |
 | `pygments-auto.pdf` | `pygments` | on | text |
 | `pygments-svg.pdf` | `pygments` | off | svg |
-| `pygments-svg-font.pdf` | `pygments` | off | svg, outlines |
+| `pygments-svg-font.pdf` | `pygments` | off | svg, Hack outlines |
 
 `pygments.pdf` and `pygments-auto.pdf` are the same document, so comparing them
 shows what the auto layout does: the very wide directory tree collapses to a
@@ -440,8 +440,9 @@ shows what the auto layout does: the very wide directory tree collapses to a
 `pygments.pdf` and `pygments-svg.pdf` likewise show the two ASCII-art forms: as
 text the 129-row drawing flows across three pages, as an SVG it is scaled to fit
 one. `pygments-svg-font.pdf` repeats the SVG form with
-`--ascii-art-font .../FreeMono.ttf`, whose glyphs are vector outlines: its ASCII
-art is no longer selectable text, and it depends on no installed font.
+`--ascii-art-font .../Hack-Regular.ttf`, whose glyphs are vector outlines: its
+ASCII art is no longer selectable text, it depends on no installed font, and it
+draws the strokes of a different typeface.
 
 Regenerate them all with:
 
@@ -454,7 +455,7 @@ md2pdf --highlight-style pygments --dot-auto-layout \
 md2pdf --highlight-style pygments --ascii-art svg \
   example/example.md example/pygments-svg.pdf
 md2pdf --highlight-style pygments --ascii-art svg \
-  --ascii-art-font /usr/share/fonts/truetype/freefont/FreeMono.ttf \
+  --ascii-art-font /usr/share/fonts/truetype/hack/Hack-Regular.ttf \
   example/example.md example/pygments-svg-font.pdf
 ```
 
