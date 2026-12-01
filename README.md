@@ -296,6 +296,41 @@ the text form for that block is used instead. Reading the font needs
 `fontTools`, which ships in the pinned weasyprint venv, so this form needs the
 default engine.
 
+Not every font can draw the art: the glyphs of `┌ ─ │ └ ├ ┬ ▶ ▼` and the whole
+printable ASCII range must exist, and all of them must share one advance width,
+or the grid tears apart. `--list-ascii-art-fonts` reads every font file under
+the usual folders (`/usr/share/fonts`, `/usr/local/share/fonts`,
+`$XDG_DATA_HOME/fonts`, `~/.fonts`, `~/.local/share/fonts`, and the macOS ones)
+and prints the families that qualify, with their advance width and path:
+
+```console
+$ md2pdf --list-ascii-art-fonts
+Fonts --ascii-art-font can draw with: every box-drawing character,
+printable ASCII, and a single advance width.
+
+  0.500  Agave Nerd Font         /usr/share/fonts/truetype/nerd/Agave/...
+  0.602  DejaVu Sans Mono        /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+  0.602  Hack                    /usr/share/fonts/truetype/hack/Hack-Regular.ttf
+  ...
+```
+
+Read the advance column when comparing fonts: a drawing is as wide in columns as
+its source, so the same block set in a 0.500 font and in a 0.615 one differs in
+aspect, not only in style. The listing counts the files it rejected and why
+(missing box glyphs, uneven advance), which is the usual answer to "why is my
+favourite font not accepted". A family listed here can still lack a character a
+particular drawing uses (an accented label, say); that block falls back to the
+text form with a warning rather than failing. `--ascii-art text`, the default,
+needs no font file at all, since it goes through the document's own font.
+
+Nerd Font bundles are ordinary fonts as far as this goes, and are listed like
+any other: install the bundle (`fonts-nerd-fonts` on some distributions, or a
+release archive from [ryanoasis/nerd-fonts](https://github.com/ryanoasis/nerd-fonts))
+and pick whichever path the listing prints. A bundle ships the same face under
+several names — `… Nerd Font`, `… Nerd Font Mono`, `… Nerd Font Propo` — which
+differ in how the icon glyphs are sized for a terminal, not in the ASCII
+characters a drawing uses, so any of them draws the same art.
+
 ## Mermaid diagrams
 
 Fenced blocks tagged `mermaid` are rendered to PNG:
@@ -413,7 +448,8 @@ md2pdf --gen-completion csh  > ~/.tcsh_completion        # then: source it from 
 
 The script completes the options, the values of the enumerated ones
 (`--dot-engine`, `--dot-rankdir`, `--mermaid-theme`, `--highlight-style`,
-`--math`), and the Markdown and PDF paths. It is generated from the live option
+`--math`), complete the Markdown and PDF paths, and the `--ascii-art-font`
+files. It is generated from the live option
 parser, so it always matches the md2pdf that produced it: regenerate it after an
 upgrade (the script carries the md2pdf version in a comment).
 

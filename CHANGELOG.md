@@ -6,6 +6,27 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-02
+
+### Added
+
+- `--list-ascii-art-fonts` prints the installed fonts that `--ascii-art-font`
+  can draw with, and exits. It reads every font file under the usual folders
+  (`/usr/share/fonts`, `/usr/local/share/fonts`, `$XDG_DATA_HOME/fonts`,
+  `~/.fonts`, `~/.local/share/fonts`, and the macOS ones) and keeps the
+  families that have the box-drawing characters, the whole printable ASCII
+  range, and a single advance width — the same two conditions the outline
+  drawing itself needs. The listing gives each family's advance width and
+  path, and counts the files it rejected and why, so "why is my font not
+  accepted" has an answer. Nerd Font bundles are listed like any other font.
+
+### Changed
+
+- The vector-outline example, `example/pygments-svg-font.pdf`, is drawn with
+  Hack instead of FreeMono: FreeMono's advance (0.600 em) and strokes are so
+  close to DejaVu Sans Mono's (0.602 em) that the difference the example is
+  meant to show was invisible.
+
 ## [1.3.0] - 2026-12-01
 
 ### Added

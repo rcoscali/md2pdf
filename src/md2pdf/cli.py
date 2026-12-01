@@ -91,7 +91,7 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 import argparse
 import base64
@@ -99,6 +99,7 @@ import fcntl
 import glob
 import html
 import json
+import logging
 import os
 import re
 import secrets
@@ -911,6 +912,164 @@ def preprocess_box_art(text: str, mode: str = BOX_ART_DEFAULT_MODE,
         )
 
     return FENCED_BLOCK_RE.sub(replace, text)
+
+
+# --- Which installed fonts can draw the art ----------------------------------
+#
+# --list-ascii-art-fonts answers "which of my fonts may I pass to
+# --ascii-art-font?" by reading every font file it can find, so the answer is
+# the same check the outline drawing makes rather than a documented guess.
+
+# Everything box_art_to_unicode can produce, plus the arrows it turns `-->` and
+# `<--` into. A drawing may also contain letters, digits and punctuation from
+# its labels, hence the printable ASCII below.
+BOX_ART_GLYPHS = "\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u2534\u253c\u2500\u2502\u25b6\u25c0\u25bc\u25b2"
+_BOX_ART_ASCII = "".join(chr(c) for c in range(0x20, 0x7f))
+# Glyphs probed for a single advance: the whole grid must move by one width, so
+# a font whose box characters or ASCII are not all the same width would tear.
+_BOX_ART_PROBE = BOX_ART_GLYPHS + "aZ1 ."
+_FONT_EXTENSIONS = (".ttf", ".otf", ".ttc")
+
+
+def ascii_art_font_dirs() -> list:
+    """The usual font folders, existing or not, in the order they are scanned."""
+    home = os.path.expanduser("~")
+    data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+    return [
+        "/usr/share/fonts",
+        "/usr/local/share/fonts",
+        os.path.join(data, "fonts"),
+        os.path.join(home, ".fonts"),
+        os.path.join(home, ".local", "share", "fonts"),
+        "/Library/Fonts",
+        os.path.join(home, "Library", "Fonts"),
+        "/System/Library/Fonts",
+    ]
+
+
+def font_files(dirs=None) -> list:
+    """Every font file under `dirs` (the usual folders by default), deduplicated."""
+    found, seen = [], set()
+    for directory in dirs if dirs is not None else ascii_art_font_dirs():
+        for root, _subdirs, names in os.walk(directory):
+            for name in names:
+                if not name.lower().endswith(_FONT_EXTENSIONS):
+                    continue
+                path = os.path.realpath(os.path.join(root, name))
+                if path not in seen:
+                    seen.add(path)
+                    found.append(path)
+    return sorted(found)
+
+
+def box_art_font_shortfalls(advances: dict) -> list:
+    """Why a font whose glyphs have these advances cannot draw the art.
+
+    `advances` maps a character to its advance width as a fraction of the em,
+    and holds the characters the font does have. An empty list means it can.
+    """
+    problems = []
+    missing = [c for c in BOX_ART_GLYPHS + _BOX_ART_ASCII if c not in advances]
+    drawn = [c for c in missing if c not in _BOX_ART_ASCII]
+    if drawn:
+        problems.append("no glyph for " + " ".join(drawn))
+    plain = len(missing) - len(drawn)
+    if plain:
+        problems.append(f"no glyph for {plain} ASCII character"
+                        + ("s" if plain > 1 else ""))
+    widths = {round(advances[c], 4) for c in _BOX_ART_PROBE if c in advances}
+    if len(widths) > 1:
+        problems.append("uneven advance (" +
+                        ", ".join(f"{w:.3f}" for w in sorted(widths)) + ")")
+    return problems
+
+
+def inspect_box_art_font(path: str):
+    """Read one font file: (family, style, advance, problems).
+
+    `advance` is the grid width as a fraction of the em (None when unknown) and
+    `problems` is empty when the font can draw the art. `family` is the
+    typographic family when the font has one, so a bold cut and a regular one
+    of the same face do not appear as two families.
+    """
+    TTFont = _import_fonttools()
+    font = TTFont(path, fontNumber=0, lazy=True)
+    names = font["name"]
+    family = (names.getDebugName(16) or names.getDebugName(1)
+              or os.path.basename(path)).strip()
+    style = (names.getDebugName(17) or names.getDebugName(2) or "").strip()
+    cmap = font.getBestCmap() or {}
+    glyphs, upm = font.getGlyphSet(), font["head"].unitsPerEm
+    advances = {}
+    for ch in BOX_ART_GLYPHS + _BOX_ART_ASCII:
+        glyph = cmap.get(ord(ch))
+        if glyph is not None:
+            advances[ch] = glyphs[glyph].width / upm
+    return family, style, advances.get(" "), box_art_font_shortfalls(advances)
+
+
+def list_box_art_fonts(dirs=None) -> int:
+    """Print the fonts --ascii-art-font can draw with, and return how many."""
+    _import_fonttools()             # raise here, not once per font file
+    files = font_files(dirs)
+    # fontTools logs a warning per odd table (a stale timestamp, a 65529-unit
+    # advance) while reading; those files are simply skipped, and the report
+    # below already says how many, so the log would only bury the answer.
+    logging.getLogger("fontTools").setLevel(logging.CRITICAL)
+    usable, skipped = {}, {"glyph": 0, "advance": 0, "unreadable": 0}
+    for path in files:
+        try:
+            family, style, advance, problems = inspect_box_art_font(path)
+        except Exception:           # not a font fontTools reads: count, go on
+            skipped["unreadable"] += 1
+            continue
+        if problems:
+            uneven = any(p.startswith("uneven") for p in problems)
+            skipped["advance" if uneven else "glyph"] += 1
+            continue
+        # One entry per family, preferring the regular face over a bold cut.
+        regular = 0 if style.lower() in ("", "regular", "book") else 1
+        best = usable.get(family)
+        if best is None or regular < best[0]:
+            usable[family] = (regular, advance, path)
+
+    rows = sorted((adv, fam, p) for fam, (_r, adv, p) in usable.items())
+    out = sys.stdout
+    if not rows:
+        print("No installed font can draw ASCII art.", file=out)
+        print("Install one, e.g.: sudo apt install fonts-dejavu-mono fonts-hack",
+              file=out)
+        return 0
+
+    width = max(len(family) for _a, family, _p in rows)
+    print("Fonts --ascii-art-font can draw with: every box-drawing character,",
+          file=out)
+    print("printable ASCII, and a single advance width.", file=out)
+    print(file=out)
+    for advance, family, path in rows:
+        print(f"  {advance:.3f}  {family:<{width}}  {path}", file=out)
+    print(file=out)
+    plural = "y" if len(rows) == 1 else "ies"
+    rejected = ", ".join(
+        part for part in (
+            f"{skipped['glyph']} without the box glyphs",
+            f"{skipped['advance']} with an uneven advance",
+            f"{skipped['unreadable']} unreadable" if skipped["unreadable"] else "",
+        ) if part
+    )
+    print(f"  {len(rows)} usable famil{plural}, out of {len(files)} font files "
+          f"({rejected})", file=out)
+    print(file=out)
+    print("Use one with:", file=out)
+    print("  md2pdf doc.md doc.pdf --ascii-art svg --ascii-art-font <path>",
+          file=out)
+    print("--ascii-art text, the default, needs no font file: it uses the font",
+          file=out)
+    print("of the document. A font listed here can still lack a character that a",
+          file=out)
+    print("particular drawing uses; that block then falls back to the text form.",
+          file=out)
+    return len(rows)
 
 
 # --- Mermaid diagrams ---------------------------------------------------------
@@ -2219,7 +2378,10 @@ _COMPLETION_PROG = "md2pdf"
 
 # Options whose value is a path on disk; everything else that takes a value is
 # either enumerated or free text, so completing files for it would be noise.
-COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine"})
+# --ascii-art-font is included even though a only-files filter would be tidier:
+# the point is to reach the .ttf quickly, and a shell filters by extension far
+# better than a completer guessing which font folders to search.
+COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine", "--ascii-art-font"})
 
 
 @dataclass(frozen=True)
@@ -2465,7 +2627,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--ascii-art-font",
         metavar="FONT.ttf",
         help="Draw --ascii-art svg glyphs as vector outlines from this TrueType "
-             "font, so the PDF depends on no installed font",
+             "font, so the PDF depends on no installed font; "
+             "--list-ascii-art-fonts shows the installed ones that can draw it",
+    )
+    parser.add_argument(
+        "--list-ascii-art-fonts", action="store_true",
+        help="Print the installed fonts that --ascii-art-font can draw with "
+             "(every box-drawing character, printable ASCII, one advance "
+             "width) and exit",
     )
     parser.add_argument(
         "--no-mermaid", action="store_true",
@@ -2510,6 +2679,15 @@ def main():
         if args.paths:
             parser.error("--gen-completion takes no input file")
         sys.stdout.write(render_completion(args.gen_completion, parser, __version__))
+        return
+
+    if args.list_ascii_art_fonts:
+        if args.paths:
+            parser.error("--list-ascii-art-fonts takes no input file")
+        try:
+            list_box_art_fonts()
+        except BoxArtFontError as exc:
+            sys.exit(f"Error: {exc}")
         return
 
     if not args.paths:

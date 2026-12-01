@@ -1,13 +1,21 @@
 import base64
 import os
 
+import pytest
+
 from md2pdf.cli import (
+    _BOX_ART_ASCII,
+    BOX_ART_GLYPHS,
+    BoxArtFontError,
+    _import_fonttools,
     box_art_font_advance,
+    box_art_font_shortfalls,
     box_art_font_size,
     box_art_svg_outlines,
     box_art_to_unicode,
     extract_title,
     is_tree_content,
+    list_box_art_fonts,
     looks_like_box_art,
     parse_tree_to_dot,
     preprocess_box_art,
@@ -126,8 +134,50 @@ def test_box_art_svg_text_is_wider_than_the_shrunk_type():
         narrow.split("base64,")[1].split('"')[0]).decode()
 
 
+def test_box_art_font_shortfalls_accepts_a_complete_uniform_font():
+    advances = {c: 0.6 for c in BOX_ART_GLYPHS + _BOX_ART_ASCII}
+    assert box_art_font_shortfalls(advances) == []
+
+
+def test_box_art_font_shortfalls_names_missing_drawing_glyphs():
+    advances = {c: 0.6 for c in BOX_ART_GLYPHS + _BOX_ART_ASCII}
+    del advances["\u25b6"]                       # ▶
+    problems = box_art_font_shortfalls(advances)
+    assert problems == ["no glyph for \u25b6"]
+
+
+def test_box_art_font_shortfalls_counts_missing_ascii_apart():
+    advances = {c: 0.6 for c in BOX_ART_GLYPHS + _BOX_ART_ASCII if c not in "ab"}
+    assert box_art_font_shortfalls(advances) == [
+        "no glyph for 2 ASCII characters"]
+
+
+def test_box_art_font_shortfalls_refuses_an_uneven_advance():
+    advances = {c: 0.6 for c in BOX_ART_GLYPHS + _BOX_ART_ASCII}
+    advances["\u25b6"] = 1.2                     # the wide-arrow bug
+    assert box_art_font_shortfalls(advances) == ["uneven advance (0.600, 1.200)"]
+
+
+def test_list_box_art_fonts_reports_only_usable_families(tmp_path, capsys):
+    dejavu = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+    liberation = "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"
+    if not (os.path.exists(dejavu) and os.path.exists(liberation)):
+        pytest.skip("DejaVu Sans Mono and Liberation Mono are not installed")
+    try:
+        _import_fonttools()
+    except BoxArtFontError:
+        pytest.skip("fontTools is not installed")
+    # DejaVu qualifies; Liberation Mono has no ▶ or ◀ and must be refused.
+    count = list_box_art_fonts([os.path.dirname(dejavu),
+                                os.path.dirname(liberation)])
+    printed = capsys.readouterr().out
+    assert count >= 1
+    assert "DejaVu Sans Mono" in printed
+    assert "Liberation Mono" not in printed
+    assert "md2pdf doc.md doc.pdf --ascii-art svg" in printed
+
+
 def test_box_art_svg_outlines_come_from_the_given_font(tmp_path):
-    import pytest
     font = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
     if not os.path.exists(font):
         pytest.skip("DejaVu Sans Mono is not installed")
