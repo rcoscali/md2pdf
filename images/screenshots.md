@@ -1,24 +1,28 @@
 # md2pdf screenshots
 
-These screenshots show what **md2pdf** produces when it lays ASCII art out
-automatically to fit the page, and when it highlights code blocks with pandoc's
-`tango` and `pygments` themes: trees redrawn with graphviz, line-numbered
-sources, diffs, and shell and CMake snippets, each rendered as page content
-rather than as a raw code block. Each thumbnail links to the screenshot at full
-size.
+What matters here is the rendering, not the document. Each screenshot shows how
+**md2pdf** turns Markdown into a PDF page: the dark captures are the Markdown
+*source* — ASCII art or code blocks, side by side in an editor — and the white
+ones are the resulting *PDF pages*, where ASCII-art trees are re-drawn by
+graphviz and code blocks are syntax-highlighted with pandoc's `tango` or
+`pygments` theme. Each thumbnail links to the screenshot at full size.
 
 | | |
 |:--:|:--:|
-| [![ASCII tree, target layout of UserLand/fwder/](2026-12-01_12-26.jpg)](2026-12-01_12-26.jpg) | [![ASCII tree, commands and include directories](2026-12-01_12-27.jpg)](2026-12-01_12-27.jpg) |
-| ASCII tree: the target layout of `UserLand/fwder/` | Tree, continued: the commands and include directories |
-| [![Shell commands moving the dta_lint sources](2026-12-01_12-28.jpg)](2026-12-01_12-28.jpg) | [![Line-numbered CMakeLists for dta_lint](2026-12-01_12-28_1.jpg)](2026-12-01_12-28_1.jpg) |
-| Shell block: moving the dta_lint sources | CMake: the dta_lint CMakeLists, with line numbers |
-| [![fwder CMakeLists build options](2026-12-01_12-29.jpg)](2026-12-01_12-29.jpg) | [![Key files table and fwder_main.c excerpt](2026-12-01_12-30.jpg)](2026-12-01_12-30.jpg) |
-| CMake: the fwder CMakeLists and its build options | Key files table and the `fwder_main.c` excerpt |
-| [![Removing hex/hexdump, adding the fwder CMakeLists](2026-12-01_12-31.jpg)](2026-12-01_12-31.jpg) | [![Diff of the commands' include directories](2026-12-01_12-32.jpg)](2026-12-01_12-32.jpg) |
-| Steps: dropping hex/hexdump, adding the CMakeLists | Diff: include directories of the three commands |
-| [![CMake split-DWARF packaging helper](2026-12-01_12-35.jpg)](2026-12-01_12-35.jpg) | [![Moving dta_xcode and its new CMakeLists](2026-12-01_12-36.jpg)](2026-12-01_12-36.jpg) |
-| CMake: the split-DWARF packaging helper | Shell and CMake: the dta_xcode move |
+| [![Markdown source containing an ASCII-art directory tree](2026-12-01_12-26.jpg)](2026-12-01_12-26.jpg) | [![Markdown source, second screen of the same ASCII-art tree](2026-12-01_12-27.jpg)](2026-12-01_12-27.jpg) |
+| **Source Markdown — ASCII art**<br>An ASCII-art directory tree | **Source Markdown — ASCII art**<br>The same tree, continued |
+| [![Markdown source containing a shell code block](2026-12-01_12-28.jpg)](2026-12-01_12-28.jpg) | [![Markdown source containing a line-numbered CMake code block](2026-12-01_12-28_1.jpg)](2026-12-01_12-28_1.jpg) |
+| **Source Markdown — code**<br>A shell block | **Source Markdown — code**<br>A line-numbered CMake block |
+| [![Markdown source containing a CMake code block](2026-12-01_12-29.jpg)](2026-12-01_12-29.jpg) | [![PDF page where the ASCII-art tree is re-drawn as a graphviz diagram](2026-12-01_12-30.jpg)](2026-12-01_12-30.jpg) |
+| **Source Markdown — code**<br>A CMake block | **PDF page — graphviz auto-layout**<br>An ASCII-art tree re-drawn by graphviz |
+| [![PDF page with syntax-highlighted code, tango theme](2026-12-01_12-31.jpg)](2026-12-01_12-31.jpg) | [![PDF page with a syntax-highlighted diff, tango theme](2026-12-01_12-32.jpg)](2026-12-01_12-32.jpg) |
+| **PDF page — tango**<br>Highlighted code | **PDF page — tango**<br>A highlighted diff |
+| [![PDF page with syntax-highlighted code, pygments theme](2026-12-01_12-35.jpg)](2026-12-01_12-35.jpg) | [![PDF page with syntax-highlighted shell and CMake, pygments theme](2026-12-01_12-36.jpg)](2026-12-01_12-36.jpg) |
+| **PDF page — pygments**<br>Highlighted code | **PDF page — pygments**<br>Highlighted shell and CMake |
+| [![PDF page with a syntax-highlighted CMake block, pygments theme](2026-12-01_13-01.jpg)](2026-12-01_13-01.jpg) | [![PDF page with syntax-highlighted diffs, pygments theme](2026-12-01_13-02.jpg)](2026-12-01_13-02.jpg) |
+| **PDF page — pygments**<br>Highlighted CMake | **PDF page — pygments**<br>Highlighted diffs |
+| [![PDF page with syntax-highlighted CMake and shell, pygments theme](2026-12-01_13-03.jpg)](2026-12-01_13-03.jpg) | |
+| **PDF page — pygments**<br>Highlighted CMake and shell | |
 
 The gallery with click-to-enlarge thumbnails is
 [screenshots.html](screenshots.html), also published on

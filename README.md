@@ -349,6 +349,24 @@ can swallow part of the document or fail the conversion. md2pdf rewrites such
 rules as `***` before conversion. A real frontmatter at the top of the file,
 setext heading underlines and the content of code blocks are left untouched.
 
+## Shell completion
+
+`--gen-completion STYLE` prints a completion script for `sh` (bash), `csh`
+(tcsh) or `zsh` to stdout and exits, so you redirect it where your shell expects
+it:
+
+```sh
+md2pdf --gen-completion sh   > ~/.local/share/bash-completion/completions/md2pdf
+md2pdf --gen-completion zsh  > ~/.zfunc/_md2pdf          # with fpath=(~/.zfunc $fpath)
+md2pdf --gen-completion csh  > ~/.tcsh_completion        # then: source it from ~/.tcshrc
+```
+
+The script completes the options, the values of the enumerated ones
+(`--dot-engine`, `--dot-rankdir`, `--mermaid-theme`, `--highlight-style`,
+`--math`), and the Markdown and PDF paths. It is generated from the live option
+parser, so it always matches the md2pdf that produced it: regenerate it after an
+upgrade (the script carries the md2pdf version in a comment).
+
 ## Development
 
 ```sh

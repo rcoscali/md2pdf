@@ -13,6 +13,9 @@ uses [Semantic Versioning](https://semver.org/).
   `tango` and `pygments` themes, with the same gallery in
   [screenshots.md](images/screenshots.md). The gallery, `screenshots.md` and
   the images are published on GitHub Pages under `images/`.
+- `--gen-completion sh|csh|zsh` prints a shell completion script to stdout,
+  generated from the option parser: it completes the options, the values of
+  the enumerated ones and the input/output paths.
 
 ## [1.1.0] - 2026-11-30
 

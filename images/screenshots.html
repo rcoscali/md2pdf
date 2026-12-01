@@ -72,6 +72,15 @@
     object-position: top center;
   }
   figcaption { margin-top: .5rem; font-size: .86rem; color: #57606a; }
+  .kind {
+    display: block;
+    margin-bottom: .15rem;
+    font-size: .74rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    text-transform: uppercase;
+    color: #2f6f4f;
+  }
   dialog {
     padding: 0;
     border: none;
@@ -113,100 +122,113 @@
     .intro code { background: #22272e; color: #e6e9ed; }
     a.thumb { border-color: #30363d; background: #161a1f; }
     figcaption { color: #9aa4af; }
+    .kind { color: #6fbf8f; }
   }
 </style>
 </head>
 <body>
 <header>
   <h1>md2pdf screenshots</h1>
-  <p class="intro">These screenshots show what <strong>md2pdf</strong> produces when it
-  lays ASCII art out automatically to fit the page, and when it highlights code
-  blocks with pandoc's <code>tango</code> and <code>pygments</code> themes: trees
-  redrawn with graphviz, line-numbered sources, diffs, and shell and CMake
-  snippets, each rendered as page content rather than as a raw code block. Click
-  a thumbnail to open the screenshot at full size; press <kbd>Esc</kbd> or click
-  outside the image to close it.</p>
+  <p class="intro">What matters here is the rendering, not the document: each
+  screenshot shows how <strong>md2pdf</strong> turns Markdown into a PDF page.
+  The dark captures are the Markdown <em>source</em> — ASCII art or code blocks,
+  side by side in an editor. The white ones are the resulting <em>PDF pages</em>,
+  where ASCII-art trees are re-drawn by graphviz and code blocks are
+  syntax-highlighted with pandoc's <code>tango</code> or <code>pygments</code>
+  theme. Click a thumbnail to open the screenshot at full size; press
+  <kbd>Esc</kbd> or click outside the image to close it.</p>
 </header>
 
 <main>
   <figure>
-    <a class="thumb" href="2026-12-01_12-26.jpg" data-caption="ASCII tree, target layout of UserLand/fwder/">
-      <img src="2026-12-01_12-26.jpg" width="1080" height="1023" loading="lazy"
-           alt="ASCII tree of the UserLand/fwder directory, laid out to fit the page">
+    <a class="thumb" href="2026-12-01_12-26.jpg" data-caption="Markdown source: an ASCII-art directory tree">
+      <img src="2026-12-01_12-26.jpg" width="1080" height="1023" loading="lazy" alt="Editor capture of a Markdown source file containing an ASCII-art directory tree">
     </a>
-    <figcaption>ASCII tree: the target layout of UserLand/fwder/</figcaption>
+    <figcaption><span class="kind">Source Markdown — ASCII art</span>Markdown source: an ASCII-art directory tree</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-27.jpg" data-caption="ASCII tree, continued: commands and include directories">
-      <img src="2026-12-01_12-27.jpg" width="1086" height="972" loading="lazy"
-           alt="Second screen of the ASCII tree, showing the commands and include directories with their annotations">
+    <a class="thumb" href="2026-12-01_12-27.jpg" data-caption="Markdown source: the ASCII-art tree, continued">
+      <img src="2026-12-01_12-27.jpg" width="1086" height="972" loading="lazy" alt="Editor capture of the Markdown source, second screen of the same ASCII-art tree">
     </a>
-    <figcaption>Tree, continued: the commands and include directories</figcaption>
+    <figcaption><span class="kind">Source Markdown — ASCII art</span>Markdown source: the ASCII-art tree, continued</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-28.jpg" data-caption="Highlighted shell commands moving the dta_lint sources">
-      <img src="2026-12-01_12-28.jpg" width="1068" height="336" loading="lazy"
-           alt="Highlighted shell block with mkdir and git mv commands moving the dta_lint sources">
+    <a class="thumb" href="2026-12-01_12-28.jpg" data-caption="Markdown source: a shell code block">
+      <img src="2026-12-01_12-28.jpg" width="1068" height="336" loading="lazy" alt="Editor capture of a Markdown source file containing a shell command block">
     </a>
-    <figcaption>Shell block: moving the dta_lint sources</figcaption>
+    <figcaption><span class="kind">Source Markdown — code</span>Markdown source: a shell code block</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-28_1.jpg" data-caption="Line-numbered CMakeLists for the dta_lint command">
-      <img src="2026-12-01_12-28_1.jpg" width="1083" height="1023" loading="lazy"
-           alt="Line-numbered CMakeLists snippet for the dta_lint command, with a license header and add_executable">
+    <a class="thumb" href="2026-12-01_12-28_1.jpg" data-caption="Markdown source: a line-numbered CMake block">
+      <img src="2026-12-01_12-28_1.jpg" width="1083" height="1023" loading="lazy" alt="Editor capture of a Markdown source file containing a line-numbered CMake code block">
     </a>
-    <figcaption>CMake: the dta_lint CMakeLists, with line numbers</figcaption>
+    <figcaption><span class="kind">Source Markdown — code</span>Markdown source: a line-numbered CMake block</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-29.jpg" data-caption="fwder CMakeLists: USE_CONDVAR and USE_SERIALIZATION options">
-      <img src="2026-12-01_12-29.jpg" width="1162" height="972" loading="lazy"
-           alt="CMakeLists for the fwder command, documenting the USE_CONDVAR and USE_SERIALIZATION definitions">
+    <a class="thumb" href="2026-12-01_12-29.jpg" data-caption="Markdown source: a CMake code block">
+      <img src="2026-12-01_12-29.jpg" width="1162" height="972" loading="lazy" alt="Editor capture of a Markdown source file containing a CMake code block">
     </a>
-    <figcaption>CMake: the fwder CMakeLists and its build options</figcaption>
+    <figcaption><span class="kind">Source Markdown — code</span>Markdown source: a CMake code block</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-30.jpg" data-caption="Key files table and the fwder_main.c mode dispatch">
-      <img src="2026-12-01_12-30.jpg" width="756" height="994" loading="lazy"
-           alt="Page with a key files table and an excerpt of fwder_main.c describing mode dispatch">
+    <a class="thumb" href="2026-12-01_12-30.jpg" data-caption="PDF: an ASCII-art tree re-drawn by graphviz">
+      <img src="2026-12-01_12-30.jpg" width="756" height="994" loading="lazy" alt="PDF page where the ASCII-art tree has been re-drawn as a graphviz diagram">
     </a>
-    <figcaption>Key files table and the fwder_main.c excerpt</figcaption>
+    <figcaption><span class="kind">PDF page — graphviz auto-layout</span>PDF: an ASCII-art tree re-drawn by graphviz</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-31.jpg" data-caption="Removing hex/hexdump, then the new fwder CMakeLists">
-      <img src="2026-12-01_12-31.jpg" width="718" height="939" loading="lazy"
-           alt="Steps deleting the hex and hexdump files, then creating the fwder CMakeLists">
+    <a class="thumb" href="2026-12-01_12-31.jpg" data-caption="PDF: highlighted code, tango theme">
+      <img src="2026-12-01_12-31.jpg" width="718" height="939" loading="lazy" alt="PDF page with syntax-highlighted code blocks using the tango theme">
     </a>
-    <figcaption>Steps: dropping hex/hexdump, adding the CMakeLists</figcaption>
+    <figcaption><span class="kind">PDF page — tango</span>PDF: highlighted code, <code>tango</code> theme</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-32.jpg" data-caption="Diff of the include directories for receiver_srv, dta_xcode and dta_lint">
-      <img src="2026-12-01_12-32.jpg" width="717" height="991" loading="lazy"
-           alt="Highlighted diff of target_include_directories and add_dependencies for receiver_srv, dta_xcode and dta_lint">
+    <a class="thumb" href="2026-12-01_12-32.jpg" data-caption="PDF: highlighted diff, tango theme">
+      <img src="2026-12-01_12-32.jpg" width="717" height="991" loading="lazy" alt="PDF page with a syntax-highlighted diff using the tango theme">
     </a>
-    <figcaption>Diff: include directories of the three commands</figcaption>
+    <figcaption><span class="kind">PDF page — tango</span>PDF: highlighted diff, <code>tango</code> theme</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-35.jpg" data-caption="CMake helper for split-DWARF .dwp packaging">
-      <img src="2026-12-01_12-35.jpg" width="909" height="1000" loading="lazy"
-           alt="CMake macro packaging split-DWARF debug information into a .dwp file">
+    <a class="thumb" href="2026-12-01_12-35.jpg" data-caption="PDF: highlighted code, pygments theme">
+      <img src="2026-12-01_12-35.jpg" width="909" height="1000" loading="lazy" alt="PDF page with syntax-highlighted code blocks using the pygments theme">
     </a>
-    <figcaption>CMake: the split-DWARF packaging helper</figcaption>
+    <figcaption><span class="kind">PDF page — pygments</span>PDF: highlighted code, <code>pygments</code> theme</figcaption>
   </figure>
 
   <figure>
-    <a class="thumb" href="2026-12-01_12-36.jpg" data-caption="Moving dta_xcode and its new CMakeLists">
-      <img src="2026-12-01_12-36.jpg" width="706" height="999" loading="lazy"
-           alt="Shell commands moving the dta_xcode sources followed by the new CMakeLists for the command">
+    <a class="thumb" href="2026-12-01_12-36.jpg" data-caption="PDF: highlighted shell and CMake, pygments theme">
+      <img src="2026-12-01_12-36.jpg" width="706" height="999" loading="lazy" alt="PDF page with syntax-highlighted shell and CMake blocks using the pygments theme">
     </a>
-    <figcaption>Shell and CMake: the dta_xcode move</figcaption>
+    <figcaption><span class="kind">PDF page — pygments</span>PDF: highlighted shell and CMake, <code>pygments</code> theme</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_13-01.jpg" data-caption="PDF: highlighted CMake, pygments theme">
+      <img src="2026-12-01_13-01.jpg" width="708" height="964" loading="lazy" alt="PDF page with a syntax-highlighted CMake block using the pygments theme">
+    </a>
+    <figcaption><span class="kind">PDF page — pygments</span>PDF: highlighted CMake, <code>pygments</code> theme</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_13-02.jpg" data-caption="PDF: highlighted diffs, pygments theme">
+      <img src="2026-12-01_13-02.jpg" width="709" height="964" loading="lazy" alt="PDF page with syntax-highlighted diffs using the pygments theme">
+    </a>
+    <figcaption><span class="kind">PDF page — pygments</span>PDF: highlighted diffs, <code>pygments</code> theme</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="2026-12-01_13-03.jpg" data-caption="PDF: highlighted CMake and shell, pygments theme">
+      <img src="2026-12-01_13-03.jpg" width="709" height="964" loading="lazy" alt="PDF page with a syntax-highlighted CMake block and shell steps using the pygments theme">
+    </a>
+    <figcaption><span class="kind">PDF page — pygments</span>PDF: highlighted CMake and shell, <code>pygments</code> theme</figcaption>
   </figure>
 </main>
 
