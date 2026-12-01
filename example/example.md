@@ -372,7 +372,7 @@ Celui-ci dépasse la hauteur d'une page : il s'étale sur plusieurs pages.
 |        v
 |
 |   +------------------------------------------------------------+
-|   | the bottom: well past the first page                 |
+|   | the bottom: well past the first page                       |
 |   +------------------------------------------------------------+
 ```
 
