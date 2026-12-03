@@ -112,6 +112,52 @@ def test_plantuml_block_becomes_a_vector_image(tmp_path):
     assert sum(len(p.images) for p in reader.pages) == 0
 
 
+@pytest.mark.skipif(shutil.which("java") is None, reason="java not installed")
+def test_plantuml_through_a_local_server(tmp_path):
+    import socket
+    import time
+
+    from md2pdf import cli
+    try:
+        jar = cli.pinned_plantuml()
+    except cli.PlantumlError as exc:
+        pytest.skip(f"PlantUML jar not available: {exc}")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = subprocess.Popen(
+        ["java", "-Djava.awt.headless=true", "-jar", jar, f"-picoweb:{port}:127.0.0.1"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(120):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.5)
+        else:
+            pytest.skip("the local PlantUML server did not start")
+        md = tmp_path / "seq.md"
+        md.write_text("# Seq\n\n```plantuml theme=cerulean\nAlice -> Bob: Bonjour\n```\n\n"
+                      "```puml\nthis is not PlantUML !!\n```\n", encoding="utf-8")
+        out = tmp_path / "seq.pdf"
+        # No java on the PATH of md2pdf: the server does all the rendering.
+        env = dict(os.environ, PYTHONPATH=str(SRC), PATH=os.path.dirname(shutil.which("pandoc")),
+                   no_proxy="127.0.0.1")
+        res = subprocess.run(
+            [sys.executable, "-m", "md2pdf", "--plantuml-server",
+             f"http://127.0.0.1:{port}/plantuml", str(md), str(out)],
+            capture_output=True, text=True, env=env, timeout=900)
+    finally:
+        server.kill()
+        server.wait()
+    assert res.returncode == 0, res.stderr
+    assert "PlantUML diagram 2 left as code: line 1: Syntax Error" in res.stderr, res.stderr
+    assert "diagram 1" not in res.stderr, res.stderr
+    text = "".join(p.extract_text() for p in pypdf.PdfReader(str(out)).pages)
+    assert "Bonjour" in text and "Alice -> Bob" not in text
+
+
 PYGMENTS_PREPROCESSOR_FILL = b"0.737255 0.478431 0 rg"  # #bc7a00
 
 

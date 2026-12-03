@@ -384,3 +384,163 @@ def test_theme_that_is_not_a_name_is_refused(capsys):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["--plantuml-theme", "a b", "a.md"])
     assert "not a theme name" in capsys.readouterr().err
+
+
+# --- through a server ---------------------------------------------------------
+
+def test_encoding_is_deflate_in_plantuml_base64():
+    import base64
+    import zlib
+    source = "@startuml\nBob -> Alice : héllo\n@enduml\n"
+    encoded = cli.plantuml_encode(source)
+    assert encoded.startswith("SoWkIImgAStDuN")   # how every PlantUML URL of a @startuml begins
+    assert len(encoded) % 4 == 0 and set(encoded) <= set(
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
+    back = bytes.maketrans(
+        b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_",
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+    inflate = zlib.decompressobj(-15)
+    assert inflate.decompress(base64.b64decode(encoded.encode().translate(back))) \
+        .decode("utf-8") == source
+
+
+def test_theme_goes_after_the_start_line():
+    assert cli.plantuml_with_theme("@startuml\nA -> B\n@enduml\n", "cerulean") \
+        == "@startuml\n!theme cerulean\nA -> B\n@enduml\n"
+    assert cli.plantuml_with_theme("@startuml\n", None) == "@startuml\n"
+
+
+def test_server_header_from_the_environment(monkeypatch):
+    monkeypatch.delenv(cli.PLANTUML_SERVER_HEADER_ENV, raising=False)
+    assert cli.plantuml_server_header() is None
+    monkeypatch.setenv(cli.PLANTUML_SERVER_HEADER_ENV, "Authorization: Bearer a:b ")
+    assert cli.plantuml_server_header() == ("Authorization", "Bearer a:b")
+
+
+@pytest.mark.parametrize("raw", ["token", "Bad Name: x", "X-Token:", "X: a\nY: b"])
+def test_bad_server_header_is_refused_without_showing_it(monkeypatch, raw):
+    monkeypatch.setenv(cli.PLANTUML_SERVER_HEADER_ENV, raw)
+    with pytest.raises(PlantumlError) as info:
+        cli.plantuml_server_header()
+    assert "must be 'Name: value'" in str(info.value) and raw not in str(info.value)
+
+
+class FakeServer:
+    def __init__(self, answers):
+        self.answers = answers      # format -> (status, headers, body)
+        self.calls = []
+
+    def __call__(self, url, header):
+        self.calls.append((url, header))
+        fmt = url.rsplit("/", 2)[1]
+        return self.answers[fmt]
+
+
+def test_server_request_and_svg(monkeypatch):
+    server = FakeServer({"svg": (200, {}, SVG.encode())})
+    monkeypatch.setattr(cli, "_plantuml_server_get", server)
+    out = cli.render_plantuml_server("http://h/plantuml/", "A -> B", "cerulean", ("X-T", "s"))
+    assert out == SVG
+    encoded = cli.plantuml_encode("@startuml\n!theme cerulean\nA -> B\n@enduml\n")
+    assert server.calls == [(f"http://h/plantuml/svg/{encoded}", ("X-T", "s"))]
+
+
+def test_server_without_svg_gives_png(monkeypatch):
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (300).to_bytes(4, "big") + (200).to_bytes(4, "big")
+    server = FakeServer({"svg": (404, {}, b"not found"), "png": (200, {}, png)})
+    monkeypatch.setattr(cli, "_plantuml_server_get", server)
+    assert cli.render_plantuml_server("http://h", "A -> B") == png
+    assert [url.rsplit("/", 2)[1] for url, _h in server.calls] == ["svg", "png"]
+    assert 'src="data:image/png;base64,' in cli.plantuml_png_html(png)
+
+
+def test_server_syntax_error_gives_the_line_of_the_block(monkeypatch):
+    headers = {"X-PlantUML-Diagram-Error": "Syntax Error?",
+               "X-PlantUML-Diagram-Error-Line": "4"}
+    monkeypatch.setattr(cli, "_plantuml_server_get",
+                        FakeServer({"svg": (400, headers, SVG.encode())}))
+    with pytest.raises(PlantumlError, match=r"^line 2: Syntax Error\?$"):
+        # two lines added before the block's own: @startuml and !theme
+        cli.render_plantuml_server("http://h", "A -> B\nfoo", "cerulean")
+
+
+@pytest.mark.parametrize("status,headers,expected", [
+    (302, {"Location": "http://elsewhere/x"}, "redirects to http://elsewhere/x, which is not followed"),
+    (403, {}, "refused the request (HTTP 403)"),
+    (414, {}, "too long for a URL"),
+    (500, {}, "answered HTTP 500"),
+])
+def test_server_refusals(monkeypatch, status, headers, expected):
+    monkeypatch.setattr(cli, "_plantuml_server_get",
+                        FakeServer({"svg": (status, headers, b"")}))
+    with pytest.raises(PlantumlError) as info:
+        cli.render_plantuml_server("http://h", "A -> B")
+    assert expected in str(info.value)
+
+
+def test_server_that_is_not_plantuml(monkeypatch):
+    page = (200, {}, b"<html>welcome</html>")
+    monkeypatch.setattr(cli, "_plantuml_server_get", FakeServer({"svg": page, "png": page}))
+    with pytest.raises(PlantumlError, match="did not answer with a diagram"):
+        cli.render_plantuml_server("http://h", "A -> B")
+
+
+def test_server_unreachable(monkeypatch):
+    def get(url, header):
+        raise OSError("Connection refused")
+    monkeypatch.setattr(cli, "_plantuml_server_get", get)
+    with pytest.raises(PlantumlError, match="cannot reach http://h: Connection refused"):
+        cli.render_plantuml_server("http://h/", "A -> B")
+
+
+def test_redirect_is_not_followed():
+    handler = cli._NoRedirect()
+    assert handler.redirect_request(None, None, 302, "Found", {}, "http://x/") is None
+
+
+def test_with_a_server_neither_java_nor_jar_is_looked_for(monkeypatch, capsys):
+    monkeypatch.delenv(cli.PLANTUML_SERVER_HEADER_ENV, raising=False)
+    monkeypatch.setattr(cli, "get_plantuml", lambda jar=None: pytest.fail("jar resolved"))
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: pytest.fail("process started"))
+    monkeypatch.setattr(cli, "_plantuml_server_get", FakeServer({"svg": (200, {}, SVG.encode())}))
+    monkeypatch.setattr(cli, "VERBOSE", True)
+    out = cli.preprocess_plantuml_blocks(DOC, server="http://h/plantuml")
+    assert out.count('alt="PlantUML diagram"') == 2 and "```" not in out
+    assert "the source of 2 diagram(s) is sent to http://h/plantuml" in capsys.readouterr().err
+
+
+def test_same_failure_is_reported_once(monkeypatch, capsys):
+    monkeypatch.delenv(cli.PLANTUML_SERVER_HEADER_ENV, raising=False)
+
+    def get(url, header):
+        raise OSError("Connection refused")
+    monkeypatch.setattr(cli, "_plantuml_server_get", get)
+    out = cli.preprocess_plantuml_blocks(DOC, server="http://h")
+    assert out.count("```plantuml\n") == 2
+    err = capsys.readouterr().err
+    assert err.count("Warning") == 1
+    assert "PlantUML diagrams 1, 2 left as code: cannot reach http://h" in err
+
+
+def test_token_is_sent_and_never_printed(monkeypatch, capsys):
+    monkeypatch.setenv(cli.PLANTUML_SERVER_HEADER_ENV, "Authorization: Bearer s3cret")
+    server = FakeServer({"svg": (403, {}, b"")})
+    monkeypatch.setattr(cli, "_plantuml_server_get", server)
+    monkeypatch.setattr(cli, "VERBOSE", True)
+    cli.preprocess_plantuml_blocks(DOC, server="http://h")
+    assert all(h == ("Authorization", "Bearer s3cret") for _u, h in server.calls)
+    err = capsys.readouterr().err
+    assert "s3cret" not in err and cli.PLANTUML_SERVER_HEADER_ENV in err
+
+
+@pytest.mark.parametrize("url", ["ftp://h/x", "plantuml.com", "http://h/x?a=1", "http://h/x#f"])
+def test_server_option_refuses_what_is_not_a_server_address(url, capsys):
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["--plantuml-server", url, "a.md"])
+    assert "not the http(s) address" in capsys.readouterr().err
+
+
+def test_server_option():
+    args = cli.build_parser().parse_args(["--plantuml-server", "https://h/plantuml/", "a.md"])
+    assert args.plantuml_server == "https://h/plantuml"
+    assert cli.build_parser().parse_args(["a.md"]).plantuml_server is None

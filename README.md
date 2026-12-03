@@ -207,6 +207,7 @@ others, and the exit status is 1 if any failed.
 | `--no-plantuml` | off | Keep PlantUML blocks as code |
 | `--plantuml-theme NAME` | | PlantUML theme for every diagram, e.g. `cerulean` (see [PlantUML diagrams](#plantuml-diagrams)) |
 | `--plantuml-jar FILE` | | Render with this `plantuml.jar` instead of the pinned one |
+| `--plantuml-server URL` | | Render with this PlantUML server instead of the local jar; the diagrams are sent to it (see [PlantUML through a server](#plantuml-through-a-server)) |
 | `--highlight-style NAME` | `pygments` | Code colours: `pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock` |
 | `--no-highlight` | off | No code colours and no language guessing |
 | `--math ENGINE` | `mathjax` | Formula renderer: `mathjax`, `latex` (falls back to `mathjax`) or `none` (TeX source) |
@@ -516,6 +517,48 @@ Without `java`, with `--no-plantuml`, or when a diagram cannot be rendered
 code and md2pdf prints a warning with the reason; for a syntax error it
 gives the line of the block. The conversion itself never fails because of
 PlantUML.
+
+### PlantUML through a server
+
+`--plantuml-server URL` renders the diagrams with a PlantUML server instead
+of the local jar. Neither Java nor the jar is needed, and a diagram takes a
+fraction of a second:
+
+```sh
+md2pdf --plantuml-server https://www.plantuml.com/plantuml doc.md
+md2pdf --plantuml-server http://localhost:8080 doc.md
+```
+
+**The source of every PlantUML block of the document is sent to that
+server**, inside the URL of the request, where the server and any proxy on
+the way can log it. `https://www.plantuml.com/plantuml` is a public service
+on the Internet: use it only for diagrams that may leave your organisation,
+and a server of your own for the others. Without the option nothing is
+sent anywhere; with it, the diagrams go to the server you named and to no
+other: a redirect to another address is reported, not followed.
+
+A server for yourself is one command with the jar md2pdf already
+downloaded (it listens on `127.0.0.1` only):
+
+```sh
+java -jar ~/.local/share/md2pdf/plantuml-mit-1.2026.10.jar -picoweb:8080:127.0.0.1
+```
+
+Details:
+
+- The URL is the one the server answers at, before `/svg/…` or `/png/…`:
+  for the public server it ends with `/plantuml`.
+- md2pdf asks for SVG, and for PNG when the server has no SVG.
+- `theme=`, `page=` and `scale=` work as with the jar (the theme is sent as
+  a `!theme` line). Files and URLs a diagram may include are the server's
+  business: md2pdf's sandbox applies to the local jar only.
+- A server that wants a token gets it from the environment, as one header:
+  `MD2PDF_PLANTUML_SERVER_HEADER='Authorization: Bearer …'`. md2pdf never
+  prints it. A server behind an interactive single sign-on cannot be used.
+- The usual proxy variables (`https_proxy`, `no_proxy`) are honoured.
+- A very large diagram can exceed the URL length a server accepts; it then
+  stays as code, like any diagram the server refuses or a server that
+  cannot be reached. `--plantuml-jar` is ignored with a server.
 
 ## Syntax highlighting
 

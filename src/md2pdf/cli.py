@@ -45,7 +45,10 @@ pinned SHA-256; `java` is required. PlantUML runs with its SANDBOX profile: a
 diagram cannot read files or fetch URLs. ```plantuml theme=cerulean sets a
 block's theme, --plantuml-theme every block's; scale= and page= work as for
 the other blocks; --plantuml-jar uses another jar, --no-plantuml keeps the
-blocks as code, as does any failure (with a warning).
+blocks as code, as does any failure (with a warning). --plantuml-server URL
+renders them with a PlantUML server instead (no Java, no jar): the source of
+every diagram is then sent to that server, and to no other; a token goes in
+MD2PDF_PLANTUML_SERVER_HEADER as 'Name: value'.
 
 Code blocks are syntax-highlighted by pandoc. A fenced block without a
 language tag gets one guessed from strong clues (diff, xml, html, cmake,
@@ -124,7 +127,7 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 
 import argparse
 import base64
@@ -145,7 +148,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 
 DOT_BLOCK_RE = re.compile(
@@ -2105,6 +2111,128 @@ def render_plantuml_svg(java: str, jar: str, source: str, theme: str | None = No
     return flatten_svg_gradients(svg)
 
 
+# --- PlantUML through a server -------------------------------------------------
+#
+# --plantuml-server URL renders the diagrams with a PlantUML server instead of
+# the local jar: the source of each diagram is sent to that server, and only
+# when the option is given. The protocol is the one of every PlantUML server:
+# GET <URL>/svg/<source, deflated and written in PlantUML's base 64>.
+
+PLANTUML_SERVER_TIMEOUT = 60
+PLANTUML_SERVER_HEADER_ENV = "MD2PDF_PLANTUML_SERVER_HEADER"
+_PLANTUML_BASE64 = bytes.maketrans(
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+    b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
+
+
+def plantuml_encode(document: str) -> str:
+    """The form of a PlantUML description that goes in a server URL."""
+    deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
+    data = deflate.compress(document.encode("utf-8")) + deflate.flush()
+    data += b"\0" * (-len(data) % 3)   # as PlantUML does: no '=' in the URL
+    return base64.b64encode(data).translate(_PLANTUML_BASE64).decode("ascii")
+
+
+def plantuml_with_theme(document: str, theme: str | None) -> str:
+    """*document* with a `!theme` line after its @start line."""
+    if not theme:
+        return document
+    lines = document.split("\n")
+    for i, line in enumerate(lines):
+        if line.strip():
+            lines.insert(i + 1, f"!theme {theme}")
+            break
+    return "\n".join(lines)
+
+
+def plantuml_server_header() -> tuple[str, str] | None:
+    """The `Name: value` header of MD2PDF_PLANTUML_SERVER_HEADER, if set.
+
+    For a server that wants a token. Its value is never printed.
+    """
+    raw = os.environ.get(PLANTUML_SERVER_HEADER_ENV, "").strip()
+    if not raw:
+        return None
+    name, sep, value = raw.partition(":")
+    if not sep or not re.fullmatch(r"[A-Za-z0-9-]+", name.strip()) or not value.strip() \
+            or "\n" in value or "\r" in value:
+        raise PlantumlError(f"{PLANTUML_SERVER_HEADER_ENV} must be 'Name: value'")
+    return name.strip(), value.strip()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    # A redirect is reported, not followed: the diagram and the header of
+    # MD2PDF_PLANTUML_SERVER_HEADER go to the server that was named, no other.
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _plantuml_server_get(url: str, header: tuple[str, str] | None) -> tuple[int, dict, bytes]:
+    """GET *url*: status, headers and body, also for an HTTP error status."""
+    request = urllib.request.Request(url, headers={"User-Agent": "md2pdf"})
+    if header:
+        request.add_header(*header)
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=PLANTUML_SERVER_TIMEOUT) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, dict(exc.headers), exc.read()
+
+
+def _server_refusal(status: int, headers: dict, added_lines: int) -> str:
+    low = {k.lower(): v for k, v in headers.items()}
+    message = low.get("x-plantuml-diagram-error")
+    if message:
+        line = low.get("x-plantuml-diagram-error-line", "")
+        if line.isdigit():
+            return f"line {max(1, int(line) - added_lines)}: {message}"
+        return message
+    if status in (301, 302, 303, 307, 308):
+        return (f"the server redirects to {low.get('location', 'another address')}, "
+                "which is not followed: give --plantuml-server the address the "
+                "server itself answers at (it often ends with /plantuml)")
+    if status == 414:
+        return "the diagram is too long for a URL of this server"
+    if status in (401, 403):
+        return (f"the server refused the request (HTTP {status}); a token can be "
+                f"given as 'Name: value' in {PLANTUML_SERVER_HEADER_ENV}")
+    return f"the server answered HTTP {status}"
+
+
+def render_plantuml_server(server: str, source: str, theme: str | None = None,
+                           header: tuple[str, str] | None = None) -> str | bytes:
+    """Render one diagram with a PlantUML server: its SVG, or PNG bytes from a
+    server that has no SVG; raise PlantumlError on failure."""
+    document, added = plantuml_document(source)
+    encoded = plantuml_encode(plantuml_with_theme(document, theme))
+    added += 1 if theme else 0
+    base = server.rstrip("/")
+    try:
+        status, headers, body = _plantuml_server_get(f"{base}/svg/{encoded}", header)
+        if status == 200 and b"<svg" in body[:300]:
+            return flatten_svg_gradients(body.decode("utf-8", "replace"))
+        if status in (200, 404, 415, 501):
+            # No SVG there (an error page or something else): ask for a PNG.
+            status, headers, body = _plantuml_server_get(f"{base}/png/{encoded}", header)
+            if status == 200 and png_size(body):
+                return body
+            if status == 200:
+                raise PlantumlError(f"{base} did not answer with a diagram: "
+                                    "is it the address of a PlantUML server?")
+    except (OSError, ValueError) as exc:  # URLError and timeouts are OSErrors
+        reason = getattr(exc, "reason", None) or exc
+        raise PlantumlError(f"cannot reach {base}: {reason}") from None
+    raise PlantumlError(_server_refusal(status, headers, added))
+
+
+def plantuml_png_html(png: bytes, page: str | None = None) -> str:
+    """The block for a diagram a server could only give as a PNG."""
+    return on_page(f'<div class="dot-diagram plantuml-diagram">'
+                   f'<img src="{png_datauri(png)}" alt="PlantUML diagram"/></div>', page)
+
+
 _SVG_GRADIENT_RE = re.compile(
     r'<(linearGradient|radialGradient)\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</\1>', re.DOTALL)
 _SVG_STOP_COLOR_RE = re.compile(r'stop-color\s*[=:]\s*"?\s*#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})\b')
@@ -2177,18 +2305,31 @@ def plantuml_img_html(svg: str, scale: str = "fit", page: str | None = None) -> 
 
 def preprocess_plantuml_blocks(text: str, use_plantuml: bool = True,
                                cli_theme: str | None = None,
-                               jar: str | None = None) -> str:
-    """Replace ```plantuml ... ``` blocks with rendered images or a fallback code block."""
+                               jar: str | None = None,
+                               server: str | None = None) -> str:
+    """Replace ```plantuml ... ``` blocks with rendered images or a fallback code block.
+
+    With *server*, the diagrams are rendered by that PlantUML server instead
+    of the local jar.
+    """
     blocks = list(PLANTUML_BLOCK_RE.finditer(text)) if use_plantuml else []
     if not blocks:
         return text
+    java = jar_path = header = None
     try:
-        java, jar_path = get_plantuml(jar)
+        if server:
+            header = plantuml_server_header()
+        else:
+            java, jar_path = get_plantuml(jar)
     except PlantumlError as exc:
         print(f"Warning: PlantUML diagrams left as code: {exc}", file=sys.stderr)
         return PLANTUML_BLOCK_RE.sub(lambda m: f"```plantuml\n{m.group(2)}\n```", text)
-    _verbose(f"PlantUML: {len(blocks)} diagram(s) rendered by {java} -jar {jar_path}"
-             + ("" if jar is None else " (given with --plantuml-jar, not checked)"))
+    if server:
+        _verbose(f"PlantUML: the source of {len(blocks)} diagram(s) is sent to {server}"
+                 + (f", with the header of {PLANTUML_SERVER_HEADER_ENV}" if header else ""))
+    else:
+        _verbose(f"PlantUML: {len(blocks)} diagram(s) rendered by {java} -jar {jar_path}"
+                 + ("" if jar is None else " (given with --plantuml-jar, not checked)"))
 
     jobs = []
     for m in blocks:
@@ -2200,25 +2341,41 @@ def preprocess_plantuml_blocks(text: str, use_plantuml: bool = True,
         source, options = job
         started = time.monotonic()
         try:
+            if server:
+                return render_plantuml_server(server, source, options["theme"], header), \
+                    time.monotonic() - started
             return render_plantuml_svg(java, jar_path, source, options["theme"]), \
                 time.monotonic() - started
         except PlantumlError as exc:
             return exc, time.monotonic() - started
 
-    # One JVM per diagram, a few at a time: starting it is most of the cost.
+    # One JVM (or one request) per diagram, a few at a time: starting the
+    # JVM is most of the cost.
     workers = max(1, min(PLANTUML_MAX_PARALLEL, len(jobs), os.cpu_count() or 1))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(render, jobs))
 
+    # One warning per reason: an unreachable server fails every diagram alike.
+    failures: dict[str, list[int]] = {}
+    for number, (outcome, _seconds) in enumerate(results, 1):
+        if isinstance(outcome, PlantumlError):
+            failures.setdefault(str(outcome), []).append(number)
+    for reason, numbers in failures.items():
+        which = (f"diagram {numbers[0]}" if len(numbers) == 1
+                 else "diagrams " + ", ".join(map(str, numbers)))
+        print(f"Warning: PlantUML {which} left as code: {reason}", file=sys.stderr)
+
     replacements = []
     for number, ((source, options), (outcome, seconds)) in enumerate(zip(jobs, results), 1):
         if isinstance(outcome, PlantumlError):
-            print(f"Warning: PlantUML diagram {number} left as code: {outcome}",
-                  file=sys.stderr)
             replacements.append(f"```plantuml\n{source}\n```")
             continue
         _verbose(f"PlantUML diagram {number} rendered in {seconds:.1f} s"
                  + (f", theme {options['theme']}" if options["theme"] else ""))
+        if isinstance(outcome, bytes):
+            _verbose(f"PlantUML diagram {number}: the server has no SVG, PNG used")
+            replacements.append(plantuml_png_html(outcome, options.get("page")))
+            continue
         replacements.append(
             plantuml_img_html(outcome, options.get("scale", "fit"), options.get("page")))
     remaining = iter(replacements)
@@ -3098,6 +3255,7 @@ def convert(
     use_plantuml: bool = True,
     plantuml_theme: str | None = None,
     plantuml_jar: str | None = None,
+    plantuml_server: str | None = None,
     use_highlight: bool = True,
     highlight_style: str = HIGHLIGHT_DEFAULT_STYLE,
     math_engine: str = MATH_DEFAULT_ENGINE,
@@ -3130,7 +3288,7 @@ def convert(
     preprocessed = preprocess_dot_blocks(preprocessed, use_dot, dpi, dot_options)
     preprocessed = preprocess_mermaid_blocks(preprocessed, use_mermaid, dpi, mermaid_theme)
     preprocessed = preprocess_plantuml_blocks(
-        preprocessed, use_plantuml, plantuml_theme, plantuml_jar)
+        preprocessed, use_plantuml, plantuml_theme, plantuml_jar, plantuml_server)
     preprocessed = preprocess_tree_blocks(
         preprocessed, use_dot, dpi, dot_options, mode=tree,
         font_path=ascii_art_font, pdf_engine=pdf_engine)
@@ -3328,6 +3486,15 @@ def _dot_attr(text: str) -> tuple[str, str]:
         flag = "--dot-engine" if key == "engine" else "--dot-auto-layout"
         raise argparse.ArgumentTypeError(f"'{key}' is not a graph attribute; use {flag}")
     return key, value
+
+
+def _plantuml_server(text: str) -> str:
+    parts = urllib.parse.urlsplit(text)
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.query \
+            or parts.fragment:
+        raise argparse.ArgumentTypeError(
+            f"not the http(s) address of a PlantUML server: '{text}'")
+    return text.rstrip("/")
 
 
 def _plantuml_theme(text: str) -> str:
@@ -3655,6 +3822,13 @@ def build_parser() -> argparse.ArgumentParser:
              "then differ",
     )
     parser.add_argument(
+        "--plantuml-server", metavar="URL", type=_plantuml_server, default=None,
+        help="Render PlantUML blocks with this PlantUML server instead of the "
+             "local jar, e.g. https://www.plantuml.com/plantuml: the source of "
+             "every diagram is SENT to that server (no Java needed). A token "
+             f"can be given as 'Name: value' in {PLANTUML_SERVER_HEADER_ENV}",
+    )
+    parser.add_argument(
         "--highlight-style", choices=HIGHLIGHT_STYLES, default=HIGHLIGHT_DEFAULT_STYLE,
         help="Colour scheme of the code blocks (default: %(default)s); dark "
              "styles also colour the block background",
@@ -3773,6 +3947,7 @@ def main():
                 use_plantuml=not args.no_plantuml,
                 plantuml_theme=args.plantuml_theme,
                 plantuml_jar=args.plantuml_jar,
+                plantuml_server=args.plantuml_server,
                 use_highlight=not args.no_highlight,
                 highlight_style=args.highlight_style,
                 math_engine=args.math,

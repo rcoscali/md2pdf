@@ -6,6 +6,22 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-03
+
+### Added
+
+- `--plantuml-server URL` renders PlantUML blocks with a PlantUML server
+  (a public one such as `https://www.plantuml.com/plantuml`, or one of your
+  own) instead of the local jar: no Java needed. The source of the diagrams
+  is sent to that server only, and only with the option; redirects are not
+  followed. SVG is asked for, PNG when the server has none. A token can be
+  given as `Name: value` in `MD2PDF_PLANTUML_SERVER_HEADER`.
+
+### Changed
+
+- PlantUML diagrams that fail for the same reason are reported in one
+  warning.
+
 ## [1.5.0] - 2026-12-03
 
 ### Added
