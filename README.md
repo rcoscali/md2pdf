@@ -5,7 +5,7 @@
 `md2pdf` converts Markdown to PDF through [pandoc](https://pandoc.org/) and a
 pinned [WeasyPrint](https://weasyprint.org/). It produces a linked table of
 contents, working internal links and "page N / total" footers, and renders
-DOT, Mermaid and ASCII-tree diagrams, highlighted code and math formulas. The
+DOT, Mermaid, PlantUML and ASCII-tree diagrams, highlighted code and math formulas. The
 whole tool is a single Python file with no runtime dependency beyond the
 standard library.
 
@@ -28,6 +28,9 @@ highlighting.
   (`--ascii-art text|svg|none`).
 - Mermaid diagrams (` ```mermaid ` blocks) rendered with a pinned mermaid-cli
   (`--no-mermaid`, `--mermaid-theme`).
+- PlantUML diagrams (` ```plantuml ` blocks) rendered as vector images with
+  a pinned PlantUML jar (`--no-plantuml`, `--plantuml-theme`,
+  `--plantuml-jar`).
 - Syntax-highlighted code blocks, with the language of untagged blocks
   guessed (`--highlight-style`, `--no-highlight`).
 - Math formulas (`$…$`, `$$…$$`) rendered as vector images with MathJax or
@@ -45,6 +48,11 @@ highlighting.
 - graphviz `dot` (optional: without it, diagrams and trees stay as code blocks).
 - Node.js ≥ 18.19 and npm (optional: without them, Mermaid blocks stay as
   code). mermaid-cli is installed once, on first use, with network access.
+- A Java runtime, `java` (optional: without it, PlantUML blocks stay as
+  code); on Debian/Ubuntu: `sudo apt install default-jre-headless`. The
+  PlantUML jar is downloaded once, on first use, with network access.
+  Class, component, state and other diagrams laid out as graphs also need
+  graphviz `dot`; sequence diagrams do not.
 - For `--math latex` (optional): `latex` and `dvisvgm`; on Debian/Ubuntu:
   `sudo apt install texlive-latex-base texlive-base dvisvgm`. Math
   rendered with MathJax (the default) needs Node.js ≥ 18.19 and npm, like
@@ -196,6 +204,9 @@ others, and the exit status is 1 if any failed.
 | `--tree MODE` | `auto` | ASCII trees: `auto`, `graph`, `text`, `svg` or `none` (see [Trees](#trees)) |
 | `--no-mermaid` | off | Keep Mermaid blocks as code |
 | `--mermaid-theme NAME` | | `default`, `forest`, `dark` or `neutral` for every Mermaid diagram |
+| `--no-plantuml` | off | Keep PlantUML blocks as code |
+| `--plantuml-theme NAME` | | PlantUML theme for every diagram, e.g. `cerulean` (see [PlantUML diagrams](#plantuml-diagrams)) |
+| `--plantuml-jar FILE` | | Render with this `plantuml.jar` instead of the pinned one |
 | `--highlight-style NAME` | `pygments` | Code colours: `pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock` |
 | `--no-highlight` | off | No code colours and no language guessing |
 | `--math ENGINE` | `mathjax` | Formula renderer: `mathjax`, `latex` (falls back to `mathjax`) or `none` (TeX source) |
@@ -455,6 +466,57 @@ network for the install, syntax error, timeout), the block stays as code and
 md2pdf prints one warning with the reason. The conversion itself never fails
 because of Mermaid.
 
+## PlantUML diagrams
+
+Fenced blocks tagged `plantuml` or `puml` are rendered as vector images:
+the text of a diagram stays sharp at any zoom and can be searched and
+copied in the PDF.
+
+    ```plantuml
+    Alice -> Bob: request
+    Bob --> Alice: answer
+    ```
+
+`@startuml` and `@enduml` are added when the block holds the body alone. A
+block that starts with its own `@start…` line (`@startmindmap`,
+`@startgantt`, `@startjson`, …) is passed as it is.
+
+The first document with a PlantUML block downloads PlantUML 1.2026.10 (the
+MIT build, 18 MB, once) from the PlantUML releases on GitHub to
+`${XDG_DATA_HOME:-~/.local/share}/md2pdf/plantuml-mit-1.2026.10.jar`. The
+file is used only if its SHA-256 is the one written in md2pdf, at the
+download and at every later run. `java` must be on the `PATH`. Behind a
+proxy, set the usual `https_proxy` variable; with no network at all, pass a
+jar you already have with `--plantuml-jar FILE` (it is used as it is, and
+another version may draw the diagrams differently).
+
+Words on the opening line, or in a `<!-- md2pdf: ... -->` comment before
+the block, set its options (see [Block options](#block-options)):
+
+| Option | Effect |
+|:-------|:-------|
+| `theme=NAME` | A PlantUML theme, e.g. `cerulean`, `sketchy-outline`, `plain`; `--plantuml-theme` sets it for every block and the block wins. A `!theme` line written in the diagram wins over both. |
+| `page=landscape` | The diagram gets landscape pages of its own. |
+| `scale=none` | The diagram keeps its size even when larger than the page (it is then cut, with a warning). The default, `fit`, shrinks a diagram larger than the page and never enlarges one. |
+
+A diagram shrunk so much that its text falls under 6 pt gets a note
+suggesting `page=landscape`.
+
+PlantUML runs with its `SANDBOX` security profile: a diagram cannot read a
+file (`!include /etc/…`) or fetch a URL. `!include <C4/C4_Container>` and
+the rest of the standard library, which is inside the jar, still work.
+Colour gradients of a theme are drawn as one plain colour (WeasyPrint loses
+some shapes painted with a shared gradient).
+
+Each diagram starts a Java virtual machine, which takes a second or two; up
+to four are rendered at once.
+
+Without `java`, with `--no-plantuml`, or when a diagram cannot be rendered
+(no network for the download, syntax error, timeout), the block stays as
+code and md2pdf prints a warning with the reason; for a syntax error it
+gives the line of the block. The conversion itself never fails because of
+PlantUML.
+
 ## Syntax highlighting
 
 Code blocks are coloured by pandoc's highlighter. A block tagged with a
@@ -556,7 +618,7 @@ upgrade (the script carries the md2pdf version in a comment).
 [`example/example.md`](example/example.md) is a single document exercising
 everything md2pdf renders: Latin filler text, tables, lists, code in nine
 languages, very wide and very tall ASCII art, a directory tree, `dot` and
-`mermaid` diagrams, and math formulas. The PDFs it produces sit next to it:
+`mermaid` and `plantuml` diagrams, and math formulas. The PDFs it produces sit next to it:
 
 | File | `--highlight-style` | `--dot-auto-layout` | ASCII art |
 |:-----|:--------------------|:--------------------|:----------|

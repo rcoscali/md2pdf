@@ -485,6 +485,42 @@ flowchart LR
     F --> G[WeasyPrint] --> H[PDF]
 ```
 
+## Des diagrammes PlantUML
+
+Un diagramme de séquence, rendu en image vectorielle :
+
+```plantuml
+actor Auteur
+participant md2pdf
+participant PlantUML
+participant pandoc
+Auteur -> md2pdf : document.md
+md2pdf -> PlantUML : bloc plantuml
+PlantUML --> md2pdf : SVG
+md2pdf -> pandoc : Markdown préparé
+pandoc --> Auteur : document.pdf
+```
+
+Un diagramme de classes avec un thème choisi pour ce bloc :
+
+```plantuml theme=cerulean
+@startuml
+class Document {
+  +titre
+  +convertir()
+}
+class Bloc {
+  +langage
+  +options
+}
+class Diagramme
+class Arbre
+Document "1" *-- "*" Bloc
+Bloc <|-- Diagramme
+Bloc <|-- Arbre
+@enduml
+```
+
 # Formules mathématiques
 
 Une formule en ligne, comme $E = mc^2$, doit rester alignée avec le texte qui

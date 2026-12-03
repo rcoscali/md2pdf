@@ -6,6 +6,22 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-03
+
+### Added
+
+- PlantUML diagrams: ` ```plantuml ` and ` ```puml ` blocks are rendered as
+  vector images (SVG), with or without `@startuml`/`@enduml`. md2pdf
+  downloads a pinned PlantUML jar (1.2026.10, MIT build) on first use and
+  uses it only if its SHA-256 matches the pinned one; `java` is required.
+  PlantUML runs with its `SANDBOX` profile: a diagram cannot read files or
+  fetch URLs.
+- `--no-plantuml`, `--plantuml-theme NAME` and `--plantuml-jar FILE`; per
+  block, `theme=`, `scale=fit|none` and `page=landscape`.
+- A diagram that cannot be rendered stays as code with a warning giving the
+  line of the error in the block; a diagram shrunk under 6 pt gets a note.
+  `--verbose` names the jar and gives the time and size of each diagram.
+
 ## [1.4.0] - 2026-12-03
 
 ### Added

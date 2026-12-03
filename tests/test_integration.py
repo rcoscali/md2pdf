@@ -86,6 +86,32 @@ def test_mermaid_block_becomes_an_image(tmp_path):
     assert "graph TD" not in "".join(p.extract_text() for p in reader.pages)
 
 
+@pytest.mark.skipif(shutil.which("java") is None, reason="java not installed")
+def test_plantuml_block_becomes_a_vector_image(tmp_path):
+    from md2pdf import cli
+    try:
+        cli.pinned_plantuml()
+    except cli.PlantumlError as exc:
+        pytest.skip(f"PlantUML jar not available: {exc}")
+    md = tmp_path / "seq.md"
+    md.write_text("# Seq\n\n```plantuml\nAlice -> Bob: Bonjour\n```\n\n"
+                  "```puml\nthis is not PlantUML !!\n```\n", encoding="utf-8")
+    out = tmp_path / "seq.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    res = subprocess.run([sys.executable, "-m", "md2pdf", str(md), str(out)],
+                         capture_output=True, text=True, env=env, timeout=900)
+    assert res.returncode == 0, res.stderr
+    assert "PlantUML diagram 2 left as code" in res.stderr, res.stderr
+    assert "PlantUML diagram 1" not in res.stderr, res.stderr
+    reader = pypdf.PdfReader(str(out))
+    text = "".join(p.extract_text() for p in reader.pages)
+    # Vector: the labels are text of the PDF, and there is no bitmap.
+    assert "Bonjour" in text and "Alice" in text
+    assert "Alice -> Bob" not in text
+    assert "this is not PlantUML" in text
+    assert sum(len(p.images) for p in reader.pages) == 0
+
+
 PYGMENTS_PREPROCESSOR_FILL = b"0.737255 0.478431 0 rg"  # #bc7a00
 
 

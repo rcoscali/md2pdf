@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-md2pdf - Convert Markdown to PDF via pandoc, rendering embedded DOT and Mermaid diagrams
-and ASCII trees as images, and adding a linked table of contents.
+md2pdf - Convert Markdown to PDF via pandoc, rendering embedded DOT, Mermaid and PlantUML
+diagrams and ASCII trees as images, and adding a linked table of contents.
 
 Usage: md2pdf [OPTIONS] input.md [output.pdf|output_dir]
        md2pdf [OPTIONS] input1.md input2.md ... output_dir
@@ -36,6 +36,16 @@ in ${XDG_DATA_HOME:-~/.local/share}/md2pdf/mermaid-cli-<version>/ on first
 use; a system Chrome/Chromium is used when found. ```mermaid theme=forest
 sets a block's theme, --mermaid-theme every block's; --no-mermaid keeps them
 as code, as does any failure (with a warning).
+
+PlantUML diagrams are fenced code blocks tagged 'plantuml' or 'puml', with or
+without @startuml/@enduml. They are rendered as vector images by a pinned
+PlantUML jar (PLANTUML_VERSION, the MIT build) that md2pdf downloads to
+${XDG_DATA_HOME:-~/.local/share}/md2pdf/ on first use and checks against a
+pinned SHA-256; `java` is required. PlantUML runs with its SANDBOX profile: a
+diagram cannot read files or fetch URLs. ```plantuml theme=cerulean sets a
+block's theme, --plantuml-theme every block's; scale= and page= work as for
+the other blocks; --plantuml-jar uses another jar, --no-plantuml keeps the
+blocks as code, as does any failure (with a warning).
 
 Code blocks are syntax-highlighted by pandoc. A fenced block without a
 language tag gets one guessed from strong clues (diff, xml, html, cmake,
@@ -114,12 +124,14 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 import argparse
 import base64
+import concurrent.futures
 import fcntl
 import glob
+import hashlib
 import html
 import json
 import logging
@@ -133,6 +145,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from dataclasses import dataclass, field
 
 DOT_BLOCK_RE = re.compile(
@@ -1002,7 +1015,7 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
     def replace(m: re.Match) -> str:
         lang, info, content = m.group(1), m.group(2), m.group(3)
         # Skip explicit dot blocks (already handled) and non-tree blocks
-        if lang.lower() in {"dot", "mermaid"} or not is_tree_content(content):
+        if lang.lower() in {"dot", "mermaid", "plantuml", "puml"} or not is_tree_content(content):
             return m.group(0)
         options, rest = split_block_options(info)
         block_mode = options.get("tree", mode)
@@ -1878,6 +1891,340 @@ def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
     return MERMAID_BLOCK_RE.sub(replace, text)
 
 
+# --- PlantUML diagrams --------------------------------------------------------
+#
+# ```plantuml (or ```puml) blocks are rendered to SVG by a pinned PlantUML jar
+# that md2pdf downloads into its data dir on first use and checks against a
+# SHA-256 written here. It is the MIT build of PlantUML, run with `java` as a
+# separate process. Like Mermaid it is optional: any failure leaves the block
+# as code.
+#
+# PlantUML runs with its SANDBOX security profile: a diagram cannot read a file
+# or fetch a URL (`!include` of the standard library, which is inside the jar,
+# still works). A Markdown file from someone else thus cannot make a conversion
+# read local files or call out.
+
+PLANTUML_VERSION = "1.2026.10"
+PLANTUML_JAR_NAME = f"plantuml-mit-{PLANTUML_VERSION}.jar"
+PLANTUML_JAR_SHA256 = "30a66b81a16127fd3ec560992f31964fe9ae3f1233c614ef4558a4558a21489e"
+PLANTUML_JAR_URL = ("https://github.com/plantuml/plantuml/releases/download/"
+                    f"v{PLANTUML_VERSION}/{PLANTUML_JAR_NAME}")
+PLANTUML_LANGS = ("plantuml", "puml")
+PLANTUML_RENDER_TIMEOUT = 120
+PLANTUML_DOWNLOAD_TIMEOUT = 300
+PLANTUML_MAX_PARALLEL = 4
+PLANTUML_FONT_PX = 14          # PlantUML's default type size
+PLANTUML_MIN_FONT_PT = 6.0     # below, a note says the diagram is hard to read
+_PLANTUML_THEME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+
+
+class PlantumlError(Exception):
+    """Why a PlantUML diagram could not be rendered."""
+
+
+def plantuml_jar_path() -> str:
+    data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(data_home, "md2pdf", PLANTUML_JAR_NAME)
+
+
+def _file_sha256(path: str) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _download(url: str, dest: str, timeout: int) -> None:
+    """Fetch *url* into *dest*; the usual proxy variables are honoured."""
+    request = urllib.request.Request(url, headers={"User-Agent": "md2pdf"})
+    with urllib.request.urlopen(request, timeout=timeout) as response, \
+            open(dest, "wb") as out:
+        shutil.copyfileobj(response, out)
+
+
+def pinned_plantuml() -> str:
+    """Return the pinned PlantUML jar, downloading it on first use.
+
+    The jar is used only when its SHA-256 is the one pinned here, whether it
+    was just downloaded or found in place.
+    """
+    jar = plantuml_jar_path()
+    if _file_sha256(jar) == PLANTUML_JAR_SHA256:
+        return jar
+    try:
+        os.makedirs(os.path.dirname(jar), exist_ok=True)
+        lock = open(jar + ".lock", "w")
+    except OSError as exc:
+        raise PlantumlError(f"cannot install PlantUML: {exc}") from None
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError as exc:
+            raise PlantumlError(f"cannot install PlantUML: {exc}") from None
+        if _file_sha256(jar) == PLANTUML_JAR_SHA256:
+            return jar
+        print(f"md2pdf: downloading PlantUML {PLANTUML_VERSION} to {jar} (once) …",
+              file=sys.stderr)
+        part = jar + ".part"
+        try:
+            try:
+                _download(PLANTUML_JAR_URL, part, PLANTUML_DOWNLOAD_TIMEOUT)
+            except (OSError, ValueError) as exc:  # URLError is an OSError
+                raise PlantumlError(
+                    f"cannot download {PLANTUML_JAR_URL}: {exc} (check the "
+                    "network/proxy, or pass --plantuml-jar with a jar you already "
+                    "have)") from None
+            found = _file_sha256(part)
+            if found != PLANTUML_JAR_SHA256:
+                raise PlantumlError(
+                    f"the file downloaded from {PLANTUML_JAR_URL} has SHA-256 {found}, "
+                    f"expected {PLANTUML_JAR_SHA256}; it was not kept")
+            try:
+                os.replace(part, jar)
+            except OSError as exc:
+                raise PlantumlError(f"cannot install PlantUML: {exc}") from None
+        finally:
+            if os.path.exists(part):
+                os.unlink(part)
+    return jar
+
+
+_plantuml_resolved: dict = {}  # jar asked for -> (java, jar) or PlantumlError
+
+
+def get_plantuml(jar: str | None = None) -> tuple[str, str]:
+    """The `java` and the jar to render with, resolved once per process.
+
+    *jar* is the path given with --plantuml-jar: used as it is, not checked.
+    """
+    if jar not in _plantuml_resolved:
+        try:
+            java = shutil.which("java")
+            if java is None:
+                raise PlantumlError("java not found (PlantUML needs a Java runtime)")
+            if jar is not None and not os.path.isfile(jar):
+                raise PlantumlError(f"--plantuml-jar: no such file: {jar}")
+            _plantuml_resolved[jar] = (java, jar if jar is not None else pinned_plantuml())
+        except PlantumlError as exc:
+            _plantuml_resolved[jar] = exc
+    found = _plantuml_resolved[jar]
+    if isinstance(found, PlantumlError):
+        raise found
+    return found
+
+
+PLANTUML_BLOCK_RE = re.compile(
+    r"^```(?:plantuml|puml)(?:[ \t]+([^\n]*?))?[ \t]*\n(.*?)\n```",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _warn_plantuml_option(token: str, why: str) -> None:
+    print(f"Warning: ignoring plantuml block option '{token}': {why}", file=sys.stderr)
+
+
+def parse_plantuml_block_options(info: str | None) -> dict[str, str]:
+    """The theme=, scale= and page= set by the words after ```plantuml."""
+    options, rest = split_block_options(info)
+    for key in ("tree", "art"):
+        if key in options:
+            _warn_plantuml_option(f"{key}={options.pop(key)}", "not a diagram option")
+    for tok in rest:
+        key, sep, value = tok.partition("=")
+        if not sep:
+            _warn_plantuml_option(tok, "expected KEY=VALUE")
+        elif key != "theme":
+            _warn_plantuml_option(tok, "unknown option, choose from theme=, scale=, page=")
+        elif not _PLANTUML_THEME_RE.match(value):
+            _warn_plantuml_option(tok, "not a theme name")
+        else:
+            options["theme"] = value
+    return options
+
+
+def plantuml_document(source: str) -> tuple[str, int]:
+    """*source* as a complete PlantUML description, and the lines added before it.
+
+    A block may hold the body alone: @startuml and @enduml are then added.
+    """
+    for line in source.split("\n"):
+        if line.strip():
+            if line.lstrip().startswith("@start"):
+                return source + "\n", 0
+            break
+    return f"@startuml\n{source}\n@enduml\n", 1
+
+
+def _plantuml_reason(stderr: str, added_lines: int = 0) -> str:
+    # In pipe mode PlantUML prints "ERROR", a line index, the message, then
+    # "Error line N in standard input"; a JVM failure prints something else.
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    message = None
+    if "ERROR" in lines:
+        after = lines[lines.index("ERROR") + 1:]
+        if len(after) >= 2 and after[0].isdigit():
+            message = after[1]
+    where = None
+    for line in lines:
+        found = re.match(r"Error line (\d+) in ", line)
+        if found:
+            where = max(1, int(found[1]) - added_lines)
+    if message:
+        return f"line {where}: {message}" if where else message
+    for line in lines:
+        if "Error" in line or "Exception" in line:
+            return line
+    return lines[-1] if lines else "no error message"
+
+
+def render_plantuml_svg(java: str, jar: str, source: str, theme: str | None = None) -> str:
+    """Render one diagram to SVG; raise PlantumlError on failure."""
+    document, added = plantuml_document(source)
+    # A short-lived JVM: the quick compiler and the simple collector halve its
+    # CPU time, which matters with several diagrams rendered at once.
+    cmd = [java, "-XX:+IgnoreUnrecognizedVMOptions", "-XX:TieredStopAtLevel=1",
+           "-XX:+UseSerialGC", "-Djava.awt.headless=true",
+           "-DPLANTUML_SECURITY_PROFILE=SANDBOX", "-jar", jar, "-pipe", "-tsvg", "-charset", "UTF-8", "-nometadata"]
+    if theme:
+        cmd += ["-theme", theme]
+    try:
+        result = subprocess.run(cmd, input=document.encode("utf-8"), capture_output=True,
+                                timeout=PLANTUML_RENDER_TIMEOUT, check=False)
+    except subprocess.TimeoutExpired:
+        raise PlantumlError(f"PlantUML timed out after {PLANTUML_RENDER_TIMEOUT} s") from None
+    except OSError as exc:
+        raise PlantumlError(f"PlantUML failed: {exc}") from None
+    svg = result.stdout.decode("utf-8", "replace")
+    # A description with an error still gives an SVG: a picture of the error.
+    if result.returncode != 0 or "<svg" not in svg[:200]:
+        raise PlantumlError(_plantuml_reason(result.stderr.decode("utf-8", "replace"), added))
+    return flatten_svg_gradients(svg)
+
+
+_SVG_GRADIENT_RE = re.compile(
+    r'<(linearGradient|radialGradient)\b[^>]*\bid="([^"]+)"[^>]*>(.*?)</\1>', re.DOTALL)
+_SVG_STOP_COLOR_RE = re.compile(r'stop-color\s*[=:]\s*"?\s*#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})\b')
+
+
+def flatten_svg_gradients(svg: str) -> str:
+    """Paint with the mean colour of a gradient wherever the SVG uses one.
+
+    weasyprint loses the fill of some shapes painted with a gradient shared
+    by several shapes, as PlantUML themes do: a class box then comes out
+    white, with its white title on it. A plain colour is always painted.
+    """
+    colours = {}
+    for _tag, ident, body in _SVG_GRADIENT_RE.findall(svg):
+        stops = [c if len(c) == 6 else "".join(ch * 2 for ch in c)
+                 for c in _SVG_STOP_COLOR_RE.findall(body)]
+        if stops:
+            mean = [round(sum(int(c[i:i + 2], 16) for c in stops) / len(stops))
+                    for i in (0, 2, 4)]
+            colours[ident] = "#{:02X}{:02X}{:02X}".format(*mean)
+    if not colours:
+        return svg
+    return re.sub(r"url\(#([^)]+)\)",
+                  lambda m: colours.get(m.group(1), m.group(0)), svg)
+
+
+def svg_size_px(svg: str) -> tuple[float, float] | None:
+    """Width and height from the root element of an SVG sized in pixels."""
+    root = svg[svg.find("<svg"):]
+    root = root[:root.find(">") + 1]
+    width = re.search(r'\bwidth="([\d.]+)(?:px)?"', root)
+    height = re.search(r'\bheight="([\d.]+)(?:px)?"', root)
+    if not (width and height) or float(width[1]) <= 0 or float(height[1]) <= 0:
+        return None
+    return float(width[1]), float(height[1])
+
+
+def plantuml_img_html(svg: str, scale: str = "fit", page: str | None = None) -> str:
+    """The block for a rendered diagram: at its own size, or shrunk to the page.
+
+    With scale `none` it keeps its size even when larger than the page.
+    """
+    size = svg_size_px(svg)
+    style = ""
+    if size:
+        width_pt, height_pt = size[0] * 0.75, size[1] * 0.75
+        box = page_content_pt(page)
+        factor = min(1.0, box[0] / width_pt, box[1] / height_pt)
+        if scale == "none":
+            style = f' style="width:{width_pt:.1f}pt;max-width:none;max-height:none"'
+            if factor < 1.0:
+                print("Warning: PlantUML diagram kept at its size (scale=none) is "
+                      "larger than the page and is cut", file=sys.stderr)
+        else:
+            style = f' style="width:{width_pt * factor:.1f}pt"'
+            type_pt = PLANTUML_FONT_PX * 0.75 * factor
+            if type_pt < PLANTUML_MIN_FONT_PT:
+                hint = ("split the diagram" if page == "landscape"
+                        else "page=landscape gives it turned pages of its own")
+                print(f"Note: PlantUML diagram shown at {factor * 100:.0f}% to fit the "
+                      f"page, its text is about {type_pt:.1f} pt; {hint}", file=sys.stderr)
+            _verbose(f"PlantUML diagram of {size[0]:.0f}x{size[1]:.0f} px shown at "
+                     f"{factor * 100:.0f}%"
+                     + (" on landscape pages" if page == "landscape" else ""))
+    return on_page(
+        f'<div class="dot-diagram plantuml-diagram">'
+        f'<img src="{box_art_svg_data_uri(svg)}" alt="PlantUML diagram"{style}/></div>',
+        page)
+
+
+def preprocess_plantuml_blocks(text: str, use_plantuml: bool = True,
+                               cli_theme: str | None = None,
+                               jar: str | None = None) -> str:
+    """Replace ```plantuml ... ``` blocks with rendered images or a fallback code block."""
+    blocks = list(PLANTUML_BLOCK_RE.finditer(text)) if use_plantuml else []
+    if not blocks:
+        return text
+    try:
+        java, jar_path = get_plantuml(jar)
+    except PlantumlError as exc:
+        print(f"Warning: PlantUML diagrams left as code: {exc}", file=sys.stderr)
+        return PLANTUML_BLOCK_RE.sub(lambda m: f"```plantuml\n{m.group(2)}\n```", text)
+    _verbose(f"PlantUML: {len(blocks)} diagram(s) rendered by {java} -jar {jar_path}"
+             + ("" if jar is None else " (given with --plantuml-jar, not checked)"))
+
+    jobs = []
+    for m in blocks:
+        options = parse_plantuml_block_options(m.group(1))
+        options.setdefault("theme", cli_theme)
+        jobs.append((m.group(2), options))
+
+    def render(job):
+        source, options = job
+        started = time.monotonic()
+        try:
+            return render_plantuml_svg(java, jar_path, source, options["theme"]), \
+                time.monotonic() - started
+        except PlantumlError as exc:
+            return exc, time.monotonic() - started
+
+    # One JVM per diagram, a few at a time: starting it is most of the cost.
+    workers = max(1, min(PLANTUML_MAX_PARALLEL, len(jobs), os.cpu_count() or 1))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(render, jobs))
+
+    replacements = []
+    for number, ((source, options), (outcome, seconds)) in enumerate(zip(jobs, results), 1):
+        if isinstance(outcome, PlantumlError):
+            print(f"Warning: PlantUML diagram {number} left as code: {outcome}",
+                  file=sys.stderr)
+            replacements.append(f"```plantuml\n{source}\n```")
+            continue
+        _verbose(f"PlantUML diagram {number} rendered in {seconds:.1f} s"
+                 + (f", theme {options['theme']}" if options["theme"] else ""))
+        replacements.append(
+            plantuml_img_html(outcome, options.get("scale", "fit"), options.get("page")))
+    remaining = iter(replacements)
+    return PLANTUML_BLOCK_RE.sub(lambda m: next(remaining), text)
+
+
 # --- Syntax highlighting -------------------------------------------------------
 
 HIGHLIGHT_STYLES = ("pygments", "tango", "espresso", "zenburn", "kate",
@@ -2748,6 +3095,9 @@ def convert(
     dot_options: DotOptions | None = None,
     use_mermaid: bool = True,
     mermaid_theme: str | None = None,
+    use_plantuml: bool = True,
+    plantuml_theme: str | None = None,
+    plantuml_jar: str | None = None,
     use_highlight: bool = True,
     highlight_style: str = HIGHLIGHT_DEFAULT_STYLE,
     math_engine: str = MATH_DEFAULT_ENGINE,
@@ -2767,7 +3117,8 @@ def convert(
                  + (f"highlighting {highlight_style}" if use_highlight else "no highlighting")
                  + f", graphviz {shutil.which('dot') or 'not found'}"
                  + ("" if use_dot else " (off)")
-                 + ("" if use_mermaid else ", mermaid off"))
+                 + ("" if use_mermaid else ", mermaid off")
+                 + ("" if use_plantuml else ", plantuml off"))
 
     if use_dot and not dot_available():
         print("Warning: graphviz 'dot' not found — DOT blocks will be kept as code.", file=sys.stderr)
@@ -2778,6 +3129,8 @@ def convert(
     preprocessed = apply_block_directives(source)
     preprocessed = preprocess_dot_blocks(preprocessed, use_dot, dpi, dot_options)
     preprocessed = preprocess_mermaid_blocks(preprocessed, use_mermaid, dpi, mermaid_theme)
+    preprocessed = preprocess_plantuml_blocks(
+        preprocessed, use_plantuml, plantuml_theme, plantuml_jar)
     preprocessed = preprocess_tree_blocks(
         preprocessed, use_dot, dpi, dot_options, mode=tree,
         font_path=ascii_art_font, pdf_engine=pdf_engine)
@@ -2977,6 +3330,12 @@ def _dot_attr(text: str) -> tuple[str, str]:
     return key, value
 
 
+def _plantuml_theme(text: str) -> str:
+    if not _PLANTUML_THEME_RE.match(text):
+        raise argparse.ArgumentTypeError(f"not a theme name: '{text}'")
+    return text
+
+
 def dot_options_from_args(args: argparse.Namespace) -> DotOptions:
     attrs = dict(args.dot_attr)
     if args.dot_rankdir:
@@ -3004,7 +3363,7 @@ _COMPLETION_PROG = "md2pdf"
 # --ascii-art-font is included even though a only-files filter would be tidier:
 # the point is to reach the .ttf quickly, and a shell filters by extension far
 # better than a completer guessing which font folders to search.
-COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine", "--ascii-art-font"})
+COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine", "--ascii-art-font", "--plantuml-jar"})
 
 
 @dataclass(frozen=True)
@@ -3281,6 +3640,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Mermaid theme for every diagram (a block's theme= wins)",
     )
     parser.add_argument(
+        "--no-plantuml", action="store_true",
+        help="Keep PlantUML blocks as code (no PlantUML download or rendering)",
+    )
+    parser.add_argument(
+        "--plantuml-theme", metavar="THEME", type=_plantuml_theme, default=None,
+        help="PlantUML theme for every diagram, e.g. cerulean or sketchy-outline "
+             "(a block's theme= wins)",
+    )
+    parser.add_argument(
+        "--plantuml-jar", metavar="PLANTUML.jar",
+        help="Render PlantUML blocks with this jar instead of the pinned one "
+             f"({PLANTUML_VERSION}, downloaded on first use); the diagrams may "
+             "then differ",
+    )
+    parser.add_argument(
         "--highlight-style", choices=HIGHLIGHT_STYLES, default=HIGHLIGHT_DEFAULT_STYLE,
         help="Colour scheme of the code blocks (default: %(default)s); dark "
              "styles also colour the block background",
@@ -3396,6 +3770,9 @@ def main():
                 dot_options=dot_options_from_args(args),
                 use_mermaid=not args.no_mermaid,
                 mermaid_theme=args.mermaid_theme,
+                use_plantuml=not args.no_plantuml,
+                plantuml_theme=args.plantuml_theme,
+                plantuml_jar=args.plantuml_jar,
                 use_highlight=not args.no_highlight,
                 highlight_style=args.highlight_style,
                 math_engine=args.math,
