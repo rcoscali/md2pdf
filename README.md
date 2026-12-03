@@ -193,6 +193,7 @@ others, and the exit status is 1 if any failed.
 | `--dot-attr KEY=VALUE` | | Graph attribute forced on every diagram (repeatable) |
 | `--dot-rankdir DIR` | | `TB`, `LR`, `BT` or `RL`; shortcut for `--dot-attr rankdir=DIR` |
 | `--dot-auto-layout` | off | Re-lay out diagrams too large for the page |
+| `--tree MODE` | `auto` | ASCII trees: `auto`, `graph`, `text`, `svg` or `none` (see [Trees](#trees)) |
 | `--no-mermaid` | off | Keep Mermaid blocks as code |
 | `--mermaid-theme NAME` | | `default`, `forest`, `dark` or `neutral` for every Mermaid diagram |
 | `--highlight-style NAME` | `pygments` | Code colours: `pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock` |
@@ -201,6 +202,7 @@ others, and the exit status is 1 if any failed.
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
 | `--toc-depth N` | 3 | Depth of the table of contents |
+| `-v`, `--verbose` | off | List on stderr what was tried for each block, and each step |
 | `--version` | | Print the version and exit |
 
 ## Diagrams and trees
@@ -225,6 +227,82 @@ Untagged fenced blocks that contain an ASCII tree (a line with `├──` or `�
 Each diagram is rendered to PNG and embedded in the document before pandoc
 runs. Diagrams wider or taller than the page are scaled down to fit it.
 Without graphviz, or with `--no-dot`, the blocks stay as code.
+
+### Trees
+
+On a tree line, what follows the name after two spaces or a `#` is a comment:
+it is drawn under the name in smaller type. Lines holding only `│` are spacing.
+
+A large tree makes a diagram too wide for the page. `--tree` says what to do
+with trees, and `tree=` does so for one block (see [Block options](#block-options)):
+
+| Mode | Result |
+|---|---|
+| `auto` (default) | The diagram, unless its labels would be under 6 pt once shrunk to the page; then the text |
+| `graph` | Always the diagram |
+| `text` | The text, in a type that fits the widest line on the page, down to 6 pt; below that, long lines are folded and resume under the comment |
+| `svg` | The text as one vector image filling the width; it cannot split across pages |
+| `none` | The plain code block |
+
+When `auto` keeps the text, a note ranks every rendering by the size its text
+would have on the page, the one applied marked with `*`:
+
+```console
+Note: a directory tree of 51 entries is kept as text: as a diagram its labels would be 4.0 pt, under 6 pt. Its renderings, best first (size of the text on the page):
+    tree=text page=landscape       9.0 pt   text
+  * tree=text                      8.3 pt   text   (applied)
+    tree=svg                       8.3 pt   one image, never split across pages
+    tree=svg page=landscape        7.4 pt   one image, never split across pages
+    tree=graph                     4.0 pt   diagram
+    tree=graph page=landscape      3.5 pt   diagram
+```
+
+Sizes above 9 pt count as 9 pt, a folded text loses half a point, and at equal
+size the diagram comes before the text, the text before the image, and the
+portrait page before the landscape one. `auto` never turns the page itself.
+
+### Block options
+
+Words after the language tag choose how that one block is rendered. A block
+without a tag needs one first (`text`):
+
+    ```text tree=text
+    project/
+    ├── src/
+    └── Makefile
+    ```
+
+The same words in a comment on the line before the block do the same, and
+stay invisible where the Markdown is displayed as is. Only blank lines may
+separate the comment from the block:
+
+    <!-- md2pdf: tree=text page=landscape -->
+
+    ```
+    project/
+    ├── src/
+    └── Makefile
+    ```
+
+| Option | Applies to | Effect |
+|---|---|---|
+| `tree=auto\|graph\|text\|svg\|none` | ASCII trees | Rendering of the tree, see [Trees](#trees) |
+| `art=text\|svg\|none` | ASCII box art | As `--ascii-art`, for this block; works even with `--ascii-art none` |
+| `scale=fit\|none` | Trees as text or image, box art | `none` keeps 9 pt type: long tree lines are folded, a drawing is not enlarged to the width (as text, one wider than the page is cut, with a warning) |
+| `page=landscape` | `dot` diagrams, trees, box art | The block gets landscape pages of its own; the document continues in portrait on a new page |
+
+A block's option wins over the command line. An unknown value, or an option
+on a block it does not apply to, prints a warning and is ignored. `page=`
+relies on CSS named pages, which weasyprint supports.
+
+### Seeing what was tried
+
+`--verbose` prints, on stderr, the settings in force, each block option taken
+from a comment, the size of every diagram and the fraction it is shown at, the
+layouts tried by the auto layout and the renderings of each tree (both ranked,
+the one applied marked), the type size of each drawing, the language guessed
+for untagged code, the formulas rendered, and the pandoc command with its
+duration.
 
 ### Layout control
 

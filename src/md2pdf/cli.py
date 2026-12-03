@@ -65,6 +65,24 @@ tree diagram:
 If graphviz `dot` is available, each diagram is rendered to PNG and embedded as
 a base64 data-URI in the markdown before the pandoc conversion.
 
+A tree whose diagram would be too small to read (labels under 6 pt once it is
+shrunk to the page) is kept as text instead, set in a type that fits the page;
+the note printed then ranks every rendering, the one applied marked. --tree
+auto|graph|text|svg|none chooses for every tree.
+
+One block can be rendered its own way with words after its language tag, or
+with a comment on the line before it:
+
+    <!-- md2pdf: tree=text page=landscape -->
+
+tree=auto|graph|text|svg|none for a tree, art=text|svg|none for ASCII box art,
+scale=fit|none (none keeps 9 pt type: long tree lines are folded, a drawing is
+not enlarged), page=landscape for a diagram, a tree or a drawing that needs
+turned pages of its own.
+
+--verbose lists on stderr what was tried for each block, best first, and each
+step of the conversion.
+
 Pages are numbered "page N / total" in the bottom-right margin, with the
 document title repeated as a running head; the title/TOC page carries neither.
 Pass --no-page-numbers to drop both. Note that this relies on CSS @page margin
@@ -109,6 +127,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 
 DOT_BLOCK_RE = re.compile(
@@ -119,6 +138,12 @@ DOT_BLOCK_RE = re.compile(
 # Matches any fenced code block (with or without a language tag)
 FENCED_BLOCK_RE = re.compile(
     r"^```(\w*)[ \t]*\n(.*?)\n```",
+    re.MULTILINE | re.DOTALL,
+)
+
+# Same, but also accepts words after the language tag (block options).
+FENCED_INFO_RE = re.compile(
+    r"^```(\w*)(?:[ \t]+([^\n]*?))?[ \t]*\n(.*?)\n```",
     re.MULTILINE | re.DOTALL,
 )
 
@@ -134,17 +159,146 @@ class DotOptions:
     engine: str | None = None
     attrs: dict[str, str] = field(default_factory=dict)
     auto: bool | None = None
+    page: str | None = None
 
     def merge(self, other: "DotOptions") -> "DotOptions":
         return DotOptions(
             engine=other.engine if other.engine is not None else self.engine,
             attrs={**self.attrs, **other.attrs},
             auto=other.auto if other.auto is not None else self.auto,
+            page=other.page if other.page is not None else self.page,
         )
+
+
+# Set by --verbose: every layout that was tried is listed on stderr.
+VERBOSE = False
+
+
+def _verbose(message: str) -> None:
+    if VERBOSE:
+        print(message, file=sys.stderr)
 
 
 def _warn_block_option(token: str, why: str) -> None:
     print(f"Warning: ignoring dot block option '{token}': {why}", file=sys.stderr)
+
+
+# --- Block options shared by trees, ASCII art and diagrams --------------------
+#
+# Words after the language tag of a fenced block, or in a
+# `<!-- md2pdf: ... -->` comment on the line before it, choose how that one
+# block is rendered. They are md2pdf's own, never graph attributes.
+TREE_MODES = ("auto", "graph", "text", "svg", "none")
+TREE_DEFAULT_MODE = "auto"
+SCALE_MODES = ("fit", "none")
+PAGE_ORIENTATIONS = ("portrait", "landscape")
+_BLOCK_OPTION_VALUES = {
+    "tree": TREE_MODES,
+    "art": ("text", "svg", "none"),
+    "scale": SCALE_MODES,
+    "page": PAGE_ORIENTATIONS,
+}
+
+
+def split_block_options(info: str | None) -> tuple[dict[str, str], list[str]]:
+    """Take md2pdf's own KEY=VALUE words out of a block's info string.
+
+    Returns the options found and the remaining words. `page=` is ours only
+    with an orientation as value: graphviz has a `page` attribute of its own.
+    A known key with an unknown value is dropped with a warning.
+    """
+    options: dict[str, str] = {}
+    rest: list[str] = []
+    if not info:
+        return options, rest
+    try:
+        tokens = shlex.split(info)
+    except ValueError:
+        return options, info.split()
+    for tok in tokens:
+        key, sep, value = tok.partition("=")
+        allowed = _BLOCK_OPTION_VALUES.get(key) if sep else None
+        if allowed is None or (key == "page" and value.lower() not in allowed):
+            rest.append(tok)
+        elif value.lower() in allowed:
+            options[key] = value.lower()
+        else:
+            print(f"Warning: ignoring block option '{tok}': choose from "
+                  + ", ".join(allowed), file=sys.stderr)
+    return options, rest
+
+
+_DIRECTIVE_RE = re.compile(r"^[ \t]*<!--\s*md2pdf:\s*(.*?)\s*-->[ \t]*$")
+_FENCE_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
+
+
+def _fence_scan(lines: list[str]):
+    """Yield (index, kind) for each line: 'open', 'close', 'code' or 'text'."""
+    marker = None
+    for i, line in enumerate(lines):
+        m = _FENCE_RE.match(line)
+        if marker is None:
+            if m:
+                marker = m.group(1)
+                yield i, "open"
+            else:
+                yield i, "text"
+        elif m and m.group(1)[0] == marker[0] and len(m.group(1)) >= len(marker) \
+                and not m.group(2).strip():
+            marker = None
+            yield i, "close"
+        else:
+            yield i, "code"
+
+
+def apply_block_directives(text: str) -> str:
+    """Move `<!-- md2pdf: KEY=VALUE ... -->` onto the fenced block that follows.
+
+    The comment form does the same as words after the language tag, and is
+    invisible where the Markdown is shown as is. Only blank lines may separate
+    it from the block. A comment inside a code block is left alone.
+    """
+    if "md2pdf:" not in text:
+        return text
+    lines = text.split("\n")
+    kinds = dict(_fence_scan(lines))
+    drop = set()
+    for i, line in enumerate(lines):
+        m = _DIRECTIVE_RE.match(line) if kinds[i] == "text" else None
+        if not m:
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        if j < len(lines) and kinds[j] == "open" and lines[j].startswith("```") \
+                and not lines[j].startswith("````"):
+            _verbose(f"Block options from the comment at line {i + 1} given to the "
+                     f"block at line {j + 1}: {m.group(1)}")
+            lines[j] = lines[j].rstrip() + " " + m.group(1)
+            drop.add(i)
+        else:
+            print("Warning: 'md2pdf:' comment not followed by a ``` block, "
+                  f"ignored: {line.strip()}", file=sys.stderr)
+    return "\n".join(line for i, line in enumerate(lines) if i not in drop)
+
+
+def strip_block_options(text: str) -> str:
+    """Drop md2pdf's words from the blocks no pass consumed, before pandoc."""
+    lines = text.split("\n")
+    for i, kind in _fence_scan(lines):
+        if kind != "open" or not lines[i].startswith("```") or " " not in lines[i].strip():
+            continue
+        m = re.match(r"^(```+\w*)[ \t]+(.*)$", lines[i])
+        if not m:
+            continue
+        options, rest = split_block_options(m.group(2))
+        if options:
+            print("Warning: block option(s) "
+                  + " ".join(f"{k}={v}" for k, v in options.items())
+                  + " ignored: the block is neither a diagram, a tree nor ASCII art",
+                  file=sys.stderr)
+            lines[i] = " ".join([m.group(1)] + [shlex.quote(r) for r in rest])
+    return "\n".join(lines)
 
 
 def parse_block_options(info: str | None) -> DotOptions:
@@ -159,7 +313,11 @@ def parse_block_options(info: str | None) -> DotOptions:
         return opts
     for tok in tokens:
         key, sep, value = tok.partition("=")
-        if not sep:
+        if key == "page" and value.lower() in PAGE_ORIENTATIONS:
+            opts.page = value.lower()
+        elif key in ("tree", "art", "scale"):
+            _warn_block_option(tok, "not a diagram option")
+        elif not sep:
             _warn_block_option(tok, "expected KEY=VALUE")
         elif not _DOT_KEY_RE.match(key):
             _warn_block_option(tok, "invalid key")
@@ -227,6 +385,11 @@ th { background: #eee; }
 img { max-width: 100%; height: auto; }
 .dot-diagram { text-align: center; margin: 16px 0; }
 .dot-diagram img { max-height: 257mm; }
+/* A block asked for with page=landscape gets pages of its own, turned. */
+/* break-after is needed: weasyprint does not leave a named page by itself. */
+.md2pdf-landscape { page: md2pdf-landscape; break-before: page; break-after: page; }
+.md2pdf-landscape .dot-diagram img { max-height: 170mm; }
+pre.tree { white-space: pre; overflow: hidden; line-height: 1.25; padding: 6pt; }
 span.math.display { display: block; position: relative; text-align: center; margin: 0.6em 0; }
 span.math-tag { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
 code.math-source { white-space: pre-wrap; }
@@ -241,6 +404,7 @@ nav#TOC ul, nav[role="doc-toc"] ul { list-style: none; padding-left: 1.2em; }
 nav#TOC a, nav[role="doc-toc"] a { text-decoration: none; color: #1a5fb4; }
 a { color: #1a5fb4; }
 @page { margin: 2cm; }
+@page md2pdf-landscape { size: A4 landscape; }
 """
 
 # Page numbering lives in a separate constant so --no-page-numbers can simply
@@ -361,20 +525,27 @@ def is_tree_content(text: str) -> bool:
     return any("├──" in line or "└──" in line for line in text.split("\n"))
 
 
-def parse_tree_to_dot(text: str) -> str:
-    """Convert an ASCII directory/hierarchy tree to a Graphviz DOT source string."""
-    lines = [line for line in text.split("\n") if line.strip()]
-    node_counter = [0]
+# A name and the comment that follows it on a tree line: two spaces or more,
+# or a `#`, separate them ("docs/   design notes", "main.c # entry point").
+_TREE_COMMENT_RE = re.compile(r"\s{2,}#?\s*|\s+#\s+")
+_TREE_BRANCHES = ("├── ", "└── ", "├─ ", "└─ ")
+# Font size of the node labels below, used to tell whether a rendered tree
+# can still be read once it is shrunk to the page.
+TREE_NODE_FONT_PT = 10
+TREE_MIN_GRAPH_FONT_PT = 6.0
+# Text form: never set smaller than this; longer lines are folded instead.
+TREE_MIN_TEXT_FONT_PT = 6.0
 
-    def next_id() -> str:
-        node_counter[0] += 1
-        return f"n{node_counter[0]}"
 
-    nodes: list[tuple[str, str, bool]] = []   # (id, label, is_dir)
-    edges: list[tuple[str, str]] = []
-    stack: list[tuple[int, str]] = []          # (depth, node_id)
+def parse_tree_lines(text: str) -> list[tuple[int, str, str]]:
+    """The entries of an ASCII tree as (depth, name, comment).
 
-    for line in lines:
+    Lines that only continue the drawing (a lone `│`) are spacing, not entries.
+    """
+    entries = []
+    for line in text.split("\n"):
+        if not line.strip():
+            continue
         remaining = line
         depth = 0
 
@@ -384,20 +555,39 @@ def parse_tree_to_dot(text: str) -> str:
             depth += 1
 
         # Consume branch indicator (├── or └──, possibly single-dash variant)
-        if remaining.startswith("├── ") or remaining.startswith("└── "):
-            remaining = remaining[4:]
-            depth += 1
-        elif remaining.startswith("├─ ") or remaining.startswith("└─ "):
-            remaining = remaining[3:]
-            depth += 1
+        for branch in _TREE_BRANCHES:
+            if remaining.startswith(branch):
+                remaining = remaining[len(branch):]
+                depth += 1
+                break
 
         label = remaining.strip()
-        if not label:
+        if not label or not label.strip("│ \t"):
             continue
+        parts = _TREE_COMMENT_RE.split(label, maxsplit=1)
+        name = parts[0].strip()
+        comment = parts[1].strip() if len(parts) > 1 else ""
+        entries.append((depth, name or label, comment if name else ""))
+    return entries
 
-        is_dir = label.endswith("/")
-        node_id = next_id()
-        nodes.append((node_id, label, is_dir))
+
+def _tree_dot_label(name: str, comment: str) -> str:
+    if not comment:
+        escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return (f"<{html.escape(name)}<BR/>"
+            f'<FONT POINT-SIZE="8" COLOR="#555555">{html.escape(comment)}</FONT>>')
+
+
+def parse_tree_to_dot(text: str) -> str:
+    """Convert an ASCII directory/hierarchy tree to a Graphviz DOT source string."""
+    nodes: list[tuple[str, str, str, bool]] = []   # (id, name, comment, is_dir)
+    edges: list[tuple[str, str]] = []
+    stack: list[tuple[int, str]] = []               # (depth, node_id)
+
+    for depth, name, comment in parse_tree_lines(text):
+        node_id = f"n{len(nodes) + 1}"
+        nodes.append((node_id, name, comment, name.endswith("/")))
 
         while stack and stack[-1][0] >= depth:
             stack.pop()
@@ -411,19 +601,19 @@ def parse_tree_to_dot(text: str) -> str:
     dot_lines = [
         "digraph tree {",
         '  rankdir=TB;',
-        '  node [fontname="DejaVu Sans", fontsize=10];',
+        f'  node [fontname="DejaVu Sans", fontsize={TREE_NODE_FONT_PT}];',
         '  edge [arrowsize=0.6, color="#555555"];',
     ]
-    for nid, label, is_dir in nodes:
-        escaped = label.replace("\\", "\\\\").replace('"', '\\"')
+    for nid, name, comment, is_dir in nodes:
+        label = _tree_dot_label(name, comment)
         if is_dir:
             dot_lines.append(
-                f'  {nid} [label="{escaped}", shape=folder,'
+                f'  {nid} [label={label}, shape=folder,'
                 ' style=filled, fillcolor="#cce5ff", color="#336699"];'
             )
         else:
             dot_lines.append(
-                f'  {nid} [label="{escaped}", shape=box,'
+                f'  {nid} [label={label}, shape=box,'
                 ' style=filled, fillcolor="#f5f5f5", color="#888888"];'
             )
     for src, dst in edges:
@@ -452,9 +642,28 @@ def png_size(data: bytes) -> tuple[int, int] | None:
     return struct.unpack(">II", data[16:24])
 
 
-def display_scale(width: int, height: int) -> float:
+def page_content_px(page: str | None = None) -> tuple[float, float]:
+    """Width and height of the content box, turned for a landscape block."""
+    width, height = PAGE_CONTENT_PX
+    return (height, width) if page == "landscape" else (width, height)
+
+
+def page_content_pt(page: str | None = None) -> tuple[float, float]:
+    width, height = PAGE_CONTENT_PT
+    return (height, width) if page == "landscape" else (width, height)
+
+
+def display_scale(width: int, height: int, page: str | None = None) -> float:
     """Factor the PDF will shrink an image of this size by to fit the page."""
-    return min(1.0, PAGE_CONTENT_PX[0] / width, PAGE_CONTENT_PX[1] / height)
+    box = page_content_px(page)
+    return min(1.0, box[0] / width, box[1] / height)
+
+
+def on_page(block_html: str, page: str | None) -> str:
+    """Put a rendered block on landscape pages of its own when asked to."""
+    if page != "landscape":
+        return block_html
+    return f'<div class="md2pdf-landscape">\n\n{block_html}\n\n</div>'
 
 
 def render_dot_png(dot_source: str, dpi: int = 150, engine: str = "dot") -> bytes | None:
@@ -518,9 +727,19 @@ def layout_dot(dot_source: str, opts: DotOptions, dpi: int) -> bytes | None:
     forced = {**opts.attrs, "layout": opts.engine} if opts.engine else opts.attrs
     base = render_dot_png(apply_graph_attrs(dot_source, forced), dpi, engine)
     size = png_size(base) if base else None
+    if VERBOSE and size:
+        scale = display_scale(*size, opts.page)
+        why = ("fits the page" if scale >= 1 else
+               "auto layout is off" if not opts.auto else
+               "auto layout only re-lays out with the dot engine" if engine != "dot" else
+               "auto layout tries others")
+        _verbose(f"Diagram laid out with {engine}"
+                 + ("".join(f", {k}={v}" for k, v in forced.items()))
+                 + (f", {opts.page} page" if opts.page else "")
+                 + f": {size[0]}x{size[1]} px, shown at {scale * 100:.0f}% ({why})")
     if not opts.auto or size is None:
         return base
-    base_scale = display_scale(*size)
+    base_scale = display_scale(*size, opts.page)
     if base_scale >= 1 or engine != "dot":
         return base
 
@@ -534,13 +753,28 @@ def layout_dot(dot_source: str, opts: DotOptions, dpi: int) -> bytes | None:
     if flip and unflat:
         candidates.append((unflat, flip))
 
-    best, best_scale = base, base_scale
+    best, best_scale, best_name = base, base_scale, "as written"
+    tried = [("as written", base_scale)]
     for src, extra in candidates:
         png = render_dot_png(apply_graph_attrs(src, {**extra, **forced}), dpi, engine)
         size = png_size(png) if png else None
-        if size and display_scale(*size) > best_scale:
-            best, best_scale = png, display_scale(*size)
-    return best if best_scale >= AUTO_MIN_GAIN * base_scale else base
+        name = " + ".join((["unflatten"] if src is not dot_source else [])
+                          + [f"{k}={v}" for k, v in extra.items()])
+        tried.append((name, display_scale(*size, opts.page) if size else None))
+        if size and display_scale(*size, opts.page) > best_scale:
+            best, best_scale, best_name = png, display_scale(*size, opts.page), name
+    if best_scale < AUTO_MIN_GAIN * base_scale:
+        best, best_name = base, "as written"
+    if VERBOSE:
+        tried.sort(key=lambda t: -(t[1] or 0))
+        _verbose("Diagram layouts tried, largest first (shown at this fraction "
+                 "of its size; a layout must gain "
+                 f"{round((AUTO_MIN_GAIN - 1) * 100)}% to replace the written one):")
+        for name, scale in tried:
+            shown = "failed" if scale is None else f"{scale * 100:5.1f}%"
+            _verbose(f"  {'*' if name == best_name else ' '} {name:<32} {shown}"
+                     + ("   (applied)" if name == best_name else ""))
+    return best
 
 
 def preprocess_dot_blocks(text: str, use_dot: bool, dpi: int,
@@ -551,41 +785,243 @@ def preprocess_dot_blocks(text: str, use_dot: bool, dpi: int,
     def replace(m: re.Match) -> str:
         info, dot_src = m.group(1), m.group(2)
         if use_dot:
-            png = layout_dot(dot_src, cli_opts.merge(parse_block_options(info)), dpi)
+            opts = cli_opts.merge(parse_block_options(info))
+            png = layout_dot(dot_src, opts, dpi)
             if png:
-                return f'<div class="dot-diagram"><img src="{png_datauri(png)}" alt="DOT diagram"/></div>'
+                return on_page(
+                    f'<div class="dot-diagram"><img src="{png_datauri(png)}" alt="DOT diagram"/></div>',
+                    opts.page)
         # Fallback: keep as a fenced code block (block options dropped)
         return f"```dot\n{dot_src}\n```"
 
     return DOT_BLOCK_RE.sub(replace, text)
 
 
+def _tree_fold_indent(line: str) -> int:
+    """Column where the folded rest of a tree line resumes.
+
+    Under the comment when the line has one, so a description stays a block of
+    its own; otherwise a little after where the name starts.
+    """
+    body = line
+    start = 0
+    while body.startswith("│   ") or body.startswith("    "):
+        body, start = body[4:], start + 4
+    for branch in _TREE_BRANCHES:
+        if body.startswith(branch):
+            body, start = body[len(branch):], start + len(branch)
+            break
+    m = _TREE_COMMENT_RE.search(body)
+    return start + m.end() if m and body[:m.start()].strip() else start + 4
+
+
+def _tree_rail(line: str, indent: int) -> str:
+    """Left part of a continuation row: the vertical rails of `line`, kept so
+    the drawing is not broken by a folded line, then spaces up to `indent`."""
+    rail = []
+    for ch in line[:indent]:
+        rail.append("│" if ch in "│├" else " ")
+    return "".join(rail).ljust(indent)
+
+
+def fold_tree_line(line: str, max_cols: int) -> list[str]:
+    """Fold one tree line at `max_cols`, breaking at spaces where it can."""
+    if len(line) <= max_cols:
+        return [line]
+    indent = _tree_fold_indent(line)
+    if indent > max_cols * 2 // 3:      # no room left beside a deep comment
+        indent = min(len(line) - len(line.lstrip("│├└─ ")) + 4, max_cols // 2)
+    rail = _tree_rail(line, indent)
+    rows, rest = [], line
+    while len(rest) > max_cols:
+        cut = rest.rfind(" ", indent + 1, max_cols + 1)
+        if cut <= indent:
+            cut = max_cols
+        rows.append(rest[:cut].rstrip())
+        rest = rail + rest[cut:].lstrip()
+    rows.append(rest)
+    return rows
+
+
+def tree_text_layout(content: str, scale: str = "fit",
+                     page: str | None = None) -> tuple[float, list[str]]:
+    """Font size and lines of a tree kept as text.
+
+    `fit` shrinks the type until the widest line fits, down to
+    TREE_MIN_TEXT_FONT_PT; below that, and always with `none`, long lines are
+    folded with the rest aligned under the comment.
+    """
+    lines = content.rstrip("\n").split("\n")
+    width = _PAGE_TEXT_WIDTH_PT + page_content_pt(page)[0] - PAGE_CONTENT_PT[0]
+    widest = max((len(line) for line in lines), default=0) or 1
+    size = _BOX_ART_MAX_FONT_PT
+    if scale == "fit":
+        size = min(size, width / (_MONO_ADVANCE * widest))
+        if size >= TREE_MIN_TEXT_FONT_PT:
+            return size, lines
+        size = TREE_MIN_TEXT_FONT_PT
+    max_cols = max(20, int(width / (_MONO_ADVANCE * size)))
+    return size, [row for line in lines for row in fold_tree_line(line, max_cols)]
+
+
+def tree_text_html(content: str, scale: str = "fit", page: str | None = None) -> str:
+    size, lines = tree_text_layout(content, scale, page)
+    # Rounded down, so the widest line never exceeds the box by a hair.
+    size = int(size * 100) / 100
+    return (f'<pre class="tree" style="font-size:{size:.2f}pt;padding:6pt">'
+            f'{html.escape(chr(10).join(lines), quote=False)}</pre>')
+
+
+def tree_svg_html(content: str, scale: str, page: str | None,
+                  font_path: str | None) -> str:
+    """A tree as one vector image, like `--ascii-art svg` does for box art."""
+    svg, width, height = box_art_svg(content.rstrip("\n"), font_path)
+    return (f'<img class="box-art" src="{box_art_svg_data_uri(svg)}" '
+            f'alt="Directory tree" style="{box_art_svg_style(content, width, height, scale, page)}">')
+
+
+_TREE_RANK_CAP_PT = 9.0       # type larger than the body's code gains nothing
+_TREE_RANK_ORDER = ("graph", "text", "svg")
+
+
+def tree_renderings(content: str, dot_src: str | None, cli_opts: DotOptions,
+                    dpi: int, known: dict | None = None) -> list[dict]:
+    """Every way a tree can be rendered, best first.
+
+    Each is judged by the size its text ends up at on the page, in points,
+    capped at 9 pt; a folded text loses half a point. Ties go to the diagram,
+    then the text, then the image, and to the portrait page. `known` holds
+    sizes already measured, as {(mode, page): pt}.
+    """
+    known = known or {}
+    lines = content.rstrip("\n").split("\n")
+    cols = max((len(line) for line in lines), default=0) or 1
+    rows = []
+    for page in ("portrait", "landscape"):
+        box = page_content_pt(page)
+        if dot_src:
+            pt = known.get(("graph", page))
+            if pt is None:
+                png = layout_dot(dot_src, cli_opts.merge(DotOptions(page=page)), dpi)
+                size = png_size(png) if png else None
+                pt = TREE_NODE_FONT_PT * dpi / 96 * display_scale(*size, page) if size else None
+            if pt is not None:
+                rows.append({"mode": "graph", "page": page, "pt": pt, "detail": "diagram"})
+        size, laid = tree_text_layout(content, "fit", page)
+        folded = len(laid) - len(lines)
+        rows.append({"mode": "text", "page": page, "pt": size, "folded": folded,
+                     "detail": f"text, {folded} line(s) folded" if folded else "text"})
+        width = _PAGE_TEXT_WIDTH_PT + box[0] - PAGE_CONTENT_PT[0]
+        size = width / (_MONO_ADVANCE * cols)
+        height = len(lines) * size * _BOX_ART_LINE_HEIGHT
+        if height > box[1]:
+            size *= box[1] / height
+        rows.append({"mode": "svg", "page": page, "pt": size,
+                     "detail": "one image, never split across pages"})
+
+    def rank(row: dict):
+        score = min(row["pt"], _TREE_RANK_CAP_PT) - (0.5 if row.get("folded") else 0)
+        return (-round(score, 2), _TREE_RANK_ORDER.index(row["mode"]),
+                row["page"] != "portrait")
+
+    return sorted(rows, key=rank)
+
+
+def format_tree_renderings(rows: list[dict], applied: tuple[str, str]) -> str:
+    out = []
+    for row in rows:
+        option = f"tree={row['mode']}" + (" page=landscape" if row["page"] == "landscape" else "")
+        mark = (row["mode"], row["page"]) == applied
+        out.append(f"  {'*' if mark else ' '} {option:<28} {row['pt']:5.1f} pt   {row['detail']}"
+                   + ("   (applied)" if mark else ""))
+    return "\n".join(out)
+
+
 def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
-                           cli_opts: DotOptions | None = None) -> str:
-    """Replace fenced code blocks whose content looks like an ASCII tree with rendered images."""
+                           cli_opts: DotOptions | None = None,
+                           mode: str = TREE_DEFAULT_MODE,
+                           font_path: str | None = None,
+                           pdf_engine: str = "weasyprint") -> str:
+    """Render fenced code blocks whose content looks like an ASCII tree.
+
+    `mode` (a block's `tree=` wins) is one of TREE_MODES: `graph` draws a
+    graphviz diagram, `text` keeps the text and fits it to the page, `svg`
+    draws it as a vector image, `none` leaves the block alone. `auto` draws
+    the diagram unless its labels would come out smaller than
+    TREE_MIN_GRAPH_FONT_PT, and then keeps the text.
+    """
     cli_opts = cli_opts or DotOptions()
+    svg_ok = "weasyprint" in (pdf_engine or "").lower()
 
     def replace(m: re.Match) -> str:
-        lang = m.group(1)
-        content = m.group(2)
+        lang, info, content = m.group(1), m.group(2), m.group(3)
         # Skip explicit dot blocks (already handled) and non-tree blocks
-        if lang.lower() == "dot" or not is_tree_content(content):
+        if lang.lower() in {"dot", "mermaid"} or not is_tree_content(content):
             return m.group(0)
-        dot_src = parse_tree_to_dot(content)
-        if not dot_src:
-            return m.group(0)
-        if use_dot:
-            png = layout_dot(dot_src, cli_opts, dpi)
-            if png:
-                return (
-                    f'<div class="dot-diagram">'
-                    f'<img src="{png_datauri(png)}" alt="Directory tree diagram"/>'
-                    f"</div>"
-                )
-        # Fallback: keep original code block
-        return m.group(0)
+        options, rest = split_block_options(info)
+        block_mode = options.get("tree", mode)
+        scale = options.get("scale", "fit")
+        page = options.get("page", cli_opts.page)
+        # What the block is when nothing is drawn: itself, without our words.
+        plain = "```" + " ".join([lang] + rest) + "\n" + content + "\n```"
 
-    return FENCED_BLOCK_RE.sub(replace, text)
+        if VERBOSE and block_mode != "auto":
+            asked = "the block" if "tree" in options else "--tree"
+            size, laid = tree_text_layout(content, scale, page)
+            folded = len(laid) - len(content.rstrip("\n").split("\n"))
+            how = {"none": "left as code",
+                   "graph": "drawn as a diagram",
+                   "svg": "drawn as a vector image" if svg_ok else
+                          f"set as text at {size:.1f} pt (svg needs weasyprint)",
+                   "text": f"set as text at {size:.1f} pt"
+                           + (f", {folded} line(s) folded" if folded else "")}[block_mode]
+            _verbose(f"Directory tree of {len(parse_tree_lines(content))} entries {how} "
+                     f"(tree={block_mode} asked by {asked}"
+                     + (f", scale={scale}" if "scale" in options else "")
+                     + (f", page={page}" if page else "") + ")")
+        if block_mode == "none":
+            return plain
+        if block_mode == "svg" and svg_ok:
+            return on_page(tree_svg_html(content, scale, page, font_path), page)
+        if block_mode in ("text", "svg"):
+            return on_page(tree_text_html(content, scale, page), page)
+
+        dot_src = parse_tree_to_dot(content)
+        if not dot_src or not use_dot:
+            _verbose("Directory tree not drawn (graphviz unavailable or --no-dot): "
+                     + ("set as text" if options else "left as code"))
+            # Without graphviz the block stays the code it was.
+            return on_page(tree_text_html(content, scale, page), page) if options else plain
+        opts = cli_opts.merge(DotOptions(page=page))
+        png = layout_dot(dot_src, opts, dpi)
+        if not png:
+            return plain
+        size = png_size(png)
+        if block_mode == "auto" and size:
+            shown = TREE_NODE_FONT_PT * dpi / 96 * display_scale(*size, page)
+            as_text = shown < TREE_MIN_GRAPH_FONT_PT
+            if as_text or VERBOSE:
+                here = page or "portrait"
+                ranked = format_tree_renderings(
+                    tree_renderings(content, dot_src, cli_opts, dpi, {("graph", here): shown}),
+                    ("text" if as_text else "graph", here))
+                entries = len(parse_tree_lines(content))
+                if as_text:
+                    print(f"Note: a directory tree of {entries} entries is kept as text: "
+                          f"as a diagram its labels would be {shown:.1f} pt, under "
+                          f"{TREE_MIN_GRAPH_FONT_PT:g} pt. Its renderings, best first "
+                          f"(size of the text on the page):\n{ranked}", file=sys.stderr)
+                else:
+                    _verbose(f"Directory tree of {entries} entries drawn as a diagram. "
+                             f"Its renderings, best first (size of the text on the page):\n{ranked}")
+            if as_text:
+                return on_page(tree_text_html(content, scale, page), page)
+        return on_page(
+            '<div class="dot-diagram">'
+            f'<img src="{png_datauri(png)}" alt="Directory tree diagram"/>'
+            "</div>", page)
+
+    return FENCED_INFO_RE.sub(replace, text)
 
 
 # --- ASCII box art -------------------------------------------------------------
@@ -700,12 +1136,13 @@ _BOX_ART_SVG_WIDTH_PT = _PAGE_TEXT_WIDTH_PT
 _BOX_ART_LINE_HEIGHT = 1.15
 
 
-def box_art_font_size(text: str) -> float:
+def box_art_font_size(text: str, page: str | None = None) -> float:
     """A font size at which the widest line fits the content box in one line."""
     widest = max((len(line) for line in text.split("\n")), default=0)
     if widest <= 0:
         return _BOX_ART_MAX_FONT_PT
-    return min(_BOX_ART_MAX_FONT_PT, _PAGE_TEXT_WIDTH_PT / (_MONO_ADVANCE * widest))
+    width = _PAGE_TEXT_WIDTH_PT + page_content_pt(page)[0] - PAGE_CONTENT_PT[0]
+    return min(_BOX_ART_MAX_FONT_PT, width / (_MONO_ADVANCE * widest))
 
 
 def box_art_metrics(text: str) -> tuple[float, float, float]:
@@ -865,6 +1302,34 @@ def box_art_svg_data_uri(svg: str) -> str:
     return f"data:image/svg+xml;base64,{payload}"
 
 
+def box_art_svg(drawn: str, font_path: str | None = None) -> tuple[str, float, float]:
+    """The SVG of a drawing: glyph outlines from `font_path`, else <text>."""
+    try:
+        if font_path:
+            return box_art_svg_outlines(drawn, font_path)
+    except BoxArtFontError as exc:
+        print(f"Warning: --ascii-art-font ignored: {exc}", file=sys.stderr)
+    size, advance, _lh = box_art_metrics(drawn)
+    return box_art_svg_text(drawn, size, advance)
+
+
+def box_art_svg_style(drawn: str, width: float, height: float,
+                      scale: str = "fit", page: str | None = None) -> str:
+    """CSS width of the image: the content width, less when it would be too
+    tall for one page or, with scale `none`, larger than 9 pt type."""
+    box = page_content_pt(page)
+    limit = box[0]
+    # An SVG is a single unbreakable image: a drawing taller than the
+    # content box cannot paginate the way the <pre> does, so a tall one
+    # is scaled to fit one page instead of being clipped.
+    if height / box[1] > width / box[0]:
+        limit = box[1] * width / height
+    if scale == "none":
+        cols = max((len(line) for line in drawn.split("\n")), default=0) or 1
+        limit = min(limit, cols * _MONO_ADVANCE * _BOX_ART_MAX_FONT_PT)
+    return "width:100%" if limit >= box[0] else f"width:{limit:.1f}pt"
+
+
 def preprocess_box_art(text: str, mode: str = BOX_ART_DEFAULT_MODE,
                        font_path: str | None = None,
                        pdf_engine: str = "weasyprint") -> str:
@@ -873,45 +1338,46 @@ def preprocess_box_art(text: str, mode: str = BOX_ART_DEFAULT_MODE,
     `mode="svg"` fills the content width instead of shrinking the type, which
     only works for an engine that scales the image as asked (weasyprint); other
     engines get the text form. `font_path` switches SVG output to vector glyph
-    outlines so the result depends on no installed font.
+    outlines so the result depends on no installed font. A block's own `art=`,
+    `scale=` and `page=` options win over the arguments.
     """
     def replace(m: re.Match) -> str:
         lang = m.group(1).lower()
-        content = m.group(2)
+        content = m.group(3)
         if lang in {"dot", "mermaid"} or lang not in _BOX_ART_LANGS:
             return m.group(0)
         if not looks_like_box_art(content):
             return m.group(0)
+        options, rest = split_block_options(m.group(2))
+        block_mode = options.get("art", mode)
+        scale = options.get("scale", "fit")
+        page = options.get("page")
+        if block_mode == "none":
+            return "```" + " ".join([m.group(1)] + rest) + "\n" + content + "\n```"
         drawn = box_art_to_unicode(content)
 
-        if mode == "svg" and "weasyprint" in (pdf_engine or "").lower():
-            try:
-                if font_path:
-                    svg, width, height = box_art_svg_outlines(drawn, font_path)
-                else:
-                    size, advance, _lh = box_art_metrics(drawn)
-                    svg, width, height = box_art_svg_text(drawn, size, advance)
-            except BoxArtFontError as exc:
-                print(f"Warning: --ascii-art-font ignored: {exc}", file=sys.stderr)
-                size, advance, _lh = box_art_metrics(drawn)
-                svg, width, height = box_art_svg_text(drawn, size, advance)
-            # An SVG is a single unbreakable image: a drawing taller than the
-            # content box cannot paginate the way the <pre> does, so a tall one
-            # is scaled to fit one page instead of being clipped.
-            style = "width:100%"
-            if height / PAGE_CONTENT_PT[1] > width / PAGE_CONTENT_PT[0]:
-                style = f"width:{PAGE_CONTENT_PT[1] * width / height:.1f}pt"
-            return (f'<img class="box-art" src="{box_art_svg_data_uri(svg)}" '
-                    f'alt="ASCII art" style="{style}">')
+        if block_mode == "svg" and "weasyprint" in (pdf_engine or "").lower():
+            svg, width, height = box_art_svg(drawn, font_path)
+            style = box_art_svg_style(drawn, width, height, scale, page)
+            _verbose(f"ASCII art of {max(len(line) for line in drawn.split(chr(10)))} "
+                     f"columns drawn as a vector image ({style}"
+                     + (f", glyph outlines from {font_path}" if font_path else "") + ")")
+            return on_page(f'<img class="box-art" src="{box_art_svg_data_uri(svg)}" '
+                           f'alt="ASCII art" style="{style}">', page)
 
+        size = _BOX_ART_MAX_FONT_PT if scale == "none" else box_art_font_size(drawn, page)
+        _verbose(f"ASCII art of {max(len(line) for line in drawn.split(chr(10)))} "
+                 f"columns set as text at {size:.1f} pt")
+        if scale == "none" and box_art_font_size(drawn, page) < size:
+            print("Warning: ASCII art kept at 9 pt (scale=none) is wider than "
+                  "the page and is cut on the right", file=sys.stderr)
         escaped = drawn.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        return (
-            f'<pre class="box-art" style="font-size:{box_art_font_size(drawn):.2f}pt;'
+        return on_page(
+            f'<pre class="box-art" style="font-size:{size:.2f}pt;'
             f'line-height:{_BOX_ART_LINE_HEIGHT};white-space:pre;overflow:hidden">'
-            f'{escaped}</pre>'
-        )
+            f'{escaped}</pre>', page)
 
-    return FENCED_BLOCK_RE.sub(replace, text)
+    return FENCED_INFO_RE.sub(replace, text)
 
 
 # --- Which installed fonts can draw the art ----------------------------------
@@ -1286,6 +1752,12 @@ def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
         theme = parse_mermaid_block_options(info) or cli_theme
         try:
             png = render_mermaid_png(get_mmdc(), source, dpi, theme)
+            size = png_size(png)
+            if VERBOSE and size:
+                _verbose(f"Mermaid diagram rendered by {get_mmdc()}"
+                         + (f", theme {theme}" if theme else "")
+                         + f": {size[0]}x{size[1]} px, shown at "
+                         f"{display_scale(*size) * 100:.0f}%")
         except MermaidError as exc:
             if not warned:
                 print(f"Warning: mermaid diagram left as code: {exc}", file=sys.stderr)
@@ -1496,6 +1968,10 @@ def preprocess_code_languages(text: str) -> str:
         if m.group("info").strip():
             return m.group(0)
         language = guess_language(m.group("body") or "")
+        if VERBOSE:
+            first = (m.group("body") or "").strip().split("\n")[0][:40]
+            _verbose(f"Untagged code block starting with '{first}': "
+                     + (f"highlighted as {language}" if language else "no language guessed, left plain"))
         if language is None:
             return m.group(0)
         end = len(m.group("fence"))
@@ -1877,6 +2353,10 @@ def render_math(items: list[MathItem], engine: str) -> dict[MathItem, str | None
         bodies[item] = ((body, display), label) if label is not None else (item, None)
     unique = list(dict.fromkeys(body for body, _ in bodies.values()))
     rendered = _render_math_items(unique, engine)
+    if VERBOSE:
+        failed = sum(1 for body in unique if rendered.get(body) is None)
+        _verbose(f"Math: {len(items)} formula(s), {len(unique)} distinct, asked of "
+                 f"{engine}; {len(unique) - failed} rendered, {failed} left as TeX source")
     result = {}
     for item, (body, label) in bodies.items():
         if body not in rendered:
@@ -1899,6 +2379,8 @@ def _render_math_items(items: list[MathItem], engine: str) -> dict[MathItem, str
         else:
             retry = [item for item in items if rendered.get(item) is None]
             if retry:
+                _verbose(f"Math: LaTeX could not render {len(retry)} formula(s), "
+                         "trying MathJax for them")
                 try:
                     rendered.update(render_mathjax(retry))
                 except MathError as exc:
@@ -2162,9 +2644,21 @@ def convert(
     math_engine: str = MATH_DEFAULT_ENGINE,
     ascii_art: str = BOX_ART_DEFAULT_MODE,
     ascii_art_font: str | None = None,
+    tree: str = TREE_DEFAULT_MODE,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
+
+    started = time.monotonic()
+    if VERBOSE:
+        fences = sum(1 for _i, kind in _fence_scan(source.split("\n")) if kind == "open")
+        _verbose(f"Source: {len(source.splitlines())} lines, {fences} fenced block(s). "
+                 f"Settings: dpi {dpi}, trees {tree}, ASCII art {ascii_art}, "
+                 f"math {math_engine}, "
+                 + (f"highlighting {highlight_style}" if use_highlight else "no highlighting")
+                 + f", graphviz {shutil.which('dot') or 'not found'}"
+                 + ("" if use_dot else " (off)")
+                 + ("" if use_mermaid else ", mermaid off"))
 
     if use_dot and not dot_available():
         print("Warning: graphviz 'dot' not found — DOT blocks will be kept as code.", file=sys.stderr)
@@ -2172,13 +2666,17 @@ def convert(
 
     # Pre-process DOT and Mermaid blocks and ASCII trees before pandoc sees them (pandoc has
     # no notion of either; they must become images in the markdown source).
-    preprocessed = preprocess_dot_blocks(source, use_dot, dpi, dot_options)
+    preprocessed = apply_block_directives(source)
+    preprocessed = preprocess_dot_blocks(preprocessed, use_dot, dpi, dot_options)
     preprocessed = preprocess_mermaid_blocks(preprocessed, use_mermaid, dpi, mermaid_theme)
-    preprocessed = preprocess_tree_blocks(preprocessed, use_dot, dpi, dot_options)
-    if ascii_art != "none":
-        preprocessed = preprocess_box_art(
-            preprocessed, mode=ascii_art, font_path=ascii_art_font,
-            pdf_engine=pdf_engine)
+    preprocessed = preprocess_tree_blocks(
+        preprocessed, use_dot, dpi, dot_options, mode=tree,
+        font_path=ascii_art_font, pdf_engine=pdf_engine)
+    # Always run: with `none` only the blocks carrying art= are drawn.
+    preprocessed = preprocess_box_art(
+        preprocessed, mode=ascii_art, font_path=ascii_art_font,
+        pdf_engine=pdf_engine)
+    preprocessed = strip_block_options(preprocessed)
     # Untagged blocks left after the diagram passes get a guessed language so
     # pandoc highlights them too.
     if use_highlight:
@@ -2187,12 +2685,22 @@ def convert(
     # `preprocess_horizontal_rules` for the defect (a lone `---` read as a
     # YAML metadata block, which fails the conversion or silently SWALLOWS
     # content).
+    before_rules = preprocessed
     preprocessed = preprocess_horizontal_rules(preprocessed)
+    if VERBOSE:
+        changed = sum(1 for a, b in zip(before_rules.split("\n"), preprocessed.split("\n"))
+                      if a != b)
+        if changed or len(before_rules) != len(preprocessed):
+            _verbose(f"Horizontal rules: {changed} line(s) rewritten so that pandoc "
+                     "does not read a '---' as a metadata block")
+        _verbose(f"Preprocessing done in {time.monotonic() - started:.1f} s; the "
+                 f"Markdown given to pandoc is {len(preprocessed) // 1024} KiB")
 
     md_dir = os.path.dirname(os.path.abspath(input_path))
     warn_oversized_images(preprocessed, md_dir)
 
     title = extract_title(source, fallback=os.path.splitext(os.path.basename(input_path))[0])
+    _verbose(f"Title: '{title}'")
 
     engine_name = os.path.basename(pdf_engine)
     if page_numbers and engine_name == "wkhtmltopdf":
@@ -2272,10 +2780,15 @@ def convert(
             "--metadata", f"title={title}",
             *pandoc_highlight_args(highlight_style if use_highlight else None),
         ]
+        _verbose(f"Running, in {md_dir}: {shlex.join(cmd)}")
+        pandoc_started = time.monotonic()
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=md_dir)
         if result.returncode != 0:
             print(f"Error: pandoc failed:\n{result.stderr}", file=sys.stderr)
             return False
+        if VERBOSE and os.path.isfile(output_path):
+            _verbose(f"pandoc and the PDF engine took {time.monotonic() - pandoc_started:.1f} s; "
+                     f"{output_path} is {os.path.getsize(output_path) // 1024} KiB")
         if result.stderr.strip():
             # pandoc prints non-fatal warnings (e.g. missing title) to stderr
             print(result.stderr.strip(), file=sys.stderr)
@@ -2615,6 +3128,19 @@ def build_parser() -> argparse.ArgumentParser:
              "unflatten) and keep the one shown largest",
     )
     parser.add_argument(
+        "-v", "--verbose", action="store_true",
+        help="List on stderr the layouts tried for each diagram, tree and "
+             "ASCII drawing, best first, and the one applied",
+    )
+    parser.add_argument(
+        "--tree", choices=TREE_MODES, default=TREE_DEFAULT_MODE,
+        help="How to render ASCII directory trees: auto (a diagram, or the "
+             "text when the diagram would be too small to read; the default), "
+             "graph (always a diagram), text (the text, fitted to the page), "
+             "svg (a vector image) or none (plain code). A block's own "
+             "tree=... wins",
+    )
+    parser.add_argument(
         "--ascii-art",
         choices=BOX_ART_MODES,
         default=BOX_ART_DEFAULT_MODE,
@@ -2672,8 +3198,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main():
+    global VERBOSE
     parser = build_parser()
     args = parser.parse_args()
+    VERBOSE = args.verbose
 
     if args.gen_completion:
         if args.paths:
@@ -2763,6 +3291,7 @@ def main():
                 math_engine=args.math,
                 ascii_art=args.ascii_art,
                 ascii_art_font=args.ascii_art_font,
+                tree=args.tree,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)

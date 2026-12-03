@@ -153,3 +153,27 @@ def test_latex_renders_formulas(tmp_path):
 def test_math_none_keeps_the_tex_source(tmp_path):
     res, text = _convert_math(tmp_path, "--math", "none")
     assert "\\frac{a}{b}" in text
+
+
+def test_block_options_in_a_real_conversion(tmp_path):
+    # A landscape block gets a turned page of its own and the document goes
+    # back to portrait after it; a wide tree forced to text keeps every line.
+    wide = "root/\n├── " + "x" * 100 + "   the-end-of-the-widest-line\n└── last"
+    md = tmp_path / "blocks.md"
+    md.write_text(
+        "# Blocks\n\nBefore.\n\n"
+        "<!-- md2pdf: page=landscape -->\n\n```dot\ndigraph G { A -> B; }\n```\n\n"
+        "After the diagram.\n\n"
+        f"```text tree=text\n{wide}\n```\n",
+        encoding="utf-8")
+    out = tmp_path / "blocks.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    res = subprocess.run([sys.executable, "-m", "md2pdf", "--verbose", str(md), str(out)],
+                         capture_output=True, text=True, env=env, timeout=900)
+    assert res.returncode == 0, res.stderr
+    assert "given to the block" in res.stderr and "set as text at" in res.stderr
+    reader = pypdf.PdfReader(str(out))
+    turned = [float(p.mediabox.width) > float(p.mediabox.height) for p in reader.pages]
+    assert turned == [False, True, False]
+    last = reader.pages[2].extract_text()
+    assert "After the diagram." in last and "the-end-of-the-widest-line" in last

@@ -6,6 +6,37 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Block options: words after the language tag of a fenced block, or a
+  `<!-- md2pdf: ... -->` comment on the line before it, choose how that one
+  block is rendered. `tree=auto|graph|text|svg|none` for an ASCII tree,
+  `art=text|svg|none` for ASCII box art, `scale=fit|none` and
+  `page=landscape`. A block's option wins over the command line.
+- `--tree auto|graph|text|svg|none` sets the rendering of every ASCII tree.
+  `text` keeps the tree as text in a type that fits its widest line on the
+  page; under 6 pt, long lines are folded and resume under their comment,
+  with the vertical rails of the drawing kept. `svg` draws it as one vector
+  image.
+- `page=landscape` puts a `dot` diagram, a tree or a drawing on landscape
+  pages of its own; sizes are computed for the turned page.
+- `--verbose` (`-v`) lists on stderr what was tried for each block, best
+  first with the one applied marked, and each step of the conversion:
+  settings, block options taken from comments, diagram sizes, auto-layout
+  candidates, tree renderings, drawing type sizes, guessed code languages,
+  formulas, the pandoc command and its duration.
+
+### Changed
+
+- ASCII trees default to `auto`: a tree whose diagram would have labels under
+  6 pt once shrunk to the page is now kept as text instead of being drawn
+  unreadably small. A note says so and ranks every rendering by the size of
+  its text on the page. `--tree graph` restores the previous behaviour.
+- In a tree, a comment after the name (two spaces or a `#`) is drawn under
+  the name in smaller type instead of being part of the label, so a directory
+  with a comment is drawn as a folder; lines holding only `│` are no longer
+  drawn as nodes.
+
 ## [1.3.1] - 2026-12-02
 
 ### Added

@@ -403,7 +403,11 @@ md2pdf essaie la direction opposée (`LR`), `unflatten`, et les deux ; la
 variante la plus lisible l'emporte (ici 73 × 257 mm, sur toute la page). C'est
 exactement le cas que l'option existe pour traiter.
 
-```
+Le bloc porte `tree=graph` : sans cela, un arbre dont le diagramme serait
+illisible est désormais gardé en texte (`--tree auto`, le défaut), et il n'y
+aurait plus rien à comparer.
+
+```text tree=graph
 compiler/
 ├── ingest/
 │   ├── api
