@@ -188,7 +188,7 @@ others, and the exit status is 1 if any failed.
 | Option | Default | Effect |
 |---|---|---|
 | `--dpi N` | 150 | Resolution of the rendered diagrams |
-| `--no-dot` | off | Keep DOT blocks and trees as code |
+| `--no-dot` | off | Keep DOT blocks as code and trees as text |
 | `--dot-engine NAME` | `dot` | Layout engine: `dot`, `neato`, `fdp`, `sfdp`, `circo`, `twopi`, `osage` |
 | `--dot-attr KEY=VALUE` | | Graph attribute forced on every diagram (repeatable) |
 | `--dot-rankdir DIR` | | `TB`, `LR`, `BT` or `RL`; shortcut for `--dot-attr rankdir=DIR` |
@@ -226,7 +226,8 @@ Untagged fenced blocks that contain an ASCII tree (a line with `├──` or `�
 
 Each diagram is rendered to PNG and embedded in the document before pandoc
 runs. Diagrams wider or taller than the page are scaled down to fit it.
-Without graphviz, or with `--no-dot`, the blocks stay as code.
+Without graphviz, or with `--no-dot`, `dot` blocks stay as code and trees are
+kept as text (see [Trees](#trees)).
 
 ### Trees
 
@@ -240,7 +241,7 @@ with trees, and `tree=` does so for one block (see [Block options](#block-option
 |---|---|
 | `auto` (default) | The diagram, unless its labels would be under 6 pt once shrunk to the page; then the text |
 | `graph` | Always the diagram |
-| `text` | The text, in a type that fits the widest line on the page, down to 6 pt; below that, long lines are folded and resume under the comment |
+| `text` | The text, in a type small enough for the widest line to fit the page: no line is folded, so the tree has as many lines as in the source. Under 6 pt a note gives the size `page=landscape` would allow |
 | `svg` | The text as one vector image filling the width; it cannot split across pages |
 | `none` | The plain code block |
 
@@ -288,12 +289,31 @@ separate the comment from the block:
 |---|---|---|
 | `tree=auto\|graph\|text\|svg\|none` | ASCII trees | Rendering of the tree, see [Trees](#trees) |
 | `art=text\|svg\|none` | ASCII box art | As `--ascii-art`, for this block; works even with `--ascii-art none` |
-| `scale=fit\|none` | Trees as text or image, box art | `none` keeps 9 pt type: long tree lines are folded, a drawing is not enlarged to the width (as text, one wider than the page is cut, with a warning) |
+| `scale=fit\|none` | Trees as text or image, box art | `fit` (default) never folds a line. `none` keeps 9 pt type: long tree lines are folded and resume under their comment, a drawing is not enlarged to the width (as text, one wider than the page is cut, with a warning) |
 | `page=landscape` | `dot` diagrams, trees, box art | The block gets landscape pages of its own; the document continues in portrait on a new page |
 
 A block's option wins over the command line. An unknown value, or an option
 on a block it does not apply to, prints a warning and is ignored. `page=`
 relies on CSS named pages, which weasyprint supports.
+
+### Text blocks with long lines
+
+A drawing that is neither a tree nor made of `+`, `-` and `|` boxes — a
+banner, a waveform, a memory map — is plain text, and a code block folds every
+line longer than the page (84 columns), which breaks the drawing. An untagged
+block, or one tagged `text`, `txt`, `plain`, `ascii` or `art`, that has longer
+lines is therefore set in a type small enough for its widest line, so that it
+has as many lines on the page as in the source.
+
+This is done when the type stays at 6 pt or more, or when the block is a
+drawing (a quarter of its characters or more are strokes: punctuation,
+box-drawing characters, arrows). Long prose or log lines that would need a
+smaller type are left to fold. An untagged block recognised as code, and any
+block tagged with a language, is never touched. `scale=none` on the block
+keeps it as it is, and `page=landscape` gives it more room.
+
+Trees and box art kept as text follow the same rule: no line is folded or cut.
+Under 6 pt a note says so and gives the size a landscape page would allow.
 
 ### Seeing what was tried
 

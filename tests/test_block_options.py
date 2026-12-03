@@ -16,6 +16,7 @@ from md2pdf.cli import (
     preprocess_box_art,
     preprocess_dot_blocks,
     preprocess_tree_blocks,
+    preprocess_wide_text,
     split_block_options,
     strip_block_options,
     tree_renderings,
@@ -126,12 +127,16 @@ def test_tree_text_fits_by_shrinking_the_type():
     assert 6.0 <= size < 9.0 and lines == wide.split("\n")
 
 
-def test_tree_text_folds_below_the_smallest_type():
+def test_tree_text_never_folds_when_fitted(capsys):
     wide = "root/\n├── name      " + "word " * 60 + "\n└── end"
     size, lines = tree_text_layout(wide)
-    assert size == cli.TREE_MIN_TEXT_FONT_PT and len(lines) > 3
-    limit = int(cli._PAGE_TEXT_WIDTH_PT / (cli._MONO_ADVANCE * size))
-    assert max(len(line) for line in lines) <= limit
+    assert lines == wide.split("\n")
+    assert size < cli.TREE_MIN_TEXT_FONT_PT
+    assert max(len(line) for line in lines) * cli._MONO_ADVANCE * size <= cli._PAGE_TEXT_WIDTH_PT
+    html = cli.tree_text_html(wide)
+    assert html.count("\n") == wide.count("\n")
+    err = capsys.readouterr().err
+    assert "no line is folded" in err and "page=landscape would give" in err
 
 
 def test_tree_text_scale_none_keeps_nine_points():
@@ -208,8 +213,9 @@ def test_tree_graph_mode_draws_an_unreadable_diagram_anyway(monkeypatch, capsys)
     assert "data:image/png;base64," in out and capsys.readouterr().err == ""
 
 
-def test_tree_without_graphviz_is_unchanged_unless_asked():
-    assert preprocess_tree_blocks(block(TREE), False, 150) == block(TREE)
+def test_tree_without_graphviz_is_fitted_text():
+    out = preprocess_tree_blocks(block(TREE), False, 150)
+    assert out.startswith('<pre class="tree"') and out.count("\n") == TREE.count("\n")
     out = preprocess_tree_blocks(block(TREE, " page=landscape"), False, 150)
     assert out.startswith('<div class="md2pdf-landscape">') and '<pre class="tree"' in out
 
@@ -324,3 +330,71 @@ def test_verbose_reports_forced_tree_modes_and_guessed_languages(monkeypatch, ca
     assert "set as text at 9.0 pt (tree=text asked by the block)" in err
     assert "highlighted as c" in err
     assert "comment at line 1 given to the block at line 2" in err
+
+
+# --- text blocks with lines too long ------------------------------------------------
+
+def drawing(columns: int, rows: int = 4) -> str:
+    return "\n".join("|" + "-" * (columns - 2) + "|" for _ in range(rows))
+
+
+def test_a_block_that_fits_is_left_alone():
+    text = block(drawing(cli._CODE_BLOCK_COLUMNS), "text")
+    assert preprocess_wide_text(text) == text
+
+
+def test_a_block_one_column_too_wide_is_fitted_without_shrinking():
+    out = preprocess_wide_text(block(drawing(cli._CODE_BLOCK_COLUMNS + 1), "text"))
+    assert out.startswith('<pre class="fitted-text"') and "font-size:9.00pt" in out
+
+
+def test_a_wide_drawing_keeps_its_lines(capsys):
+    art = drawing(150)
+    out = preprocess_wide_text(block(art))
+    assert out.count("\n") == art.count("\n") and "white-space:pre;" in out
+    size = float(out.split("font-size:")[1].split("pt")[0])
+    assert 150 * cli._MONO_ADVANCE * size <= cli.fitted_text_width_pt()
+    assert "no line is folded" in capsys.readouterr().err
+
+
+def test_long_prose_lines_are_left_to_fold():
+    text = block("\n".join("word " * 60 for _ in range(4)), "text")
+    assert preprocess_wide_text(text) == text
+
+
+def test_readable_wide_text_is_fitted_even_if_not_a_drawing():
+    out = preprocess_wide_text(block("\n".join("word " * 20 for _ in range(4)), "text"))
+    assert out.startswith('<pre class="fitted-text"')
+
+
+def test_untagged_code_is_left_to_the_highlighter():
+    code = "#include <stdio.h>\nint main(void) { return " + "0 + " * 30 + "0; }"
+    assert preprocess_wide_text(block(code)) == block(code)
+
+
+def test_tagged_code_is_never_fitted():
+    text = block("x = " + "1 + " * 40 + "1", "python")
+    assert preprocess_wide_text(text) == text
+
+
+def test_scale_none_leaves_a_wide_drawing_to_fold():
+    assert preprocess_wide_text(block(drawing(150), "text scale=none")) == block(drawing(150), "text")
+
+
+def test_wide_drawing_on_a_landscape_page_is_set_larger():
+    portrait = preprocess_wide_text(block(drawing(150), "text"))
+    turned = preprocess_wide_text(block(drawing(150), "text page=landscape"))
+    size = lambda out: float(out.split("font-size:")[1].split("pt")[0])  # noqa: E731
+    assert turned.startswith('<div class="md2pdf-landscape">') and size(turned) > size(portrait)
+
+
+def test_fitted_size_is_rounded_down():
+    # 97 columns: 8.036... must not become 8.04 and overflow the box
+    size = cli.fitted_font_size(97)
+    assert f"{size:.2f}" == "8.03" and size == round(size, 2)
+    assert 97 * cli._MONO_ADVANCE * size <= cli.fitted_text_width_pt()
+
+
+def test_box_art_text_has_its_own_padding():
+    out = preprocess_box_art(block(BOX))
+    assert "padding:6pt" in out and "white-space:pre;" in out

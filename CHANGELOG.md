@@ -14,10 +14,12 @@ uses [Semantic Versioning](https://semver.org/).
   `art=text|svg|none` for ASCII box art, `scale=fit|none` and
   `page=landscape`. A block's option wins over the command line.
 - `--tree auto|graph|text|svg|none` sets the rendering of every ASCII tree.
-  `text` keeps the tree as text in a type that fits its widest line on the
-  page; under 6 pt, long lines are folded and resume under their comment,
-  with the vertical rails of the drawing kept. `svg` draws it as one vector
-  image.
+  `text` keeps the tree as text in a type small enough for its widest line
+  to fit the page, so that no line is folded and the tree has as many lines
+  as in the source; under 6 pt a note gives the size a landscape page would
+  allow. With `scale=none` the type stays at 9 pt and long lines are folded,
+  resuming under their comment with the vertical rails of the drawing kept.
+  `svg` draws the tree as one vector image.
 - `page=landscape` puts a `dot` diagram, a tree or a drawing on landscape
   pages of its own; sizes are computed for the turned page.
 - `--verbose` (`-v`) lists on stderr what was tried for each block, best
@@ -26,12 +28,24 @@ uses [Semantic Versioning](https://semver.org/).
   candidates, tree renderings, drawing type sizes, guessed code languages,
   formulas, the pandoc command and its duration.
 
+- Text blocks with lines too long for the page (untagged, or tagged `text`,
+  `txt`, `plain`, `ascii`, `art`) are set in a type small enough for their
+  widest line, so that a drawing made of characters is not folded. It is done
+  when the type stays at 6 pt or more, or when the block is a drawing; long
+  prose lines are left to fold, and code is never touched.
+
 ### Changed
 
 - ASCII trees default to `auto`: a tree whose diagram would have labels under
   6 pt once shrunk to the page is now kept as text instead of being drawn
   unreadably small. A note says so and ranks every rendering by the size of
   its text on the page. `--tree graph` restores the previous behaviour.
+- Without graphviz, or with `--no-dot`, a tree is set as fitted text instead
+  of being left as a code block, whose long lines were folded.
+- ASCII box art set as text has its own padding and a size rounded down: the
+  widest line of a drawing that just filled the width could lose its last
+  character. A drawing set under 6 pt is reported, with the size a landscape
+  page would allow.
 - In a tree, a comment after the name (two spaces or a `#`) is drawn under
   the name in smaller type instead of being part of the label, so a directory
   with a comment is drawn as a folder; lines holding only `│` are no longer

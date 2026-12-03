@@ -177,3 +177,31 @@ def test_block_options_in_a_real_conversion(tmp_path):
     assert turned == [False, True, False]
     last = reader.pages[2].extract_text()
     assert "After the diagram." in last and "the-end-of-the-widest-line" in last
+
+
+def test_no_line_of_a_drawing_is_folded_or_cut(tmp_path):
+    # Every line carries a mark at each end: found on one extracted line, the
+    # line was neither folded (marks on two lines) nor cut (end mark missing).
+    def rows(tag: str, count: int, columns: int) -> list:
+        return [f"S{tag}{i}|" + "-" * (columns - 10) + f"|E{tag}{i}" for i in range(count)]
+
+    plain, wide = rows("p", 3, 85), rows("w", 4, 150)
+    tree = ["root/", "├── " + "x" * 120 + "   Et0", "└── last   Et1"]
+    box = ["+" + "-" * 158 + "+", "| Sb0" + " " * 150 + "Eb0|", "+" + "-" * 158 + "+",
+           "| Sb1" + " " * 150 + "Eb1|", "+" + "-" * 158 + "+"]
+    md = tmp_path / "wide.md"
+    md.write_text("# Wide\n\n" + "\n\n".join(
+        "```text\n" + "\n".join(block) + "\n```" for block in (plain, wide, tree, box)) + "\n",
+        encoding="utf-8")
+    out = tmp_path / "wide.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    res = subprocess.run([sys.executable, "-m", "md2pdf", "--no-dot", str(md), str(out)],
+                         capture_output=True, text=True, env=env, timeout=900)
+    assert res.returncode == 0, res.stderr
+    text = "\n".join(p.extract_text() for p in pypdf.PdfReader(str(out)).pages).split("\n")
+    for tag, count in (("p", 3), ("w", 4), ("b", 2)):
+        for i in range(count):
+            hits = [line for line in text if f"S{tag}{i}" in line]
+            assert len(hits) == 1 and f"E{tag}{i}" in hits[0], (tag, i, hits)
+    assert sum("Et0" in line and "├──" in line for line in text) == 1
+    assert sum("Et1" in line for line in text) == 1

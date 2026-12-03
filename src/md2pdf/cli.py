@@ -66,7 +66,8 @@ If graphviz `dot` is available, each diagram is rendered to PNG and embedded as
 a base64 data-URI in the markdown before the pandoc conversion.
 
 A tree whose diagram would be too small to read (labels under 6 pt once it is
-shrunk to the page) is kept as text instead, set in a type that fits the page;
+shrunk to the page), or that cannot be drawn (--no-dot), is kept as text
+instead, in a type small enough for its widest line: no line is folded;
 the note printed then ranks every rendering, the one applied marked. --tree
 auto|graph|text|svg|none chooses for every tree.
 
@@ -76,9 +77,13 @@ with a comment on the line before it:
     <!-- md2pdf: tree=text page=landscape -->
 
 tree=auto|graph|text|svg|none for a tree, art=text|svg|none for ASCII box art,
-scale=fit|none (none keeps 9 pt type: long tree lines are folded, a drawing is
-not enlarged), page=landscape for a diagram, a tree or a drawing that needs
+scale=fit|none (fit never folds a line; none keeps 9 pt type: long tree lines
+are folded, a drawing is not enlarged), page=landscape for a diagram, a tree or a drawing that needs
 turned pages of its own.
+
+A text block (untagged, or tagged text, txt, plain, ascii or art) with lines
+too long for the page is set in a smaller type rather than folded, when the
+type stays at 6 pt or more or when the block is a drawing.
 
 --verbose lists on stderr what was tried for each block, best first, and each
 step of the conversion.
@@ -389,7 +394,6 @@ img { max-width: 100%; height: auto; }
 /* break-after is needed: weasyprint does not leave a named page by itself. */
 .md2pdf-landscape { page: md2pdf-landscape; break-before: page; break-after: page; }
 .md2pdf-landscape .dot-diagram img { max-height: 170mm; }
-pre.tree { white-space: pre; overflow: hidden; line-height: 1.25; padding: 6pt; }
 span.math.display { display: block; position: relative; text-align: center; margin: 0.6em 0; }
 span.math-tag { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
 code.math-source { white-space: pre-wrap; }
@@ -533,7 +537,7 @@ _TREE_BRANCHES = ("├── ", "└── ", "├─ ", "└─ ")
 # can still be read once it is shrunk to the page.
 TREE_NODE_FONT_PT = 10
 TREE_MIN_GRAPH_FONT_PT = 6.0
-# Text form: never set smaller than this; longer lines are folded instead.
+# Text form: a tree fitted under this size is reported, with the ways out.
 TREE_MIN_TEXT_FONT_PT = 6.0
 
 
@@ -797,6 +801,54 @@ def preprocess_dot_blocks(text: str, use_dot: bool, dpi: int,
     return DOT_BLOCK_RE.sub(replace, text)
 
 
+# --- Text that must not be folded ----------------------------------------------
+#
+# A drawing made of characters keeps its shape only if every line stays on one
+# line. The blocks below are set in a <pre> whose padding is fixed here, so the
+# width left for the text is known, and in a type small enough for the widest
+# line. The size is rounded down: rounded up, the widest line would exceed the
+# box by a hair and lose its last character.
+_FITTED_PADDING_PT = 6.0
+# Columns that fit an ordinary code block at its 9 pt type; beyond, pandoc's
+# <pre> folds the line.
+_CODE_BLOCK_COLUMNS = 84
+
+
+def fitted_text_width_pt(page: str | None = None) -> float:
+    """Width left for the text of a fitted <pre> on the page."""
+    return page_content_pt(page)[0] - 2 * _FITTED_PADDING_PT - 0.5
+
+
+def fitted_font_size(columns: int, page: str | None = None) -> float:
+    """Largest size, at most 9 pt, at which `columns` characters fit a line."""
+    if columns <= 0:
+        return _BOX_ART_MAX_FONT_PT
+    size = min(_BOX_ART_MAX_FONT_PT, fitted_text_width_pt(page) / (_MONO_ADVANCE * columns))
+    return int(size * 100) / 100
+
+
+def widest_line(text: str) -> int:
+    return max((len(line) for line in text.split("\n")), default=0)
+
+
+def fitted_pre(text: str, size: float, css_class: str, extra_style: str = "") -> str:
+    return (f'<pre class="{css_class}" style="font-size:{size:.2f}pt;'
+            f'padding:{_FITTED_PADDING_PT:g}pt;white-space:pre;overflow:hidden;{extra_style}">'
+            f'{html.escape(text, quote=False)}</pre>')
+
+
+def note_small_fit(what: str, columns: int, size: float, page: str | None,
+                   otherwise: str) -> None:
+    """Say that a block had to be set very small to keep its lines whole."""
+    if size >= TREE_MIN_TEXT_FONT_PT:
+        return
+    turned = fitted_font_size(columns, "landscape")
+    print(f"Note: {what} {columns} columns wide is set at {size:.1f} pt so that "
+          "no line is folded"
+          + (f"; page=landscape would give {turned:.1f} pt" if page != "landscape" else "")
+          + f"; {otherwise}", file=sys.stderr)
+
+
 def _tree_fold_indent(line: str) -> int:
     """Column where the folded rest of a tree line resumes.
 
@@ -847,29 +899,23 @@ def tree_text_layout(content: str, scale: str = "fit",
                      page: str | None = None) -> tuple[float, list[str]]:
     """Font size and lines of a tree kept as text.
 
-    `fit` shrinks the type until the widest line fits, down to
-    TREE_MIN_TEXT_FONT_PT; below that, and always with `none`, long lines are
-    folded with the rest aligned under the comment.
+    `fit` shrinks the type until the widest line fits and never folds: the
+    tree has as many lines on the page as in the source. `none` keeps 9 pt
+    and folds long lines, the rest aligned under the comment.
     """
     lines = content.rstrip("\n").split("\n")
-    width = _PAGE_TEXT_WIDTH_PT + page_content_pt(page)[0] - PAGE_CONTENT_PT[0]
-    widest = max((len(line) for line in lines), default=0) or 1
-    size = _BOX_ART_MAX_FONT_PT
     if scale == "fit":
-        size = min(size, width / (_MONO_ADVANCE * widest))
-        if size >= TREE_MIN_TEXT_FONT_PT:
-            return size, lines
-        size = TREE_MIN_TEXT_FONT_PT
-    max_cols = max(20, int(width / (_MONO_ADVANCE * size)))
+        return fitted_font_size(widest_line(content), page), lines
+    size = _BOX_ART_MAX_FONT_PT
+    max_cols = max(20, int(fitted_text_width_pt(page) / (_MONO_ADVANCE * size)))
     return size, [row for line in lines for row in fold_tree_line(line, max_cols)]
 
 
 def tree_text_html(content: str, scale: str = "fit", page: str | None = None) -> str:
     size, lines = tree_text_layout(content, scale, page)
-    # Rounded down, so the widest line never exceeds the box by a hair.
-    size = int(size * 100) / 100
-    return (f'<pre class="tree" style="font-size:{size:.2f}pt;padding:6pt">'
-            f'{html.escape(chr(10).join(lines), quote=False)}</pre>')
+    note_small_fit("a directory tree", widest_line(content), size, page,
+                   "scale=none keeps 9 pt and folds the long lines")
+    return fitted_pre("\n".join(lines), size, "tree", "line-height:1.25")
 
 
 def tree_svg_html(content: str, scale: str, page: str | None,
@@ -988,10 +1034,11 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
 
         dot_src = parse_tree_to_dot(content)
         if not dot_src or not use_dot:
+            # No diagram: the text, fitted, so that no line is folded the way
+            # a plain code block folds them.
             _verbose("Directory tree not drawn (graphviz unavailable or --no-dot): "
-                     + ("set as text" if options else "left as code"))
-            # Without graphviz the block stays the code it was.
-            return on_page(tree_text_html(content, scale, page), page) if options else plain
+                     f"set as text at {tree_text_layout(content, scale, page)[0]:.1f} pt")
+            return on_page(tree_text_html(content, scale, page), page)
         opts = cli_opts.merge(DotOptions(page=page))
         png = layout_dot(dot_src, opts, dpi)
         if not png:
@@ -1138,11 +1185,7 @@ _BOX_ART_LINE_HEIGHT = 1.15
 
 def box_art_font_size(text: str, page: str | None = None) -> float:
     """A font size at which the widest line fits the content box in one line."""
-    widest = max((len(line) for line in text.split("\n")), default=0)
-    if widest <= 0:
-        return _BOX_ART_MAX_FONT_PT
-    width = _PAGE_TEXT_WIDTH_PT + page_content_pt(page)[0] - PAGE_CONTENT_PT[0]
-    return min(_BOX_ART_MAX_FONT_PT, width / (_MONO_ADVANCE * widest))
+    return fitted_font_size(widest_line(text), page)
 
 
 def box_art_metrics(text: str) -> tuple[float, float, float]:
@@ -1366,16 +1409,82 @@ def preprocess_box_art(text: str, mode: str = BOX_ART_DEFAULT_MODE,
                            f'alt="ASCII art" style="{style}">', page)
 
         size = _BOX_ART_MAX_FONT_PT if scale == "none" else box_art_font_size(drawn, page)
+        if scale != "none":
+            note_small_fit("an ASCII drawing", widest_line(drawn), size, page,
+                           "art=svg draws it as an image filling the width")
         _verbose(f"ASCII art of {max(len(line) for line in drawn.split(chr(10)))} "
                  f"columns set as text at {size:.1f} pt")
         if scale == "none" and box_art_font_size(drawn, page) < size:
             print("Warning: ASCII art kept at 9 pt (scale=none) is wider than "
                   "the page and is cut on the right", file=sys.stderr)
-        escaped = drawn.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         return on_page(
-            f'<pre class="box-art" style="font-size:{size:.2f}pt;'
-            f'line-height:{_BOX_ART_LINE_HEIGHT};white-space:pre;overflow:hidden">'
-            f'{escaped}</pre>', page)
+            fitted_pre(drawn, size, "box-art", f"line-height:{_BOX_ART_LINE_HEIGHT}"), page)
+
+    return FENCED_INFO_RE.sub(replace, text)
+
+
+# --- Any other text block with lines too long ---------------------------------
+#
+# A drawing that is neither a tree nor made of +, - and | boxes (a banner, a
+# waveform, a memory map, a table drawn with pipes) is plain text to pandoc,
+# whose <pre> folds every line longer than the page: the drawing falls apart.
+# Such a block is set in a type small enough for its widest line instead.
+
+_DRAWING_CHARS = frozenset("|/\\-_+=*<>^~#.:'`()[]{}")
+
+
+def looks_like_drawing(text: str) -> bool:
+    """True for a block whose characters are, for a good part, strokes.
+
+    Unicode box-drawing, block and arrow characters count, with the ASCII
+    punctuation drawings are made of. Prose and logs are mostly letters.
+    """
+    lines = [line for line in text.split("\n") if line.strip()]
+    if len(lines) < 3:
+        return False
+    inked = [ch for line in lines for ch in line if not ch.isspace()]
+    strokes = sum(1 for ch in inked
+                  if ch in _DRAWING_CHARS or "\u2190" <= ch <= "\u25ff")
+    return bool(inked) and strokes / len(inked) >= 0.25
+
+
+def preprocess_wide_text(text: str, guess_code: bool = True) -> str:
+    """Set text blocks whose lines would be folded in a type that fits them.
+
+    Only untagged blocks and those tagged as text are candidates, and an
+    untagged block recognised as code is left to the highlighter. A block is
+    fitted when the type stays readable (6 pt or more) or when it is a
+    drawing, whose shape matters more than its size; long prose or log lines
+    are left to fold. `scale=none` on the block keeps it as it is.
+    """
+    def replace(m: re.Match) -> str:
+        lang, content = m.group(1), m.group(3)
+        if lang.lower() not in _BOX_ART_LANGS:
+            return m.group(0)
+        options, rest = split_block_options(m.group(2))
+        page = options.get("page")
+        plain = "```" + " ".join([lang] + rest) + "\n" + content + "\n```"
+        columns = widest_line(content)
+        if columns <= _CODE_BLOCK_COLUMNS and not page:
+            return m.group(0) if not options else plain
+        if not lang and guess_code and guess_language(content + "\n") is not None:
+            return m.group(0) if not options else plain
+        if options.get("scale") == "none":
+            _verbose(f"Text block {columns} columns wide left as it is (scale=none): "
+                     "its long lines are folded")
+            return plain
+        size = fitted_font_size(columns, page)
+        drawing = looks_like_drawing(content)
+        if size < TREE_MIN_TEXT_FONT_PT and not drawing:
+            _verbose(f"Text block {columns} columns wide left to fold: fitting it "
+                     f"would need {size:.1f} pt and it is not a drawing")
+            return plain
+        _verbose(f"Text block {columns} columns wide ("
+                 + ("a drawing" if drawing else "plain text")
+                 + f") set at {size:.1f} pt so that no line is folded")
+        note_small_fit("a drawing", columns, size, page,
+                       "scale=none leaves the lines to fold")
+        return on_page(fitted_pre(content, size, "fitted-text"), page)
 
     return FENCED_INFO_RE.sub(replace, text)
 
@@ -2676,6 +2785,7 @@ def convert(
     preprocessed = preprocess_box_art(
         preprocessed, mode=ascii_art, font_path=ascii_art_font,
         pdf_engine=pdf_engine)
+    preprocessed = preprocess_wide_text(preprocessed)
     preprocessed = strip_block_options(preprocessed)
     # Untagged blocks left after the diagram passes get a guessed language so
     # pandoc highlights them too.

@@ -50,10 +50,13 @@ def test_extract_title_fallback():
     assert extract_title("## only h2\n", "fallback") == "fallback"
 
 
-def test_blocks_unchanged_without_dot():
-    text = "```dot\ndigraph G { A -> B; }\n```\n\n```\n" + TREE + "```\n"
-    out = preprocess_tree_blocks(preprocess_dot_blocks(text, False, 150), False, 150)
-    assert out == text
+def test_blocks_without_dot():
+    # The dot block stays the code it was; the tree is set as fitted text,
+    # so that its long lines are not folded the way a code block folds them.
+    dot = "```dot\ndigraph G { A -> B; }\n```\n\n"
+    out = preprocess_tree_blocks(preprocess_dot_blocks(dot + "```\n" + TREE + "```\n", False, 150),
+                                 False, 150)
+    assert out.startswith(dot + '<pre class="tree"') and "├── src/" in out
 
 
 BOX_ART = "+------+\n| a    |\n+------+\n| b    |\n+------+\n"
