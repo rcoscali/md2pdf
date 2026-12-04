@@ -1935,6 +1935,10 @@ MERMAID_INSTALL_TIMEOUT = 600
 MERMAID_NODE_MIN = (18, 19)
 
 
+# Environment variables naming the folders Windows installs browsers under.
+WINDOWS_BROWSER_ROOTS = ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")
+
+
 class MermaidError(Exception):
     """Why a Mermaid diagram could not be rendered."""
 
@@ -1951,7 +1955,7 @@ def mermaid_browser() -> str | None:
             return path
     if WINDOWS:
         # Chrome and Edge are installed outside the PATH.
-        for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        for variable in WINDOWS_BROWSER_ROOTS:
             base = os.environ.get(variable)
             for relative in (r"Google\Chrome\Application\chrome.exe",
                              r"Microsoft\Edge\Application\msedge.exe"):

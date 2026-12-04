@@ -242,6 +242,10 @@ def capture_pandoc(monkeypatch, css="code span.kw { color: #007020; }\n"):
         with open(cmd[1], encoding="utf-8") as f:
             seen["markdown"] = f.read()
         css_path = next(a for a in cmd if a.startswith("--css=")).split("=", 1)[1]
+        if css_path.startswith("file:"):  # Windows: the stylesheet is given as a URI
+            from urllib.parse import urlparse
+            from urllib.request import url2pathname
+            css_path = url2pathname(urlparse(css_path).path)
         with open(css_path, encoding="utf-8") as f:
             seen["css"] = f.read()
         return subprocess.CompletedProcess(cmd, 0, "", "")

@@ -28,6 +28,8 @@ class FakeRun:
 
 def fake_which(monkeypatch, found):
     monkeypatch.setattr(cli.shutil, "which", lambda name: found.get(name))
+    # Only what the test declares exists: not the browsers of this machine.
+    monkeypatch.setattr(cli, "WINDOWS_BROWSER_ROOTS", ())
 
 
 @pytest.fixture(autouse=True)
