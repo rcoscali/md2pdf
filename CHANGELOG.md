@@ -8,6 +8,9 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `--no-title` leaves out the title block printed at the top of the
+  document, which repeats the first heading. The title stays in the PDF
+  properties and in the running head.
 - md2pdf runs on Windows: portable file locks, the WeasyPrint venv and
   mermaid-cli under their Windows paths, data under `%LOCALAPPDATA%\md2pdf`,
   Chrome or Edge found outside the `PATH`, the stylesheet passed as a file

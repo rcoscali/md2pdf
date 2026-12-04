@@ -110,7 +110,8 @@ PDF generation goes through pandoc, with weasyprint as the default --pdf-engine:
 weasyprint resolves same-document `[text](#anchor)` links and manual `<a id="...">`
 anchors into real PDF named destinations (/Dest), so internal navigation and the
 generated table of contents (--toc) actually work when opened in a PDF viewer.
---no-toc, or --toc-depth 0, leaves the table of contents out.
+--no-toc, or --toc-depth 0, leaves the table of contents out; --no-title
+leaves out the title printed above it (the PDF properties keep it).
 wkhtmltopdf, by contrast, turns those same links into external file:// URIs
 pointing at a temporary HTML file that no longer exists once conversion is done
 -- broken as soon as the PDF is opened. Pass --pdf-engine=wkhtmltopdf to opt into
@@ -759,7 +760,7 @@ $endif$
 $for(include-before)$
 $include-before$
 $endfor$
-$if(title)$
+$if(md2pdf-title-block)$
 <header id="title-block-header">
 <h1 class="title">$title$</h1>
 $if(subtitle)$
@@ -3512,6 +3513,7 @@ def convert(
     use_dot: bool = True,
     pdf_engine: str = "weasyprint",
     toc_depth: int = 3,
+    show_title: bool = True,
     page_numbers: bool = True,
     dot_options: DotOptions | None = None,
     use_mermaid: bool = True,
@@ -3670,7 +3672,10 @@ def convert(
             # An absolute Windows path in a link is read as a URL of scheme "c:".
             f"--css={pathlib.Path(css_tmp_path).as_uri() if WINDOWS else css_tmp_path}",
             f"--pdf-engine={pdf_engine}",
+            # The title stays in the PDF metadata; --no-title only drops the
+            # title block printed at the top of the first page.
             "--metadata", f"title={title}",
+            *(["--variable", "md2pdf-title-block=1"] if show_title else []),
             *pandoc_highlight_args(highlight_style if use_highlight else None),
         ]
         _verbose(f"Running, in {md_dir}: {shlex.join(cmd)}")
@@ -4032,6 +4037,12 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: 3); 0 leaves the table of contents out",
     )
     parser.add_argument(
+        "--no-title",
+        action="store_true",
+        help="Do not print the title at the top of the document (it stays in "
+             "the PDF properties)",
+    )
+    parser.add_argument(
         "--no-toc",
         action="store_true",
         help="Leave the table of contents out (same as --toc-depth 0)",
@@ -4236,6 +4247,7 @@ def main():
                 use_dot=not args.no_dot,
                 pdf_engine=pdf_engine,
                 toc_depth=0 if args.no_toc else args.toc_depth,
+                show_title=not args.no_title,
                 page_numbers=not args.no_page_numbers,
                 dot_options=dot_options_from_args(args),
                 use_mermaid=not args.no_mermaid,

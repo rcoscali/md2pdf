@@ -16,7 +16,7 @@ rendered output, including the auto-layout of ASCII art and the syntax
 highlighting.
 
 - Markdown to PDF through pandoc, with a linked table of contents
-  (`--toc-depth`, `--no-toc`), working internal links, a "page N / total"
+  (`--toc-depth`, `--no-toc`), a title block (`--no-title`), working internal links, a "page N / total"
   footer and a running head (`--no-page-numbers`).
 - Tables stay inside the page: a path, URL or identifier too long for its
   column is cut after its separators.
@@ -236,6 +236,7 @@ others, and the exit status is 1 if any failed.
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
 | `--toc-depth N` | 3 | Depth of the table of contents; 0 leaves it out |
 | `--no-toc` | off | No table of contents (same as `--toc-depth 0`) |
+| `--no-title` | off | Do not print the title block at the top of the document; the PDF properties keep the title |
 | `-v`, `--verbose` | off | List on stderr what was tried for each block, and each step |
 | `--version` | | Print the version and exit |
 

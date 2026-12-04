@@ -160,3 +160,18 @@ def test_headers_are_cut_as_a_last_resort(tmp_path):
           + " | ".join(["x"] * 8) + " |\n")
     html = _html(tmp_path, md)
     assert "md2pdf-long" in html[html.index("<thead>"):html.index("</thead>")]
+
+
+@pytest.mark.integration
+@needs_pandoc
+def test_no_title_drops_the_title_block_only(tmp_path):
+    doc = "# Unique title\n\n## Section\n\nText.\n"
+
+    def text(*opts):
+        reader = _run(tmp_path, doc, "--no-toc", *opts)
+        assert reader.metadata.title == "Unique title"
+        return "".join(p.extract_text() for p in reader.pages)
+
+    # Printed twice by default: the title block, then the heading itself.
+    assert text().count("Unique title") == 2
+    assert text("--no-title").count("Unique title") == 1
