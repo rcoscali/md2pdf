@@ -32,7 +32,7 @@ highlighting.
   (`--no-mermaid`, `--mermaid-theme`).
 - PlantUML diagrams (` ```plantuml ` blocks) rendered as vector images with
   a pinned PlantUML jar (`--no-plantuml`, `--plantuml-theme`,
-  `--plantuml-jar`).
+  `--plantuml-jar`), or with a PlantUML server (`--plantuml-server`).
 - Syntax-highlighted code blocks, with the language of untagged blocks
   guessed (`--highlight-style`, `--no-highlight`).
 - Math formulas (`$…$`, `$$…$$`) rendered as vector images with MathJax or
@@ -526,9 +526,26 @@ the block, set its options (see [Block options](#block-options)):
 A diagram shrunk so much that its text falls under 6 pt gets a note
 suggesting `page=landscape`.
 
+Besides themes, a diagram is styled from its own source, which md2pdf hands
+to PlantUML as it is: `skinparam` lines and `<style>` blocks work.
+
+````markdown
+```plantuml theme=cerulean
+skinparam backgroundColor #EEEBDC
+<style>
+sequenceDiagram { participant { BackgroundColor #ffcc00 } }
+</style>
+Alice -> Bob : hello
+```
+````
+
 PlantUML runs with its `SANDBOX` security profile: a diagram cannot read a
-file (`!include /etc/…`) or fetch a URL. `!include <C4/C4_Container>` and
-the rest of the standard library, which is inside the jar, still work.
+file or fetch a URL. `!include <C4/C4_Container>` and the rest of the
+standard library, which is inside the jar, still work, but
+`!include styles.iuml` does not: the block stays as code, with the warning
+"cannot include styles.iuml". Styles shared between diagrams therefore have
+to be a theme or be repeated in each block; there is no option for a common
+`skinparam` file.
 Colour gradients of a theme are drawn as one plain colour (WeasyPrint loses
 some shapes painted with a shared gradient).
 
