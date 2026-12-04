@@ -140,6 +140,7 @@ import html
 import json
 import logging
 import os
+import pathlib
 import re
 import secrets
 import shlex
@@ -1948,6 +1949,15 @@ def mermaid_browser() -> str | None:
         path = shutil.which(name)
         if path:
             return path
+    if WINDOWS:
+        # Chrome and Edge are installed outside the PATH.
+        for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            base = os.environ.get(variable)
+            for relative in (r"Google\Chrome\Application\chrome.exe",
+                             r"Microsoft\Edge\Application\msedge.exe"):
+                path = os.path.join(base, relative) if base else ""
+                if path and os.path.isfile(path):
+                    return path
     return None
 
 
@@ -3653,7 +3663,8 @@ def convert(
             # A depth of 0 (--no-toc, --toc-depth 0) means no table of contents.
             *(["--toc", f"--toc-depth={toc_depth}"] if toc_depth > 0 else []),
             f"--lua-filter={filter_tmp_path}",
-            f"--css={css_tmp_path}",
+            # An absolute Windows path in a link is read as a URL of scheme "c:".
+            f"--css={pathlib.Path(css_tmp_path).as_uri() if WINDOWS else css_tmp_path}",
             f"--pdf-engine={pdf_engine}",
             "--metadata", f"title={title}",
             *pandoc_highlight_args(highlight_style if use_highlight else None),

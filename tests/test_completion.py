@@ -1,3 +1,4 @@
+import os
 """The --gen-completion scripts, and the guarantee that they follow the parser."""
 
 import shutil
@@ -61,7 +62,7 @@ def test_help_flag_is_left_to_the_shell(style):
 @pytest.mark.parametrize("shell,args", [("bash", ["-n"]), ("zsh", ["-n"]),
                                         ("tcsh", ["-n"])])
 def test_generated_script_parses_in_its_shell(shell, args, tmp_path):
-    if shutil.which(shell) is None:
+    if os.name == "nt" or shutil.which(shell) is None:
         pytest.skip(f"{shell} not installed")
     style = {"bash": "sh", "zsh": "zsh", "tcsh": "csh"}[shell]
     script = tmp_path / f"md2pdf.{style}"
@@ -71,7 +72,7 @@ def test_generated_script_parses_in_its_shell(shell, args, tmp_path):
 
 
 def test_bash_completion_offers_the_choices(tmp_path):
-    if shutil.which("bash") is None:
+    if os.name == "nt" or shutil.which("bash") is None:
         pytest.skip("bash not installed")
     script = tmp_path / "md2pdf.sh"
     script.write_text(generate("sh"))

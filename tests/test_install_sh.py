@@ -1,3 +1,4 @@
+import os
 import hashlib
 import shutil
 import subprocess
@@ -7,7 +8,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(
-    not (shutil.which("bash") and shutil.which("curl")), reason="needs bash and curl")
+    os.name == "nt" or not (shutil.which("bash") and shutil.which("curl")),
+    reason="needs a POSIX system with bash and curl")
 
 
 def _release(tmp_path, tamper=False):

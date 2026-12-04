@@ -218,7 +218,7 @@ def test_render_mathjax_sends_the_batch_and_sizes_from_the_root_svg(monkeypatch)
     rendered = cli.render_mathjax([("a", False)])
     assert seen["cmd"] == ["node", "-e", cli.MATHJAX_SCRIPT]
     assert json.loads(seen["input"]) == [{"tex": "a", "display": False}]
-    assert seen["env"]["NODE_PATH"] == "/data/mathjax/node_modules"
+    assert seen["env"]["NODE_PATH"] == os.path.join("/data/mathjax", "node_modules")
     assert seen["timeout"] == cli.MATH_TIMEOUT
     assert rendered == {("a", False): cli.math_img_html(MJ_SVG, "a", False, 6.889, 2.685, 0.798)}
 

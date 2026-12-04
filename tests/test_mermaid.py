@@ -45,7 +45,8 @@ def data_home(monkeypatch, tmp_path):
 
 
 def mmdc_path(data_home):
-    return data_home / "md2pdf" / f"mermaid-cli-{VERSION}" / "node_modules" / ".bin" / "mmdc"
+    name = "mmdc.cmd" if cli.WINDOWS else "mmdc"
+    return data_home / "md2pdf" / f"mermaid-cli-{VERSION}" / "node_modules" / ".bin" / name
 
 
 def installing_npm(data_home):
