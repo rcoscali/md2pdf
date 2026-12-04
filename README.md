@@ -16,8 +16,10 @@ rendered output, including the auto-layout of ASCII art and the syntax
 highlighting.
 
 - Markdown to PDF through pandoc, with a linked table of contents
-  (`--toc-depth`), working internal links, a "page N / total" footer and a
-  running head (`--no-page-numbers`).
+  (`--toc-depth`, `--no-toc`), working internal links, a "page N / total"
+  footer and a running head (`--no-page-numbers`).
+- Tables stay inside the page: a path, URL or identifier too long for its
+  column is cut after its separators.
 - WeasyPrint pinned to 67.0 in a dedicated venv, built on first use
   (`MD2PDF_VENV` to relocate it); `--pdf-engine` selects another engine.
 - ` ```dot ` blocks and ASCII trees rendered as images with graphviz
@@ -213,7 +215,8 @@ others, and the exit status is 1 if any failed.
 | `--math ENGINE` | `mathjax` | Formula renderer: `mathjax`, `latex` (falls back to `mathjax`) or `none` (TeX source) |
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
-| `--toc-depth N` | 3 | Depth of the table of contents |
+| `--toc-depth N` | 3 | Depth of the table of contents; 0 leaves it out |
+| `--no-toc` | off | No table of contents (same as `--toc-depth 0`) |
 | `-v`, `--verbose` | off | List on stderr what was tried for each block, and each step |
 | `--version` | | Print the version and exit |
 
@@ -629,6 +632,30 @@ the table of contents into real PDF destinations and supports the CSS
 `@page` margin boxes used for page numbers. wkhtmltopdf turns internal links
 into `file://` URIs to a deleted temporary file and has no page numbers;
 `--pdf-engine=wkhtmltopdf` still works, with a warning.
+
+## Tables
+
+A table cannot be narrower than the longest word of each of its columns, so
+a cell holding a path, a URL, a long identifier or inline code used to push
+the table past the right margin, where its last column was cut off. md2pdf
+now estimates the width of every table. One that fits is left alone.
+Otherwise the words too long for the page are cut into pieces: after a
+separator (`/`, `_`, `.`, `-`, `:`...) first, anywhere when a piece is still
+too long. Columns holding only short words keep them whole. Nothing is added
+to the text: a path copied out of the PDF is the path.
+
+Header cells are preserved: the words of the ordinary cells are cut first, as
+small as needed, and a header word is cut only when that is not enough.
+
+pandoc sets column widths from the dashes of the separator line as soon as
+one line of the table is longer than 72 characters. When all the columns have
+the same number of dashes, md2pdf ignores those widths and sizes the columns
+from their content; give the columns different numbers of dashes
+(`|----|------------|`) to choose the proportions yourself.
+
+The estimate assumes a portrait page. With more columns than a page can hold
+(pieces would be under about three characters wide), the table may still overflow:
+put it in a landscape section or split it.
 
 ## Horizontal rules
 

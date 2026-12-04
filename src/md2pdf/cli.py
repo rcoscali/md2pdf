@@ -110,6 +110,7 @@ PDF generation goes through pandoc, with weasyprint as the default --pdf-engine:
 weasyprint resolves same-document `[text](#anchor)` links and manual `<a id="...">`
 anchors into real PDF named destinations (/Dest), so internal navigation and the
 generated table of contents (--toc) actually work when opened in a PDF viewer.
+--no-toc, or --toc-depth 0, leaves the table of contents out.
 wkhtmltopdf, by contrast, turns those same links into external file:// URIs
 pointing at a temporary HTML file that no longer exists once conversion is done
 -- broken as soon as the PDF is opened. Pass --pdf-engine=wkhtmltopdf to opt into
@@ -127,7 +128,7 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.5.1"
+__version__ = "1.6.0"
 
 import argparse
 import base64
@@ -400,7 +401,12 @@ blockquote {
   color: #555;
 }
 table { border-collapse: collapse; width: 100%; }
-th, td { border: 1px solid #ccc; padding: 4px 8px; }
+th, td { border: 1px solid #ccc; padding: 4px 8px; word-wrap: break-word; }
+/* A long word of a table cell is cut into pieces by TABLE_FILTER_LUA; the line
+   may break between two inline-blocks, which adds no character to the text. */
+.md2pdf-long > span { display: inline-block; }
+a .md2pdf-long > span { text-decoration: underline; }
+del .md2pdf-long > span { text-decoration: line-through; }
 /* A table row never splits across two pages: otherwise weasyprint cuts the
    row and its cells end up orphaned at the top of the next page. */
 tr { break-inside: avoid; page-break-inside: avoid; }
@@ -461,6 +467,209 @@ h1 { string-set: doctitle content(); }
   @bottom-right { content: none; }
 }
 """
+
+# A table whose cells hold long unbreakable words (a path, a URL, an
+# identifier, inline code) cannot shrink below the width of those words: the
+# table grows past the right margin and its last columns are cut off. This
+# pandoc Lua filter runs on every table:
+#
+#   * it estimates, per column, the width of the widest word, and compares the
+#     sum with what a portrait page holds. A table that fits is left alone;
+#   * otherwise it looks for the widest word width every column can afford
+#     (columns of short words keep them whole) and cuts the words above it
+#     into pieces no wider than that: after each separator (`/`, `_`, `.`...)
+#     and, for a piece still too wide, wherever needed. Header cells are
+#     preserved: the words of the other cells are cut first, down to the
+#     smallest piece, and header words only when that is not enough. A piece is an
+#     inline-block: the line may break between two of them, and nothing is
+#     added to the text, so copying a path out of the PDF gives the path;
+#   * it drops the column widths pandoc derives from the dashes of the
+#     separator line when they are all equal, i.e. when the author did not
+#     choose them: the columns are then sized from their content.
+#
+# Widths are in em of the body font, estimated per character class for DejaVu
+# Sans; TABLE_WIDTH_EM is the text width of an A4 portrait page (170 mm at
+# 11 pt), TABLE_COLUMN_EM the padding and border of one column.
+TABLE_WIDTH_EM = 43.8
+TABLE_COLUMN_EM = 1.2
+TABLE_MIN_PIECE_EM = 2.0
+TABLE_FILTER_LUA = r"""
+local WIDTH = %(width)s
+local COLUMN = %(column)s
+local MIN_PIECE = %(min_piece)s
+local CODE_CHAR = 0.5      -- 9pt monospace, in em of the 11pt body
+local CODE_EXTRA = 0.6     -- padding of an inline code
+local HEAD_FACTOR = 1.12   -- header cells are bold
+local HEAD_TOLERANCE = 1.05
+local ESCAPES = {['&'] = '&amp;', ['<'] = '&lt;', ['>'] = '&gt;', ['"'] = '&quot;'}
+local SEPARATORS = '/\\_.,:;=&?#|+-'
+local THIN = "ilj.,:;'|!"
+local NARROW = "tfrIJ/\\()[]{}-"
+
+-- Advance of a character in em, rounded up from the DejaVu Sans metrics.
+local function char_width(ch, code)
+  if code then return CODE_CHAR end
+  if #ch > 1 then return 0.65 end
+  if THIN:find(ch, 1, true) then return 0.3 end
+  if NARROW:find(ch, 1, true) then return 0.42 end
+  if ch == 'm' or ch == 'w' or ch == 'M' or ch == 'W' or ch == '@' then return 0.97 end
+  if ch == '_' then return 0.5 end
+  if ch:match('%%u') then return 0.72 end
+  if ch:match('%%l') then return 0.61 end
+  return 0.66
+end
+
+local function chars(s)
+  local out = {}
+  for _, cp in utf8.codes(s) do out[#out + 1] = utf8.char(cp) end
+  return out
+end
+
+local function word_width(s, code)
+  local w = code and CODE_EXTRA or 0
+  for _, ch in ipairs(chars(s)) do w = w + char_width(ch, code) end
+  return w
+end
+
+-- Cut a word into pieces no wider than cap, preferably after separators.
+local function pieces(s, code, cap)
+  local out, cur, cur_w, only_seps = {}, '', 0, true
+  local list = chars(s)
+  for i, ch in ipairs(list) do
+    local w = char_width(ch, code)
+    if cur ~= '' and cur_w + w > cap then
+      out[#out + 1] = cur
+      cur, cur_w, only_seps = '', 0, true
+    end
+    cur, cur_w = cur .. ch, cur_w + w
+    local is_sep = SEPARATORS:find(ch, 1, true) ~= nil
+    if not is_sep then only_seps = false end
+    local nxt = list[i + 1]
+    if is_sep and not only_seps and nxt and not SEPARATORS:find(nxt, 1, true) then
+      out[#out + 1] = cur
+      cur, cur_w, only_seps = '', 0, true
+    end
+  end
+  if cur ~= '' then out[#out + 1] = cur end
+  return out
+end
+
+local function html(s, code, cap)
+  local spans = {}
+  for _, piece in ipairs(pieces(s, code, cap)) do
+    spans[#spans + 1] = '<span>' .. piece:gsub('[&<>"]', ESCAPES) .. '</span>'
+  end
+  return table.concat(spans)
+end
+
+-- Every cell of the table with its column (row spans are not followed).
+local function each_cell(tbl, fn)
+  local function rows(list, head)
+    for _, row in ipairs(list) do
+      local col = 1
+      for _, cell in ipairs(row.cells) do
+        fn(cell, col, head)
+        col = col + cell.col_span
+      end
+    end
+  end
+  rows(tbl.head.rows, true)
+  for _, body in ipairs(tbl.bodies) do
+    rows(body.head, true)
+    rows(body.body, false)
+  end
+  rows(tbl.foot.rows, false)
+end
+
+function Table(tbl)
+  local columns = #tbl.colspecs
+
+  local first, chosen = nil, false
+  for _, spec in ipairs(tbl.colspecs) do
+    local width = spec[2]
+    if width then
+      if first == nil then first = width end
+      if math.abs(width - first) > 1e-6 then chosen = true end
+    end
+  end
+  if not chosen then
+    for i, spec in ipairs(tbl.colspecs) do
+      tbl.colspecs[i] = {spec[1], nil}
+    end
+  end
+
+  -- Widest word of each column, in its header cells and in the others.
+  local head_w, body_w = {}, {}
+  for i = 1, columns do head_w[i], body_w[i] = 0, 0 end
+  each_cell(tbl, function(cell, col, head)
+    if col > columns then return end
+    local widest = head and head_w or body_w
+    local factor = head and HEAD_FACTOR or 1
+    local function see(text, code)
+      local w = word_width(text, code) * factor
+      if w > widest[col] then widest[col] = w end
+    end
+    pandoc.Div(cell.contents):walk({
+      Str = function(el) see(el.text, false) end,
+      Code = function(el) see(el.text, true) end,
+    })
+  end)
+
+  -- Width the table needs when header words are cut at head_cap and the
+  -- other words at body_cap: a column is as wide as its widest piece.
+  local room = WIDTH - columns * COLUMN
+  local function needed(head_cap, body_cap)
+    local sum = 0
+    for i = 1, columns do
+      sum = sum + math.max(math.min(head_w[i], head_cap), math.min(body_w[i], body_cap))
+    end
+    return sum
+  end
+  local head_cap, body_cap = 0, 0
+  for i = 1, columns do
+    head_cap = math.max(head_cap, head_w[i])
+    body_cap = math.max(body_cap, body_w[i])
+  end
+  if needed(head_cap, body_cap) <= room then return tbl end
+  -- Ordinary cells first: the headers are cut only when that is not enough.
+  while body_cap > MIN_PIECE and needed(head_cap, body_cap) > room do
+    body_cap = body_cap - 0.25
+  end
+  -- The character widths are rounded up: a table estimated a little too wide
+  -- still fits, and its headers are better left whole.
+  while head_cap > MIN_PIECE and needed(head_cap, body_cap) > room * HEAD_TOLERANCE do
+    head_cap = head_cap - 0.25
+  end
+
+  each_cell(tbl, function(cell, col, head)
+    local limit
+    if head then
+      limit = head_cap / HEAD_FACTOR
+    else
+      -- A word no wider than the header of its column costs nothing.
+      limit = math.max(body_cap, math.min(head_w[col] or 0, head_cap))
+    end
+    cell.contents = pandoc.Div(cell.contents):walk({
+      Str = function(el)
+        if word_width(el.text, false) > limit then
+          return pandoc.RawInline('html',
+            '<span class="md2pdf-long">' .. html(el.text, false, limit) .. '</span>')
+        end
+      end,
+      Code = function(el)
+        if word_width(el.text, true) > limit then
+          local classes = {'md2pdf-long'}
+          for _, c in ipairs(el.classes) do classes[#classes + 1] = c end
+          return pandoc.RawInline('html',
+            '<code class="' .. table.concat(classes, ' ') .. '">'
+            .. html(el.text, true, limit - CODE_EXTRA) .. '</code>')
+        end
+      end,
+    }).content
+  end)
+  return tbl
+end
+""" % {"width": TABLE_WIDTH_EM, "column": TABLE_COLUMN_EM, "min_piece": TABLE_MIN_PIECE_EM}
 
 # Pandoc's built-in HTML template unconditionally embeds its own default
 # stylesheet (via $styles.html()$) alongside our --css. That default
@@ -3374,6 +3583,12 @@ def convert(
         template_tmp.write(HTML_TEMPLATE)
         template_tmp_path = template_tmp.name
 
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".lua", delete=False, encoding="utf-8"
+    ) as filter_tmp:
+        filter_tmp.write(TABLE_FILTER_LUA)
+        filter_tmp_path = filter_tmp.name
+
     # pandoc — and the HTML pdf-engine it spawns — resolve relative image and
     # link paths against the PROCESS working directory, not against the input
     # file. Running `md2pdf docs/spec.md` from a parent directory therefore
@@ -3394,8 +3609,9 @@ def convert(
             "-o", output_path,
             "--standalone",
             f"--template={template_tmp_path}",
-            "--toc",
-            f"--toc-depth={toc_depth}",
+            # A depth of 0 (--no-toc, --toc-depth 0) means no table of contents.
+            *(["--toc", f"--toc-depth={toc_depth}"] if toc_depth > 0 else []),
+            f"--lua-filter={filter_tmp_path}",
             f"--css={css_tmp_path}",
             f"--pdf-engine={pdf_engine}",
             "--metadata", f"title={title}",
@@ -3418,6 +3634,7 @@ def convert(
         os.unlink(md_tmp_path)
         os.unlink(css_tmp_path)
         os.unlink(template_tmp_path)
+        os.unlink(filter_tmp_path)
         if ast_path:
             os.unlink(ast_path)
 
@@ -3495,6 +3712,17 @@ def _plantuml_server(text: str) -> str:
         raise argparse.ArgumentTypeError(
             f"not the http(s) address of a PlantUML server: '{text}'")
     return text.rstrip("/")
+
+
+def _toc_depth(text: str) -> int:
+    """argparse type of --toc-depth: a heading level, 0 for no table of contents."""
+    try:
+        depth = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not 0 <= depth <= 6:
+        raise argparse.ArgumentTypeError("must be between 0 (no table of contents) and 6")
+    return depth
 
 
 def _plantuml_theme(text: str) -> str:
@@ -3741,9 +3969,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--toc-depth",
-        type=int,
+        type=_toc_depth,
         default=3,
-        help="Deepest heading level included in the table of contents (default: 3)",
+        metavar="N",
+        help="Deepest heading level included in the table of contents "
+             "(default: 3); 0 leaves the table of contents out",
+    )
+    parser.add_argument(
+        "--no-toc",
+        action="store_true",
+        help="Leave the table of contents out (same as --toc-depth 0)",
     )
     parser.add_argument(
         "--dot-engine", choices=DOT_ENGINES, default=None,
@@ -3939,7 +4174,7 @@ def main():
                 dpi=args.dpi,
                 use_dot=not args.no_dot,
                 pdf_engine=pdf_engine,
-                toc_depth=args.toc_depth,
+                toc_depth=0 if args.no_toc else args.toc_depth,
                 page_numbers=not args.no_page_numbers,
                 dot_options=dot_options_from_args(args),
                 use_mermaid=not args.no_mermaid,

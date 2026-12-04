@@ -6,6 +6,28 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-04
+
+### Added
+
+- `--no-toc`, and `--toc-depth 0`, leave the table of contents out.
+  `--toc-depth` now refuses a value outside 0 to 6.
+
+### Fixed
+
+- A table whose cells hold long unbreakable words (paths, URLs, identifiers,
+  inline code) no longer runs past the right margin: the words too long for
+  the page are cut after their separators, without adding any character to
+  the text. Header cells are cut last, only when cutting the other cells is
+  not enough. Tables that fit are unchanged.
+
+### Changed
+
+- The column widths pandoc derives from the dashes of a table's separator
+  line are ignored when all columns have the same number of dashes: such a
+  table is now sized from its content instead of in equal columns. Different
+  numbers of dashes are still honoured.
+
 ## [1.5.1] - 2026-12-03
 
 ### Added
