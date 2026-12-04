@@ -453,9 +453,9 @@ def test_flock_oserror_raises_mermaid_error(monkeypatch, data_home):
     monkeypatch.setattr(cli.subprocess, "run", installing_npm(data_home))
     fake_which(monkeypatch, {"npm": "/usr/bin/npm"})
 
-    def boom(fd, op):
+    def boom(handle):
         raise OSError(37, "No locks available")
-    monkeypatch.setattr(cli.fcntl, "flock", boom)
+    monkeypatch.setattr(cli, "_lock_file", boom)
     with pytest.raises(MermaidError, match="cannot install mermaid-cli"):
         cli.pinned_mmdc()
 

@@ -133,7 +133,7 @@ __version__ = "1.6.0"
 import argparse
 import base64
 import concurrent.futures
-import fcntl
+import errno
 import glob
 import hashlib
 import html
@@ -153,6 +153,49 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+
+WINDOWS = os.name == "nt"
+
+
+def _lock_file(handle) -> None:
+    """Take an exclusive lock on an open file, held until it is closed."""
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        return
+    # msvcrt locks a byte range and gives up after ten tries of one second:
+    # keep asking, a first-use installation takes longer than that.
+    handle.seek(0)
+    while True:
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EDEADLK):
+                raise
+
+
+def data_home() -> str:
+    """Where md2pdf keeps what it installs on first use."""
+    explicit = os.environ.get("XDG_DATA_HOME")
+    if explicit:
+        return explicit
+    if WINDOWS and os.environ.get("LOCALAPPDATA"):
+        return os.environ["LOCALAPPDATA"]
+    return os.path.expanduser("~/.local/share")
+
+
+def _venv_script(venv: str, name: str) -> str:
+    """Path of a program of a virtual environment."""
+    if WINDOWS:
+        return os.path.join(venv, "Scripts", name + ".exe")
+    return os.path.join(venv, "bin", name)
+
 from dataclasses import dataclass, field
 
 DOT_BLOCK_RE = re.compile(
@@ -1747,6 +1790,8 @@ def ascii_art_font_dirs() -> list:
         "/Library/Fonts",
         os.path.join(home, "Library", "Fonts"),
         "/System/Library/Fonts",
+        os.path.join(os.environ.get("WINDIR") or r"C:\Windows", "Fonts"),
+        os.path.join(os.environ.get("LOCALAPPDATA") or home, "Microsoft", "Windows", "Fonts"),
     ]
 
 
@@ -1894,8 +1939,7 @@ class MermaidError(Exception):
 
 
 def mermaid_dir() -> str:
-    data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(data_home, "md2pdf", f"mermaid-cli-{MERMAID_CLI_VERSION}")
+    return os.path.join(data_home(), "md2pdf", f"mermaid-cli-{MERMAID_CLI_VERSION}")
 
 
 def mermaid_browser() -> str | None:
@@ -1961,7 +2005,7 @@ def _npm_pinned(root: str, package: str, label: str, version: str, installed,
         raise error(f"cannot install {label}: {exc}") from None
     with lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            _lock_file(lock)
         except OSError as exc:
             raise error(f"cannot install {label}: {exc}") from None
         if installed() == version:
@@ -1991,7 +2035,7 @@ def _npm_pinned(root: str, package: str, label: str, version: str, installed,
 def pinned_mmdc() -> str:
     """Return the pinned mmdc, installing it with npm on first use."""
     root = mermaid_dir()
-    exe = os.path.join(root, "node_modules", ".bin", "mmdc")
+    exe = os.path.join(root, "node_modules", ".bin", "mmdc.cmd" if WINDOWS else "mmdc")
     if _mmdc_version(exe) != MERMAID_CLI_VERSION:
         env = {"PUPPETEER_SKIP_DOWNLOAD": "1"} if mermaid_browser() else {}
         _npm_pinned(root, "@mermaid-js/mermaid-cli", "mermaid-cli", MERMAID_CLI_VERSION,
@@ -2138,8 +2182,7 @@ class PlantumlError(Exception):
 
 
 def plantuml_jar_path() -> str:
-    data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(data_home, "md2pdf", PLANTUML_JAR_NAME)
+    return os.path.join(data_home(), "md2pdf", PLANTUML_JAR_NAME)
 
 
 def _file_sha256(path: str) -> str | None:
@@ -2177,7 +2220,7 @@ def pinned_plantuml() -> str:
         raise PlantumlError(f"cannot install PlantUML: {exc}") from None
     with lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            _lock_file(lock)
         except OSError as exc:
             raise PlantumlError(f"cannot install PlantUML: {exc}") from None
         if _file_sha256(jar) == PLANTUML_JAR_SHA256:
@@ -2921,8 +2964,7 @@ process.stdin.on('end', () => {
 
 
 def mathjax_dir() -> str:
-    data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(data_home, "md2pdf", f"mathjax-{MATHJAX_VERSION}")
+    return os.path.join(data_home(), "md2pdf", f"mathjax-{MATHJAX_VERSION}")
 
 
 def _mathjax_version(root: str) -> str | None:
@@ -3378,8 +3420,7 @@ def weasyprint_venv_dir() -> str:
     override = os.environ.get("MD2PDF_VENV")
     if override:
         return os.path.abspath(os.path.expanduser(override))
-    data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(data_home, "md2pdf", f"weasyprint-{WEASYPRINT_VERSION}")
+    return os.path.join(data_home(), "md2pdf", f"weasyprint-{WEASYPRINT_VERSION}")
 
 
 def weasyprint_version(exe: str) -> str | None:
@@ -3401,7 +3442,7 @@ def pinned_weasyprint() -> str:
     machines produced different PDFs from the same Markdown.
     """
     venv = weasyprint_venv_dir()
-    exe = os.path.join(venv, "bin", "weasyprint")
+    exe = _venv_script(venv, "weasyprint")
     if weasyprint_version(exe) == WEASYPRINT_VERSION:
         return exe
 
@@ -3410,7 +3451,7 @@ def pinned_weasyprint() -> str:
     # paths), so concurrent md2pdf runs serialise on a lock and the second one
     # finds the venv the first one built.
     with open(venv + ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _lock_file(lock)
         if weasyprint_version(exe) == WEASYPRINT_VERSION:
             return exe
         print(
@@ -3418,7 +3459,7 @@ def pinned_weasyprint() -> str:
             file=sys.stderr,
         )
         shutil.rmtree(venv, ignore_errors=True)
-        python = os.path.join(venv, "bin", "python")
+        python = _venv_script(venv, "python")
         spec = f"weasyprint=={WEASYPRINT_VERSION}"
         uv = shutil.which("uv")
         if uv:
@@ -4092,6 +4133,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main():
     global VERBOSE
+    # A console in a legacy code page cannot print the arrows and box-drawing
+    # characters of the messages: never fail on a message.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and (stream.encoding or "").lower() not in ("utf-8", "utf8"):
+            stream.reconfigure(errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args()
     VERBOSE = args.verbose
