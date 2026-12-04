@@ -44,7 +44,7 @@ highlighting.
 
 ## Requirements
 
-- Linux or macOS (md2pdf uses `fcntl`).
+- Linux, macOS or Windows (see [Windows](#windows) below).
 - Python ≥ 3.10.
 - pandoc (required).
 - graphviz `dot` (optional: without it, diagrams and trees stay as code blocks).
@@ -63,6 +63,25 @@ highlighting.
 - WeasyPrint's system libraries; on Debian/Ubuntu:
   `sudo apt install libpango-1.0-0 libpangoft2-1.0-0`.
 - Pillow (optional, extra `images`) to warn about oversized images.
+
+### Windows
+
+md2pdf runs on Windows with Python, pandoc and, for diagrams, graphviz on
+the `PATH` (for instance `choco install pandoc graphviz`). WeasyPrint needs
+the Pango libraries, which MSYS2 provides:
+
+```powershell
+C:\msys64\usr\bin\pacman.exe -S mingw-w64-x86_64-pango
+$env:WEASYPRINT_DLL_DIRECTORIES = "C:\msys64\mingw64\bin"
+```
+
+What md2pdf installs on first use goes under `%LOCALAPPDATA%\md2pdf`.
+Mermaid uses the installed Chrome or Edge. The DejaVu fonts of the
+stylesheet are usually absent, so the PDF is set in Arial and a system
+monospace font unless you install them. There is no Windows package: run
+the single-file `md2pdf` asset with `python md2pdf`, or install the wheel.
+The deb/rpm packages, `install.sh` and the shell completions are for
+POSIX systems.
 
 ## Install
 
@@ -733,6 +752,8 @@ uv run --extra test pytest -m "not integration"  # skip the real conversion
 ```
 
 The integration test needs pandoc and installs WeasyPrint on its first run.
+CI runs the suite on Ubuntu (Python 3.10 to 3.13) and on Windows; the tests
+of the POSIX shell scripts and packages are skipped there.
 `packaging/build-packages.sh [OUTDIR]` builds the deb and rpm packages with
 [nfpm](https://nfpm.goreleaser.com); `packaging/smoke-test.sh` installs one in
 a Debian or Fedora container and converts a sample.

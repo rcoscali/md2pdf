@@ -6,6 +6,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- md2pdf runs on Windows: portable file locks, the WeasyPrint venv and
+  mermaid-cli under their Windows paths, data under `%LOCALAPPDATA%\md2pdf`,
+  Chrome or Edge found outside the `PATH`, the stylesheet passed as a file
+  URI. CI runs the test suite on `windows-latest`.
+
 ## [1.6.0] - 2026-12-04
 
 ### Added
