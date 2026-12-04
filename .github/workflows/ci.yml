@@ -1,8 +1,19 @@
 name: ci
+# A change touching only the documentation does not run the tests: these
+# files are packaged as they are and no test reads them. A commit that also
+# touches anything else runs everything.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - README.md
+      - CHANGELOG.md
+      - RELEASE.md
   pull_request:
+    paths-ignore:
+      - README.md
+      - CHANGELOG.md
+      - RELEASE.md
 
 permissions:
   contents: read
