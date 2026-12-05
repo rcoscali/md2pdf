@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-05
+
 ### Added
 
 - Windows packages, built and published by the release workflow on every
