@@ -2449,7 +2449,7 @@ def render_plantuml_svg(java: str, jar: str, source: str, theme: str | None = No
     # A description with an error still gives an SVG: a picture of the error.
     if result.returncode != 0 or "<svg" not in svg[:200]:
         raise PlantumlError(_plantuml_reason(result.stderr.decode("utf-8", "replace"), added))
-    return flatten_svg_gradients(svg)
+    return svg_for_weasyprint(svg)
 
 
 # --- PlantUML through a server -------------------------------------------------
@@ -2553,7 +2553,7 @@ def render_plantuml_server(server: str, source: str, theme: str | None = None,
     try:
         status, headers, body = _plantuml_server_get(f"{base}/svg/{encoded}", header)
         if status == 200 and b"<svg" in body[:300]:
-            return flatten_svg_gradients(body.decode("utf-8", "replace"))
+            return svg_for_weasyprint(body.decode("utf-8", "replace"))
         if status in (200, 404, 415, 501):
             # No SVG there (an error page or something else): ask for a PNG.
             status, headers, body = _plantuml_server_get(f"{base}/png/{encoded}", header)
@@ -2598,6 +2598,38 @@ def flatten_svg_gradients(svg: str) -> str:
         return svg
     return re.sub(r"url\(#([^)]+)\)",
                   lambda m: colours.get(m.group(1), m.group(0)), svg)
+
+
+_SVG_PATH_D_RE = re.compile(r'\bd="([^"]*)"')
+_SVG_ARC_RE = re.compile(
+    r"A\s*(-?[0-9.]+)[,\s]+(-?[0-9.]+)[,\s]+(-?[0-9.]+)[,\s]+([01])[,\s]+([01])"
+    r"[,\s]+(-?[0-9.]+)[,\s]+(-?[0-9.]+)")
+
+
+def _straighten_zero_radius_arcs(path: str) -> str:
+    def replace(match):
+        if float(match[1]) and float(match[2]):
+            return match[0]
+        return f"L{match[6]},{match[7]}"
+    return _SVG_ARC_RE.sub(replace, path)
+
+
+def straighten_svg_arcs(svg: str) -> str:
+    """Draw the zero-radius arcs of a path as the straight lines they are.
+
+    An arc with a null radius is a straight line in SVG, and PlantUML writes
+    one in the outline of every note it draws: `A0,0 0 0 0 x,y`. weasyprint
+    renders that degenerate arc as a real curve, which folds the outline of
+    the note over its text and makes a folded envelope of it. A line is what
+    the other renderers draw, and it is what the specification asks for.
+    """
+    return _SVG_PATH_D_RE.sub(
+        lambda match: f'd="{_straighten_zero_radius_arcs(match[1])}"', svg)
+
+
+def svg_for_weasyprint(svg: str) -> str:
+    """The SVG as weasyprint should have read it."""
+    return flatten_svg_gradients(straighten_svg_arcs(svg))
 
 
 def svg_size_px(svg: str) -> tuple[float, float] | None:

@@ -37,6 +37,15 @@ uses [Semantic Versioning](https://semver.org/).
   directory instead of those of the workstation. The Windows launcher
   `md2pdf.cmd` sets it.
 
+### Fixed
+
+- The outline of a PlantUML note no longer folds over its text. PlantUML
+  draws the sides and the fold of a note with arcs of radius 0, which the
+  SVG specification defines as straight lines, and weasyprint bent them into
+  a curve: the note came out as a distorted envelope, with a diagonal across
+  its text. md2pdf now writes those arcs as the lines they are, which is
+  what the other renderers already drew.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

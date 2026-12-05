@@ -544,3 +544,26 @@ def test_server_option():
     args = cli.build_parser().parse_args(["--plantuml-server", "https://h/plantuml/", "a.md"])
     assert args.plantuml_server == "https://h/plantuml"
     assert cli.build_parser().parse_args(["a.md"]).plantuml_server is None
+
+
+def test_zero_radius_arcs_become_straight_lines():
+    # The outline of a note: PlantUML draws its sides and its fold with arcs of
+    # radius 0, which are straight lines, but weasyprint bends them.
+    svg = ('<svg width="200px" height="100px"><path d="M10,10 A0,0 0 0 0 10,40 '
+           'L60,40 L60,15 L50,10 L10,10 A0,0 0 0 0 10,10" fill="#FEFFDD"/></svg>')
+    out = cli.svg_for_weasyprint(svg)
+    assert "A0,0" not in out
+    assert 'd="M10,10 L10,40 L60,40 L60,15 L50,10 L10,10 L10,10"' in out
+
+
+def test_positive_radius_arcs_are_kept():
+    svg = '<svg><path d="M0,0 A5,5 0 0 1 10,10 Z"/></svg>'
+    assert cli.svg_for_weasyprint(svg) == svg
+
+
+def test_rounded_box_keeps_its_corners():
+    # A rounded rectangle, as PlantUML draws every box: radii are not 0.
+    svg = ('<svg><path d="M7,7 C7,2 12,2 12,2" fill="#F1F1F1"/>'
+           '<path d="M0,0 A2.5,2.5 0 0 1 5,0 Z"/></svg>')
+    out = cli.svg_for_weasyprint(svg)
+    assert 'A2.5,2.5 0 0 1 5,0' in out
