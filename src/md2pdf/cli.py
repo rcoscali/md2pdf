@@ -192,6 +192,52 @@ def data_home() -> str:
     return os.path.expanduser("~/.local/share")
 
 
+def bundle_dir() -> str | None:
+    """The directory of the self-contained package (MD2PDF_BUNDLE), if any."""
+    explicit = os.environ.get("MD2PDF_BUNDLE")
+    return os.path.abspath(explicit) if explicit else None
+
+
+def use_bundle_tools() -> None:
+    """Put the pandoc and graphviz of the bundle first on the PATH."""
+    bundle = bundle_dir()
+    if bundle is None:
+        return
+    if not os.path.isdir(bundle):
+        sys.exit(f"Error: MD2PDF_BUNDLE is set to {bundle}, which is not a directory.")
+    tools = [os.path.join(bundle, "pandoc"), os.path.join(bundle, "graphviz", "bin")]
+    os.environ["PATH"] = os.pathsep.join(tools + [os.environ.get("PATH", "")])
+
+
+def bundled_weasyprint() -> str | None:
+    """The weasyprint of the bundle, or None without a bundle."""
+    bundle = bundle_dir()
+    if bundle is None:
+        return None
+    return os.path.join(bundle, "weasyprint", "weasyprint.exe" if WINDOWS else "weasyprint")
+
+
+def bundle_font_css() -> str:
+    """@font-face rules for the fonts of the bundle ("" without bundle or fonts)."""
+    bundle = bundle_dir()
+    fonts = os.path.join(bundle, "fonts") if bundle else ""
+    if not os.path.isdir(fonts):
+        return ""
+    rules = []
+    for name in sorted(os.listdir(fonts)):
+        if not name.startswith("DejaVuSans") or not name.endswith(".ttf"):
+            continue
+        family = "DejaVu Sans Mono" if name.startswith("DejaVuSansMono") else "DejaVu Sans"
+        weight = "bold" if "Bold" in name else "normal"
+        style = "italic" if "Oblique" in name else "normal"
+        uri = pathlib.Path(fonts, name).as_uri()
+        rules.append(
+            f'@font-face {{ font-family: "{family}"; font-weight: {weight}; '
+            f'font-style: {style}; src: url("{uri}"); }}\n'
+        )
+    return "".join(rules)
+
+
 def _venv_script(venv: str, name: str) -> str:
     """Path of a program of a virtual environment."""
     if WINDOWS:
@@ -3456,6 +3502,14 @@ def pinned_weasyprint() -> str:
     Never falls back to the weasyprint on the PATH: that fallback is how two
     machines produced different PDFs from the same Markdown.
     """
+    bundled = bundled_weasyprint()
+    if bundled is not None:
+        found = weasyprint_version(bundled)
+        if found != WEASYPRINT_VERSION:
+            sys.exit(f"Error: the md2pdf installation in {bundle_dir()} is damaged "
+                     f"(weasyprint {found} instead of {WEASYPRINT_VERSION}); "
+                     "reinstall md2pdf.")
+        return bundled
     venv = weasyprint_venv_dir()
     exe = _venv_script(venv, "weasyprint")
     if weasyprint_version(exe) == WEASYPRINT_VERSION:
@@ -3542,7 +3596,8 @@ def convert(
                  + f", graphviz {shutil.which('dot') or 'not found'}"
                  + ("" if use_dot else " (off)")
                  + ("" if use_mermaid else ", mermaid off")
-                 + ("" if use_plantuml else ", plantuml off"))
+                 + ("" if use_plantuml else ", plantuml off")
+                 + (f", bundle {bundle_dir()}" if bundle_dir() else ""))
 
     if use_dot and not dot_available():
         print("Warning: graphviz 'dot' not found — DOT blocks will be kept as code.", file=sys.stderr)
@@ -3630,7 +3685,7 @@ def convert(
     with tempfile.NamedTemporaryFile(
         "w", suffix=".css", delete=False, encoding="utf-8"
     ) as css_tmp:
-        css_tmp.write(CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
+        css_tmp.write(bundle_font_css() + CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
                       + highlight_rules)
         css_tmp_path = css_tmp.name
 
@@ -4159,6 +4214,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main():
     global VERBOSE
+    use_bundle_tools()
     # A console in a legacy code page cannot print the arrows and box-drawing
     # characters of the messages: never fail on a message.
     for stream in (sys.stdout, sys.stderr):
