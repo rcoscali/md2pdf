@@ -1,0 +1,31 @@
+"""Static checks of the Windows package sources (packaging/windows)."""
+
+import json
+import pathlib
+import re
+
+from md2pdf import cli
+
+ROOT = pathlib.Path(__file__).parent.parent
+COMPONENTS = json.loads((ROOT / "packaging/windows/components.json").read_text())
+
+
+def test_components_are_fully_pinned():
+    assert set(COMPONENTS) == {"python", "weasyprint", "pandoc", "graphviz",
+                               "dejavu-fonts", "fonttools", "pillow"}
+    for name, c in COMPONENTS.items():
+        assert c["url"].startswith("https://"), name
+        assert re.fullmatch(r"[0-9a-f]{64}", c["sha256"]), name
+        assert c["version"] and c["license"], name
+        assert c["version"] in c["url"], name          # no "latest" URLs
+
+
+def test_embedded_weasyprint_is_the_pinned_one():
+    assert COMPONENTS["weasyprint"]["version"] == cli.WEASYPRINT_VERSION
+
+
+def test_launcher_contract():
+    cmd = (ROOT / "packaging/windows/md2pdf.cmd").read_text()
+    assert "MD2PDF_BUNDLE" in cmd and "PYTHONUTF8=1" in cmd
+    assert r"python\python.exe" in cmd and "md2pdf.py" in cmd and "%*" in cmd
+    assert "exit /b %ERRORLEVEL%" in cmd
