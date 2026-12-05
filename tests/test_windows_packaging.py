@@ -39,3 +39,14 @@ def test_launcher_contract():
     assert "MD2PDF_BUNDLE" in cmd and "PYTHONUTF8=1" in cmd
     assert r"python\python.exe" in cmd and "md2pdf.py" in cmd and "%*" in cmd
     assert "exit /b %ERRORLEVEL%" in cmd
+    assert r'python\python.exe" -B ' in cmd       # no __pycache__ left by an uninstall
+
+
+def test_wix_source_invariants():
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text()
+    upgrade = re.search(r'UpgradeCode="([0-9A-Fa-f-]{36})"', wxs)
+    assert upgrade, "UpgradeCode must be a literal GUID, never generated"
+    assert "MajorUpgrade" in wxs
+    assert "CustomAction" not in wxs
+    assert wxs.count("<Environment") == 2          # user PATH and system PATH
+    assert "python.exe" not in wxs                 # files are harvested, none named

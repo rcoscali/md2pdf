@@ -7,8 +7,10 @@ Builds the self-contained Windows x64 package of md2pdf.
 Downloads every component pinned in components.json (each checked against
 its SHA-256), assembles the package tree in <OutDir>\stage\md2pdf and zips
 it as <OutDir>\md2pdf-X.Y.Z-windows-x64.zip, X.Y.Z being __version__ of
-src/md2pdf/cli.py. Downloads are kept in the cache directory and reused when
-their checksum still matches. Exits with a non-zero code on any failure.
+src/md2pdf/cli.py, then builds <OutDir>\md2pdf-X.Y.Z-windows-x64.msi from
+the same tree with WiX (md2pdf.wxs; WiX is installed as a global .NET tool if
+absent). Downloads are kept in the cache directory and reused when their
+checksum still matches. Exits with a non-zero code on any failure.
 
 .PARAMETER OutDir
 Output directory (created if missing). Default: dist.
@@ -17,7 +19,7 @@ Output directory (created if missing). Default: dist.
 Download cache. Default: <OutDir>\downloads.
 
 .PARAMETER SkipMsi
-Do not build the MSI.
+Do not build the MSI (no WiX or .NET SDK needed).
 
 .EXAMPLE
 pwsh packaging/windows/build.ps1 -OutDir dist -SkipMsi
@@ -350,9 +352,124 @@ if ($Names -notcontains 'md2pdf/md2pdf.cmd') {
 
 # --- MSI ---------------------------------------------------------------------
 
-if (-not $SkipMsi) {
-    Write-Warning 'This build.ps1 does not build the MSI yet; pass -SkipMsi to build the zip only.'
+# WiX, a .NET tool, and its UI extension, both pinned. smoke-test.ps1 builds a
+# second MSI with the same arguments (keep both in step).
+$WixVersion = '5.0.2'
+$WixUiExtension = "WixToolset.UI.wixext/$WixVersion"
+$MsiPath = Join-Path $OutDir "md2pdf-$Version-windows-x64.msi"
+$MsiWorkDir = Join-Path $OutDir 'msi'
+
+function Get-Wix {
+    # Returns the path of wix.exe at $WixVersion, installing it as a global
+    # .NET tool if absent, with the UI extension in the global WiX cache.
+    $toolsDir = Join-Path $env:USERPROFILE '.dotnet\tools'
+    if (($env:PATH -split ';') -notcontains $toolsDir) {
+        $env:PATH = "$toolsDir;$env:PATH"
+    }
+    $cmd = Get-Command wix -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd) {
+        Write-Host "    dotnet tool install --global wix --version $WixVersion"
+        & dotnet tool install --global wix --version $WixVersion | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet tool install wix $WixVersion exited with code $LASTEXITCODE"
+        }
+        $cmd = Get-Command wix -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    }
+    $wix = $cmd.Source
+    $actual = (& $wix --version | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "$wix --version exited with code $LASTEXITCODE"
+    }
+    # wix --version prints e.g. 5.0.2+aa65968c.
+    if ($actual -notmatch "^$([regex]::Escape($WixVersion))(\+|$)") {
+        throw "$wix is WiX $actual, $WixVersion is required (dotnet tool update --global wix --version $WixVersion)"
+    }
+    Write-Host "    WiX $actual ($wix)"
+    $cached = (& $wix extension list --global | Out-String)
+    if ($LASTEXITCODE -ne 0) {
+        throw "wix extension list exited with code $LASTEXITCODE"
+    }
+    if ($cached -notmatch "(?m)^\s*$([regex]::Escape($WixUiExtension -replace '/', ' '))\s*$") {
+        & $wix extension add --global $WixUiExtension | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "wix extension add $WixUiExtension exited with code $LASTEXITCODE"
+        }
+    }
+    return $wix
+}
+
+function ConvertTo-Rtf([string] $Source, [string] $Destination) {
+    # Plain UTF-8 text to RTF, the format of the licence shown by the WiX
+    # dialogs: one paragraph per line, non-ASCII characters as \uN escapes.
+    $text = [System.IO.File]::ReadAllText($Source, [System.Text.Encoding]::UTF8)
+    $sb = [System.Text.StringBuilder]::new()
+    [void] $sb.Append("{\rtf1\ansi\ansicpg1252\deff0\uc1{\fonttbl{\f0\fswiss Tahoma;}}`r`n\viewkind4\pard\f0\fs16 ")
+    foreach ($ch in $text.Replace("`r`n", "`n").ToCharArray()) {
+        $code = [int] $ch
+        if ($ch -eq "`n") {
+            [void] $sb.Append("\par`r`n")
+        } elseif ($ch -eq '\' -or $ch -eq '{' -or $ch -eq '}') {
+            [void] $sb.Append('\').Append($ch)
+        } elseif ($code -gt 126) {
+            # \uN takes a signed 16-bit number; '?' is the fallback for
+            # readers without Unicode.
+            $signed = if ($code -gt 32767) { $code - 65536 } else { $code }
+            [void] $sb.Append("\u${signed}?")
+        } elseif ($code -ge 32 -or $ch -eq "`t") {
+            [void] $sb.Append($ch)
+        }
+    }
+    [void] $sb.Append("}`r`n")
+    [System.IO.File]::WriteAllText($Destination, $sb.ToString(), [System.Text.Encoding]::ASCII)
+}
+
+if ($SkipMsi) {
+    Step 'Skipping the MSI (-SkipMsi)'
+} else {
+    Step "Building $MsiPath with WiX $WixVersion"
+    $Wix = Get-Wix
+    New-CleanDirectory $MsiWorkDir
+    $LicenseRtf = Join-Path $MsiWorkDir 'License.rtf'
+    ConvertTo-Rtf (Join-Path $Bundle 'LICENSE') $LicenseRtf
+    if (Test-Path -LiteralPath $MsiPath) {
+        Remove-Item -LiteralPath $MsiPath -Force
+    }
+    # -wx8600..8602: a Files harvest that finds nothing, misses its directory
+    # or meets a file twice fails the build instead of warning.
+    & $Wix build (Join-Path $PSScriptRoot 'md2pdf.wxs') `
+        -arch x64 `
+        -culture en-US `
+        -ext $WixUiExtension `
+        -d "Version=$Version" `
+        -d "LicenseRtf=$LicenseRtf" `
+        -bindpath "Stage=$Bundle" `
+        -intermediatefolder (Join-Path $MsiWorkDir 'obj') `
+        -pdb (Join-Path $MsiWorkDir 'md2pdf.wixpdb') `
+        -wx8600 -wx8601 -wx8602 `
+        -o $MsiPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "wix build exited with code $LASTEXITCODE"
+    }
+    Assert-File $MsiPath
+
+    # wix build (v5) runs no ICE; wix msi validate runs the standard set
+    # (darice.cub) and fails on any ICE error.
+    Step "Validating $MsiPath (ICE)"
+    New-Item -ItemType Directory -Path (Join-Path $MsiWorkDir 'validate') -Force | Out-Null
+    & $Wix msi validate `
+        -pdb (Join-Path $MsiWorkDir 'md2pdf.wixpdb') `
+        -intermediateFolder (Join-Path $MsiWorkDir 'validate') `
+        $MsiPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "wix msi validate exited with code $LASTEXITCODE"
+    }
+    $StageCount = @(Get-ChildItem -LiteralPath $Bundle -Recurse -File -Force).Count
+    Write-Host ("    {0:N1} MB, from the {1} files of the package tree" -f `
+        ((Get-Item -LiteralPath $MsiPath).Length / 1MB), $StageCount)
 }
 
 Step 'Done'
 Write-Host "    $ZipPath"
+if (-not $SkipMsi) {
+    Write-Host "    $MsiPath"
+}

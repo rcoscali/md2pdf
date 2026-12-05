@@ -9,7 +9,9 @@ set "PYTHONUTF8=1"
 rem The embedded Python must not pick up the settings of another Python.
 set "PYTHONHOME="
 set "PYTHONPATH="
-"%MD2PDF_BUNDLE%\python\python.exe" "%MD2PDF_BUNDLE%\md2pdf.py" %*
+rem -B: no __pycache__ written into the package directory, which an MSI
+rem uninstallation would leave behind (and which may not be writable).
+"%MD2PDF_BUNDLE%\python\python.exe" -B "%MD2PDF_BUNDLE%\md2pdf.py" %*
 exit /b %ERRORLEVEL%
 
 rem The directory of this file is read in a subroutine: in the main body, cmd.exe

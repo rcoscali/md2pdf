@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSI of the self-contained Windows x64 package of md2pdf (WiX v5).
+
+  Built by build.ps1:
+    wix build md2pdf.wxs -arch x64 -ext WixToolset.UI.wixext/<WiX version>
+      -d Version=X.Y.Z -d LicenseRtf=<LICENSE converted to RTF>
+      -bindpath Stage=<OutDir>\stage\md2pdf -o md2pdf-X.Y.Z-windows-x64.msi
+
+  Scope: per-user by default (no administrator rights, installed in
+  %LOCALAPPDATA%\Programs\md2pdf, directory appended to the user's PATH), or
+  for all users (ALLUSERS=1 on the msiexec command line, or the choice in the
+  installer's dialog; administrator rights; installed in %ProgramFiles%\md2pdf,
+  directory appended to the system PATH).
+
+  How the two scopes work (Windows Installer "single package authoring",
+  https://learn.microsoft.com/en-us/windows/win32/msi/single-package-authoring):
+  Scope="perUserOrMachine" writes ALLUSERS=2 and MSIINSTALLPERUSER=1 in the
+  Property table, which selects a per-user installation; ALLUSERS=1 selects a
+  per-machine one. ProgramFiles64Folder then resolves to %LOCALAPPDATA%\Programs
+  in a per-user installation and to %ProgramFiles% in a per-machine one, so a
+  single directory tree serves both scopes. Nothing is installed under a
+  profile folder, hence no HKCU key paths (ICE38/ICE64 do not apply).
+
+  The package authors no custom action of its own. The only ones in the MSI
+  come with the WiX UI extension's dialogs (printing the licence, run only when
+  its Print button is clicked) and never run in a silent installation.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <?if $(sys.BUILDARCH) != "x64" ?>
+    <?error md2pdf.wxs builds an x64 package only: pass -arch x64 to wix build ?>
+  <?endif?>
+  <?ifndef Version ?>
+    <?error Pass the version of md2pdf: -d Version=X.Y.Z ?>
+  <?endif?>
+  <?ifndef LicenseRtf ?>
+    <?error Pass the licence in RTF: -d LicenseRtf=path ?>
+  <?endif?>
+
+  <!-- UpgradeCode: identifies md2pdf across all its versions; never change it.
+       Codepage 1252: every string of the package (the "é" of the manufacturer
+       included) is in Windows-1252, the code page Windows Installer handles
+       best. -->
+  <Package Name="md2pdf"
+           Manufacturer="Rémi Cohen-Scali"
+           Version="$(var.Version)"
+           UpgradeCode="7DEA4C73-7662-4A6C-BA69-973264499FC0"
+           Language="1033"
+           Codepage="1252"
+           InstallerVersion="500"
+           Scope="perUserOrMachine">
+
+    <!-- A newer version replaces the installed one; an older one is refused. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <!-- One embedded cabinet set: the .msi is the only file to distribute. -->
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/rcoscali/md2pdf" />
+
+    <!-- The directory id is mixed case, that is a private property: it is
+         resolved again by the execution sequence once the scope is final,
+         never carried over from the dialogs. -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="InstallDir" Name="md2pdf" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="md2pdf" Level="1">
+      <!-- The whole package tree assembled by build.ps1, harvested at build
+           time (one component per file, its key path). -->
+      <Files Directory="InstallDir" Include="!(bindpath.Stage)\**" />
+
+      <!-- PATH: the install directory only (it holds md2pdf.cmd and no other
+           program), appended to the user's PATH in a per-user installation
+           and to the system PATH in a per-machine one, removed at
+           uninstallation. The two conditions are exact opposites, so exactly
+           one of these components is installed. Once the installation
+           context is chosen, Windows Installer resets ALLUSERS to 1
+           (per-machine) or "" (per-user)
+           (https://learn.microsoft.com/en-us/windows/win32/msi/allusers); the
+           ALLUSERS=2 branch only covers that value being seen before the
+           reset. The key path of both components is the install directory
+           (hence the CreateFolder, ICE18, and the literal GUIDs: WiX cannot
+           generate one for a directory key path). -->
+      <Component Id="UserPath" Directory="InstallDir" Guid="AF9EB171-020F-4416-A2DE-02B61B58903D"
+                 Condition="NOT (ALLUSERS = 1 OR (ALLUSERS = 2 AND MSIINSTALLPERUSER &lt;&gt; &quot;1&quot;))">
+        <CreateFolder />
+        <Environment Id="UserPathEntry" Name="PATH" Value="[InstallDir]" Action="set" Part="last"
+                     System="no" Permanent="no" />
+      </Component>
+      <Component Id="SystemPath" Directory="InstallDir" Guid="C9DA6D5F-1089-4298-B4E7-907357EF1900"
+                 Condition="ALLUSERS = 1 OR (ALLUSERS = 2 AND MSIINSTALLPERUSER &lt;&gt; &quot;1&quot;)">
+        <CreateFolder />
+        <Environment Id="SystemPathEntry" Name="PATH" Value="[InstallDir]" Action="set" Part="last"
+                     System="yes" Permanent="no" />
+      </Component>
+    </Feature>
+
+    <!-- Dialogs: welcome, licence, scope (just for you / all users), ready. -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <ui:WixUI Id="md2pdf_UI" />
+  </Package>
+
+  <!-- The dialog set, modelled on the WiX UI extension's WixUI_InstallDir with
+       its InstallDirDlg replaced by the extension's InstallScopeDlg. The
+       ui:WixUI element above refers to md2pdf_UI_X64 (-arch x64), which binds
+       the licence's Print button to the extension's x64 print action. -->
+  <Fragment>
+    <UI Id="md2pdf_UI_X64">
+      <Publish Dialog="LicenseAgreementDlg" Control="Print" Event="DoAction" Value="WixUIPrintEula_X64" />
+    </UI>
+    <UIRef Id="md2pdf_UI" />
+  </Fragment>
+
+  <Fragment>
+    <!-- InstallScopeDlg shows both choices when both scopes are supported
+         (and the user may install for all users: Privileged). -->
+    <WixVariable Id="WixUISupportPerUser" Value="1" />
+    <WixVariable Id="WixUISupportPerMachine" Value="1" />
+    <!-- Value of its radio buttons; per-user is preselected. -->
+    <Property Id="WixAppFolder" Value="WixPerUserFolder" />
+
+    <UI Id="md2pdf_UI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <TextStyle Id="WixUI_Font_Emphasized" FaceName="Tahoma" Size="8" Bold="yes" />
+
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <!-- One feature: nothing to change, only repair or remove. -->
+      <Property Id="ARPNOMODIFY" Value="1" />
+
+      <DialogRef Id="DiskCostDlg" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="WelcomeDlg" />
+      <DialogRef Id="LicenseAgreementDlg" />
+      <DialogRef Id="InstallScopeDlg" />
+      <DialogRef Id="VerifyReadyDlg" />
+      <DialogRef Id="MaintenanceWelcomeDlg" />
+      <DialogRef Id="MaintenanceTypeDlg" />
+
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg" Condition="NOT Installed" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed AND PATCH" />
+
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="InstallScopeDlg" Condition="LicenseAccepted = &quot;1&quot;" />
+
+      <!-- The scope as Single Package Authoring describes it: ALLUSERS=2 with
+           MSIINSTALLPERUSER=1 for the current user, ALLUSERS=1 for all users. -->
+      <Publish Dialog="InstallScopeDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" />
+      <Publish Dialog="InstallScopeDlg" Control="Next" Property="ALLUSERS" Value="2" Order="1" Condition="WixAppFolder = &quot;WixPerUserFolder&quot;" />
+      <Publish Dialog="InstallScopeDlg" Control="Next" Property="MSIINSTALLPERUSER" Value="1" Order="2" Condition="WixAppFolder = &quot;WixPerUserFolder&quot;" />
+      <Publish Dialog="InstallScopeDlg" Control="Next" Property="ALLUSERS" Value="1" Order="3" Condition="WixAppFolder = &quot;WixPerMachineFolder&quot;" />
+      <Publish Dialog="InstallScopeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="4" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="InstallScopeDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="Installed AND PATCH" />
+
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+    </UI>
+
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>
