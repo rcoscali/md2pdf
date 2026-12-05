@@ -44,7 +44,10 @@ highlighting.
 
 ## Requirements
 
-- Linux, macOS or Windows (see [Windows](#windows) below).
+- Linux, macOS or Windows. The Windows package ([Windows](#windows)) holds
+  everything below except what is marked optional; the requirements that
+  follow are those of a Linux or macOS installation, or of Windows without
+  the package.
 - Python ≥ 3.10.
 - pandoc (required).
 - graphviz `dot` (optional: without it, diagrams and trees stay as code blocks).
@@ -63,25 +66,6 @@ highlighting.
 - WeasyPrint's system libraries; on Debian/Ubuntu:
   `sudo apt install libpango-1.0-0 libpangoft2-1.0-0`.
 - Pillow (optional, extra `images`) to warn about oversized images.
-
-### Windows
-
-md2pdf runs on Windows with Python, pandoc and, for diagrams, graphviz on
-the `PATH` (for instance `choco install pandoc graphviz`). WeasyPrint needs
-the Pango libraries, which MSYS2 provides:
-
-```powershell
-C:\msys64\usr\bin\pacman.exe -S mingw-w64-x86_64-pango
-$env:WEASYPRINT_DLL_DIRECTORIES = "C:\msys64\mingw64\bin"
-```
-
-What md2pdf installs on first use goes under `%LOCALAPPDATA%\md2pdf`.
-Mermaid uses the installed Chrome or Edge. The DejaVu fonts of the
-stylesheet are usually absent, so the PDF is set in Arial and a system
-monospace font unless you install them. There is no Windows package: run
-the single-file `md2pdf` asset with `python md2pdf`, or install the wheel.
-The deb/rpm packages, `install.sh` and the shell completions are for
-POSIX systems.
 
 ## Install
 
@@ -194,6 +178,282 @@ sha256sum -c --ignore-missing SHA256SUMS        # Linux
 shasum -a 256 -c --ignore-missing SHA256SUMS    # macOS
 install -m 0755 md2pdf ~/.local/bin/md2pdf
 ```
+
+## Windows
+
+For Windows on x64, md2pdf is published as a self-contained
+package: it holds its own Python, pandoc, Graphviz, WeasyPrint and fonts, so
+a workstation needs nothing installed beforehand and no network access to
+convert a document with diagrams and trees. It never uses, modifies or
+registers a Python already installed on the workstation. Other architectures
+(ARM64, 32-bit) are not packaged.
+
+The package comes in two forms, published with each release next to the
+other assets: `md2pdf-X.Y.Z-windows-x64.msi` (an installer) and
+`md2pdf-X.Y.Z-windows-x64.zip` (the same files, to unpack anywhere). X.Y.Z is
+the version of the release. Both contain the same tree, described in
+[packaging/windows/README.md](packaging/windows/README.md).
+
+### Install with WinGet
+
+`md2pdf` is submitted to the Windows Package Manager community repository as
+`rcoscali.md2pdf`. Once its first submission to
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) has been
+accepted, this installs the MSI for the current user, without administrator
+rights:
+
+```powershell
+winget install rcoscali.md2pdf
+```
+
+Until that submission is accepted the command does not find the package: use
+the MSI or the zip below.
+
+### Install with the MSI
+
+Download `md2pdf-X.Y.Z-windows-x64.msi` from the
+[release page](https://github.com/rcoscali/md2pdf/releases), check it as
+described in [Verify the download](#verify-the-download), and double-click it.
+The installer shows the licence, then asks whether to install for the
+current user (preselected) or for all users, then installs. Choosing "all
+users" requires administrator rights; Windows asks for them.
+
+For a silent installation, as a deployment tool runs it, use `msiexec`. For
+the current user only, with no administrator rights:
+
+```powershell
+msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn
+```
+
+For all users, from a command prompt or PowerShell started as administrator
+(or by a tool running as SYSTEM):
+
+```powershell
+msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn ALLUSERS=1
+```
+
+`msiexec` returns 0 when the installation succeeded and 3010 when it
+succeeded and asks for a restart (md2pdf does not need one).
+
+Where it installs, and what changes on the `PATH`:
+
+| Scope | Directory | `PATH` entry added to |
+|---|---|---|
+| Current user (default) | `%LOCALAPPDATA%\Programs\md2pdf` | the user's `PATH` |
+| All users (`ALLUSERS=1`) | `%ProgramFiles%\md2pdf` | the system `PATH` |
+
+The entry is that directory and nothing else. It holds only the launcher
+`md2pdf.cmd`: `python`, `pandoc`, `dot` and `weasyprint` are inside it, in
+subdirectories, and are not put on the `PATH`, so the pandoc or Python of
+your workstation keep working as they do today. A terminal that was already
+open does not see the new `PATH`: open a new one, then check the
+installation:
+
+```powershell
+md2pdf --version
+```
+
+It prints `md2pdf` followed by the version.
+
+Limits of the installer:
+
+- The per-user and the all-users installations are two different products for
+  Windows Installer. An upgrade replaces only an installation of the same
+  scope. To change scope, uninstall first; otherwise both stay installed,
+  with two entries on the `PATH`.
+- Installing again an MSI of the same version, for instance one you rebuilt,
+  does not replace the installed files. Uninstall first.
+- An MSI of an older version than the installed one is refused with the
+  message "A newer version of md2pdf is already installed."
+
+### Portable zip
+
+Download `md2pdf-X.Y.Z-windows-x64.zip`, check it, and unpack it where you
+like. Every entry of the zip is in a folder `md2pdf`, so this creates
+`C:\Tools\md2pdf`:
+
+```powershell
+Expand-Archive md2pdf-X.Y.Z-windows-x64.zip -DestinationPath C:\Tools
+C:\Tools\md2pdf\md2pdf.cmd --version
+```
+
+Run `md2pdf.cmd` by its path, or add `C:\Tools\md2pdf` to your `PATH` to type
+`md2pdf`. The zip writes nothing outside its folder: no registry key, no
+`PATH` change. The folder can be anywhere, including a path with spaces or
+accents.
+
+In `cmd.exe`, an argument that contains `&` and is not quoted is split by
+`cmd.exe` before md2pdf sees it. Quote such arguments: `md2pdf "a & b.md"`.
+PowerShell is not concerned.
+
+### Verify the download
+
+Each release publishes `SHA256SUMS`, which lists the SHA-256 checksum of
+every asset, the zip and the MSI included. In PowerShell, in the folder of the
+download, print the checksum of your file and the line of `SHA256SUMS` for it:
+
+```powershell
+Get-FileHash .\md2pdf-X.Y.Z-windows-x64.msi -Algorithm SHA256
+Select-String md2pdf-X.Y.Z-windows-x64.msi .\SHA256SUMS
+```
+
+The `Hash` of the first command and the hexadecimal string of the second
+must be the same; `Get-FileHash` prints capitals, `SHA256SUMS` lowercase
+letters, which makes no difference.
+
+The checksum shows that the file is the one published. The signature of the
+MSI shows who published it:
+
+```powershell
+Get-AuthenticodeSignature .\md2pdf-X.Y.Z-windows-x64.msi | Format-List Status, StatusMessage, SignerCertificate
+```
+
+`Status` is one of:
+
+- `NotSigned`: the MSI is not signed. This is the case while no signing
+  service or certificate is configured for the release. Windows then shows
+  "Unknown publisher" when you run it, and SmartScreen may warn that
+  "Windows protected your PC" (choose "More info", then "Run anyway", after
+  checking the checksum). The zip is not signed in any case; SmartScreen can
+  also warn about a freshly released signed file that has no reputation yet.
+- `Valid`: the signature is intact and its certificate is trusted on this
+  workstation.
+- `UnknownError`, with a message that the certificate chain ends in a root
+  that is not trusted: the MSI is signed with the maintainer's own
+  certificate, which Windows does not trust by default.
+
+The maintainer's own certificate is self-signed. A signature made with it
+proves that the MSI was not altered and was signed by the holder of that
+certificate's key, but only on workstations where the certificate has been
+installed in the `Root` and `TrustedPublisher` stores. Everywhere else
+Windows still reports an unknown publisher and SmartScreen still warns.
+
+When the release carries `md2pdf-codesign.cer`, the maintainer's public
+certificate, you can trust it on a workstation:
+
+1. Download `md2pdf-codesign.cer` from the release page and check that it is
+   the genuine one: its SHA-256 must equal that of the copy in the
+   repository, `packaging/windows/md2pdf-codesign.cer`, which you read on
+   GitHub through the web interface, or the fingerprint the maintainer
+   gives you by another channel.
+
+   ```powershell
+   Get-FileHash .\md2pdf-codesign.cer -Algorithm SHA256
+   ```
+
+2. In PowerShell started as administrator, import it into the machine's
+   `Root` and `TrustedPublisher` stores (use `Cert:\CurrentUser` instead of
+   `Cert:\LocalMachine`, without administrator rights, to trust it for
+   your account only):
+
+   ```powershell
+   Import-Certificate -FilePath .\md2pdf-codesign.cer -CertStoreLocation Cert:\LocalMachine\Root
+   Import-Certificate -FilePath .\md2pdf-codesign.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+   ```
+
+   Windows asks for a confirmation before it adds a certificate to the
+   `Root` store of the current user.
+
+3. Check that the MSI is signed by it: `Status` is now `Valid` and the
+   thumbprint of the signer is the certificate's.
+
+   ```powershell
+   $sig = Get-AuthenticodeSignature .\md2pdf-X.Y.Z-windows-x64.msi
+   $sig.Status
+   $sig.SignerCertificate.Thumbprint -eq (Get-PfxCertificate .\md2pdf-codesign.cer).Thumbprint
+   ```
+
+   The first command prints `Valid` and the second `True`.
+
+On a managed fleet, deploy the same certificate to the "Trusted Root
+Certification Authorities" and "Trusted Publishers" stores with a Group
+Policy (Public Key Policies) or an Intune trusted-certificate profile,
+rather than workstation by workstation. Trust it only if you trust its
+holder: a certificate in the `Root` store is trusted as a certification
+authority.
+
+### What the package contains
+
+The versions are those pinned in `packaging/windows/components.json`; the
+file `VERSIONS.txt` of the package lists them with their download addresses.
+
+| Component | Version | Used for | Licence |
+|---|---|---|---|
+| md2pdf | the release | the program itself (`md2pdf.py`, the same file as the single-file asset) | MIT |
+| Python (embeddable distribution) | 3.12.10 | runs md2pdf | PSF-2.0 |
+| WeasyPrint | 67.0 | HTML to PDF (the official `weasyprint.exe`, not built on first use) | BSD-3-Clause |
+| pandoc | 3.14 | Markdown to HTML | GPL-2.0-or-later |
+| Graphviz | 16.1.2 | `dot` blocks, trees, diagrams | EPL-2.0 |
+| DejaVu fonts | 2.37 | the typeface of the PDF (Sans and Sans Mono, regular, bold, oblique, bold oblique) | Bitstream Vera and Arev Fonts licences |
+| fontTools | 4.69.1 | `--ascii-art-font` | MIT |
+| Pillow | 13.0.0 | warning about images wider than the page | MIT-CMU |
+
+Graphviz and WeasyPrint carry libraries of other projects (Cairo, Pango,
+GLib, FreeType and others); their licences, and where the source code of the
+GPL and LGPL programs is published, are in the `licenses` folder of the
+package, starting with `licenses\README.txt`.
+
+The package's own copies of Graphviz, WeasyPrint and pandoc take precedence
+over any installed on the workstation: md2pdf puts them first on the `PATH`
+of its own process, and only of that process.
+
+### What it does not contain
+
+These features need software that is not in the package. Without it, the
+Mermaid and PlantUML blocks stay as code and the formulas stay as TeX, and
+the rest of the document is converted. What md2pdf downloads when it first uses them goes under
+`%LOCALAPPDATA%\md2pdf`, for the user who runs md2pdf, so it needs network
+access once.
+
+- Mermaid diagrams: Node.js 18.19 or later with npm, for instance
+  `winget install OpenJS.NodeJS.LTS`. mermaid-cli is installed on first use.
+  It draws with the Chrome or Edge installed on the workstation; without
+  one, it downloads its own Chromium (about 170 MB).
+- Math formulas with MathJax (the default of `--math`): Node.js 18.19 or
+  later with npm, as above. MathJax is installed on first use.
+- PlantUML diagrams: a Java runtime, `java` on the `PATH`, for instance
+  `winget install EclipseAdoptium.Temurin.21.JRE`. The PlantUML jar is
+  downloaded on first use.
+- `--math latex`: `latex` and `dvisvgm` on the `PATH`, for instance from
+  MiKTeX (`winget install MiKTeX.MiKTeX`). Without them, a formula that
+  `--math latex` cannot typeset is rendered with MathJax instead.
+
+### Upgrade and uninstall
+
+- WinGet: `winget upgrade rcoscali.md2pdf`, and `winget uninstall rcoscali.md2pdf`.
+- MSI: run the MSI of the newer version, interactively or with
+  `msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn` (add `ALLUSERS=1` for an
+  all-users installation). It replaces the installed version, provided it is
+  of the same scope and of a different version, and keeps the `PATH` entry
+  single. To uninstall, use "Installed apps" in Windows Settings, or, with
+  the MSI of the installed version, `msiexec /x md2pdf-X.Y.Z-windows-x64.msi /qn`
+  (from an administrator prompt for an all-users installation). The
+  installation directory and its `PATH` entry are removed.
+- Zip: delete the folder, and unpack the newer zip in its place.
+
+Uninstalling does not remove `%LOCALAPPDATA%\md2pdf`, where md2pdf stored
+mermaid-cli, MathJax and the PlantUML jar when it first used them. Delete it
+by hand if you no longer need it. After an all-users installation, each user
+who ran md2pdf has such a folder in their own profile.
+
+### Without the package
+
+md2pdf also runs on Windows with the single-file `md2pdf` asset (run it with
+`python md2pdf`) or the wheel, with Python, pandoc and, for diagrams,
+graphviz on the `PATH` (for instance `choco install pandoc graphviz`).
+WeasyPrint needs the Pango libraries, which MSYS2 provides:
+
+```powershell
+C:\msys64\usr\bin\pacman.exe -S mingw-w64-x86_64-pango
+$env:WEASYPRINT_DLL_DIRECTORIES = "C:\msys64\mingw64\bin"
+```
+
+What md2pdf installs on first use goes under `%LOCALAPPDATA%\md2pdf`; here
+that includes the WeasyPrint virtual environment. Mermaid uses the installed
+Chrome or Edge. The DejaVu fonts of the stylesheet are usually absent, so the
+PDF is set in Arial and a system monospace font unless you install them. The
+deb/rpm packages, `install.sh` and the shell completions are for POSIX
+systems.
 
 ## Usage
 
@@ -781,6 +1041,14 @@ repositories from packages (key in `MD2PDF_REPO_KEY`, base URL in
 containers.
 The tool lives in `src/md2pdf/cli.py`; that file is also published as-is as
 the single-file `md2pdf` release asset.
+
+The Windows package is built by `pwsh packaging/windows/build.ps1 -OutDir dist`
+and tested by `pwsh packaging/windows/smoke-test.ps1 -Dist dist` (PowerShell 7
+on Windows; the smoke test needs administrator rights). The `windows-package`
+job of CI runs both on every push to `main` and every pull request, unless
+the change touches only `README.md`, `CHANGELOG.md` or `RELEASE.md`, and keeps
+the zip and the MSI as a workflow artifact for 7 days. [packaging/windows/README.md](packaging/windows/README.md) describes
+the scripts, the pinned components and the MSI.
 
 The release procedure is described in [RELEASE.md](RELEASE.md).
 

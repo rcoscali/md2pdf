@@ -50,3 +50,33 @@ def test_wix_source_invariants():
     assert "CustomAction" not in wxs
     assert wxs.count("<Environment") == 2          # user PATH and system PATH
     assert "python.exe" not in wxs                 # files are harvested, none named
+
+
+def test_readme_names_embedded_versions_and_commands():
+    readme = (ROOT / "README.md").read_text()
+    for name in ("python", "weasyprint", "pandoc", "graphviz"):
+        assert COMPONENTS[name]["version"] in readme, name
+    for needle in ("winget install rcoscali.md2pdf", "msiexec /i", "/qn", "ALLUSERS=1",
+                   r"%LOCALAPPDATA%\Programs\md2pdf", r"%ProgramFiles%\md2pdf",
+                   "SHA256SUMS", "SmartScreen"):
+        assert needle in readme, needle
+
+
+def test_release_doc_names_the_secrets():
+    doc = (ROOT / "RELEASE.md").read_text()
+    for needle in ("WINGET_TOKEN", "SIGNPATH_API_TOKEN", "SIGNPATH_ORGANIZATION_ID",
+                   "WINDOWS_SIGNING_PFX", "WINDOWS_SIGNING_PFX_PASSWORD",
+                   "md2pdf-codesign.cer", "extendedKeyUsage", "TrustedPublisher",
+                   "wingetcreate new", "microsoft/winget-pkgs"):
+        assert needle in doc, needle
+
+
+def test_package_doc_matches_the_sources():
+    doc = (ROOT / "packaging/windows/README.md").read_text()
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text()
+    build = (ROOT / "packaging/windows/build.ps1").read_text()
+    upgrade = re.search(r'UpgradeCode="([0-9A-Fa-f-]{36})"', wxs).group(1)
+    wix = re.search(r"^\$WixVersion = '([^']+)'", build, re.M).group(1)
+    assert upgrade in doc and wix in doc
+    for name, c in COMPONENTS.items():
+        assert f"`{name}`" in doc, name
