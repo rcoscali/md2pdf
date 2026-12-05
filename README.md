@@ -843,7 +843,10 @@ standard library, which is inside the jar, still work, but
 to be a theme or be repeated in each block; there is no option for a common
 `skinparam` file.
 Colour gradients of a theme are drawn as one plain colour (WeasyPrint loses
-some shapes painted with a shared gradient).
+some shapes painted with a shared gradient). The outline of a note, which
+PlantUML draws with arcs of radius 0, comes out straight, as the SVG
+specification defines it, rather than bent over the text as WeasyPrint alone
+would draw it.
 
 Each diagram starts a Java virtual machine, which takes a second or two; up
 to four are rendered at once.
