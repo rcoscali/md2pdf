@@ -367,6 +367,13 @@ function Invoke-Msiexec([string] $Arguments, [string] $LogName) {
     $log = Join-Path $LogDir "$LogName.log"
     $all = "$Arguments /qn /norestart /l*v `"$log`""
     Write-Host "    msiexec $all"
+    # A program of the package that is still running is what a removal
+    # trips on: name it before msiexec starts.
+    foreach ($running in @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+                $_.Path -and ($_.Path.StartsWith($UserInstallDir, 'OrdinalIgnoreCase') -or
+                    $_.Path.StartsWith($MachineInstallDir, 'OrdinalIgnoreCase')) })) {
+        Write-Host "    still running: $($running.Path) (pid $($running.Id))"
+    }
     $psi = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\msiexec.exe'))
     $psi.Arguments = $all
     $psi.UseShellExecute = $false
@@ -391,6 +398,11 @@ function Invoke-Msiexec([string] $Arguments, [string] $LogName) {
         $code = $process.ExitCode
     } finally {
         $process.Dispose()
+    }
+    if (Test-Path -LiteralPath $log) {
+        # What the installer found in use, and what it did about it.
+        Select-String -LiteralPath $log -Pattern 'RESTART MANAGER|RmShutdown|is being held in use|InstallValidate\. Return' |
+            Select-Object -First 12 | ForEach-Object { Write-Host "        | $($_.Line)" }
     }
     if ($code -ne 0 -and $code -ne 3010) {
         Write-Host "    msiexec exited with code $code"

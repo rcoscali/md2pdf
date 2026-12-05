@@ -60,6 +60,15 @@
 
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/rcoscali/md2pdf" />
 
+    <!-- md2pdf is a command-line tool with nothing to close or restart.
+         With the Restart Manager on, a silent removal shuts down whatever
+         still uses a file of the package, and a console program is shut
+         down by a Ctrl+C sent to its console: that reaches the script
+         that called msiexec too. Off, a file still in use is removed at
+         the next restart instead, as Windows Installer did before the
+         Restart Manager. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
     <!-- The directory id is mixed case, that is a private property: it is
          resolved again by the execution sequence once the scope is final,
          never carried over from the dialogs. -->
