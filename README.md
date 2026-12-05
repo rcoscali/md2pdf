@@ -409,10 +409,22 @@ GLib, FreeType and others); their licences, and where the source code of the
 GPL and LGPL programs is published, are in the `licenses` folder of the
 package, starting with `licenses\README.txt`.
 
-The package's own copies of Graphviz, WeasyPrint and pandoc take precedence
-over any installed on the workstation: md2pdf puts `pandoc` and
-`graphviz\bin` first on the `PATH` of its own process, and only of that
-process, and runs `weasyprint\weasyprint.exe` by its full path.
+The package's own copies of pandoc, Graphviz and WeasyPrint take precedence
+over any installed on the workstation, and over a `pandoc.exe` or `dot.exe`
+in the folder being converted: md2pdf runs `pandoc\pandoc.exe`,
+`graphviz\bin\dot.exe` and `graphviz\bin\unflatten.exe` by their full
+paths, and gives pandoc `weasyprint\weasyprint.exe` by its full path as the
+PDF engine. For the programs pandoc
+starts itself, it also puts `pandoc` and `graphviz\bin` first on the `PATH`
+of its own process, and only of that process. If the package's `pandoc.exe`
+or `weasyprint.exe` is missing, md2pdf stops and says the installation is
+damaged; reinstall md2pdf.
+
+The DejaVu fonts set the body text and the code blocks. The text inside
+Graphviz diagrams and trees is drawn by Graphviz, with whatever font it finds
+on the workstation for the name the diagram asks for (`DejaVu Sans` for
+trees, which Windows does not have); which font that turns out to be has not
+been verified yet.
 
 ### What it does not contain
 

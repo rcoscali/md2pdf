@@ -11,7 +11,8 @@
 The release workflow checks that the tag matches `__version__`, runs the
 tests, publishes the single file, the wheel, the sdist, the deb and rpm
 packages, the Windows zip and MSI (`md2pdf-X.Y.Z-windows-x64.zip` and
-`.msi`), `md2pdf-codesign.cer` when the repository has it, and `SHA256SUMS`
+`.msi`), `md2pdf-codesign.cer` when the repository has it and SignPath does
+not sign the MSI, and `SHA256SUMS`
 (which lists every asset except `md2pdf-codesign.cer`), then starts the `repo` workflow, which rebuilds
 the apt and dnf repositories from all releases, signs them with the
 repository key (secret `MD2PDF_REPO_SIGNING_KEY`) and deploys them to GitHub
@@ -31,7 +32,8 @@ done by hand at a release; this is what to read when one of them fails.
    `packaging/windows/build.ps1`, signs the MSI if signing is configured (see
    below), runs `packaging/windows/smoke-test.ps1` on the signed MSI, so that
    the published file is the tested file, and uploads the zip, the MSI and
-   `md2pdf-codesign.cer` (if the repository has it) as the artifact
+   `md2pdf-codesign.cer` (if the repository has it and SignPath is not the
+   signer) as the artifact
    `windows-packages`. The upgrade test starts from the MSI of the latest
    release when that is of an older version; otherwise the smoke test
    rebuilds the MSI with a higher patch number.
@@ -40,7 +42,9 @@ done by hand at a release; this is what to read when one of them fails.
    failure of the `windows` job therefore blocks the whole release: nothing is
    published.
 3. `winget` runs after `release`, only when the secret `WINGET_TOKEN` exists.
-   It downloads `wingetcreate` and runs `wingetcreate update rcoscali.md2pdf`
+   It downloads `wingetcreate.exe` 1.28.1.0 from its GitHub release, stops
+   unless its SHA-256 equals the one pinned in the job, and runs
+   `wingetcreate update rcoscali.md2pdf`
    with the new version and the address of the MSI of the release, which
    opens a pull request on `microsoft/winget-pkgs`. A failure of this job,
    for instance because a pull request for that version is already open,
@@ -57,10 +61,22 @@ $env:WINGET_CREATE_GITHUB_TOKEN = "<the token>"
   --submit
 ```
 
-`wingetcreate.exe` is downloaded from <https://aka.ms/wingetcreate/latest>
-and run from the folder that holds it. To read the manifest files before
-anything is submitted, replace `--submit` by `--out <directory>`, which
-writes them there.
+`wingetcreate.exe` is the one the job uses, downloaded from
+<https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe>
+and run from the folder that holds it. Check it first:
+`(Get-FileHash .\wingetcreate.exe -Algorithm SHA256).Hash` must be
+`63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413`. To read
+the manifest files before anything is submitted, replace `--submit` by
+`--out <directory>`, which writes them there.
+
+The job runs `wingetcreate.exe` with the token, which can write to all your
+public repositories, so the version is pinned. To move to a newer one, take
+the `wingetcreate.exe` asset of a release of
+<https://github.com/microsoft/winget-create/releases>, download it, compute
+its SHA-256 and compare it with the file `wingetcreate.exe.txt` published
+beside it, then change `$wingetcreateUrl` and `$wingetcreateSha256` in the
+`winget` job of `.github/workflows/release.yml`, and the version, address and
+SHA-256 in this file.
 
 ## One-time setup: WinGet
 
@@ -70,10 +86,10 @@ first release that carries the MSI has been published. Until Microsoft has
 accepted that submission, `winget install rcoscali.md2pdf` does not work, and
 the README says so.
 
-1. On a Windows workstation, download `wingetcreate` from
-   <https://aka.ms/wingetcreate/latest> (it saves `wingetcreate.exe`) and run
-   `.\wingetcreate.exe new <MSI URL>` from its folder, on the address of the
-   MSI of that release:
+1. On a Windows workstation, download `wingetcreate.exe` 1.28.1.0, the
+   version the `winget` job uses, from the address given above, check its
+   SHA-256 as shown there, and run `.\wingetcreate.exe new <MSI URL>` from its
+   folder, on the address of the MSI of that release:
 
    ```powershell
    .\wingetcreate.exe new https://github.com/rcoscali/md2pdf/releases/download/vX.Y.Z/md2pdf-X.Y.Z-windows-x64.msi
@@ -193,6 +209,7 @@ the repository.
    SHA-256 of the committed `.cer`. Also give the fingerprint to people you
    know directly: the README and the release are both served by GitHub, so
    they are not an independent confirmation.
+
 At each release the `windows` job writes the PFX to a temporary file, signs
 the MSI with `signtool` (SHA-256, with an RFC 3161 timestamp from
 `http://timestamp.digicert.com`), deletes the PFX, and checks that the MSI
@@ -258,10 +275,11 @@ takes precedence: the `windows` job signs with SignPath and ignores
    optional: if it is not set, SignPath uses the project's default artifact
    configuration. The other three are required.
 5. Once releases are signed by SignPath, `packaging/windows/md2pdf-codesign.cer`
-   is no longer the signer: remove it from the repository, and delete the two
+   is no longer the signer, and the release no longer publishes it next to
+   the packages. Remove it from the repository, with its fingerprint in the
+   README (step 6 of the previous section), and delete the two
    `WINDOWS_SIGNING_PFX` secrets (`gh secret delete NAME --repo
-   rcoscali/md2pdf`). Otherwise the release keeps publishing it next to the
-   packages.
+   rcoscali/md2pdf`).
 
 The job downloads the signed MSI, requires that Windows reports its
 signature as `Valid`, and replaces the unsigned MSI with it before the smoke

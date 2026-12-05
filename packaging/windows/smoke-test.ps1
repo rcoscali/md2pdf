@@ -14,10 +14,12 @@ md2pdf-X.Y.Z-windows-x64.msi, stage\md2pdf, msi\License.rtf). Scenarios:
      the patch number incremented) and refused downgrade;
   5. the PATH entries the MSI adds expose md2pdf only.
 
-Every md2pdf run is a cmd.exe child process whose PATH is Windows' own
-directories plus the package directory, without PYTHONHOME or PYTHONPATH,
-started from another working directory, with the launcher quoted
-("md2pdf" ...) so that it is resolved through PATH.
+Every md2pdf run but one is a cmd.exe child process whose PATH is Windows'
+own directories plus the package directory, without PYTHONHOME or
+PYTHONPATH, started from another working directory, with the launcher quoted
+("md2pdf" ...) so that it is resolved through PATH. The exception checks
+$LASTEXITCODE: it runs md2pdf.cmd by its full path from this PowerShell
+session, with the same PATH, from another working directory.
 
 Prints one 'ok' or 'FAILED' line per check. Exit code 0 only if every check
 passes. Needs administrator rights (per-machine scenario) and, without
@@ -251,7 +253,8 @@ function Test-Pdf([string] $Label, [string] $Pdf) {
     $magic = $bytes.Length -ge 4 -and [System.Text.Encoding]::ASCII.GetString($bytes, 0, 4) -eq '%PDF'
     Check "${Label}: file starts with %PDF" $magic
     # PDF font names are DejaVuSans (PostScript name) or DejaVu-Sans (WeasyPrint).
-    Check "${Label}: PDF embeds DejaVu Sans" (Test-PdfMentions $bytes 'DejaVu-?Sans')
+    # The lookahead keeps DejaVu Sans Mono alone (code blocks) from passing.
+    Check "${Label}: PDF embeds DejaVu Sans" (Test-PdfMentions $bytes 'DejaVu-?Sans(?!-?Mono)')
 }
 
 function Test-Conversion([string] $Label, [string] $PackageDir, [string] $PathEntry) {
@@ -271,6 +274,13 @@ function Test-Conversion([string] $Label, [string] $PackageDir, [string] $PathEn
     $dot = [regex]::Match($r.Output, '(?i)graphviz (.+?\\dot\.exe)')
     Check "${Label}: -v shows graphviz $expectedDot" ($dot.Success -and (Test-SamePath $dot.Groups[1].Value $expectedDot)) `
         $(if ($dot.Success) { "shows $($dot.Groups[1].Value)" } else { 'no graphviz path in the output' })
+    # Finding dot.exe is not enough: the DOT block of example.md must come
+    # back from it as a picture. md2pdf -v prints this line only when dot
+    # returned a PNG, and one of these warnings when dot failed.
+    Check "${Label}: -v shows the DOT diagram laid out with dot" ($r.Output -match 'Diagram laid out with dot') `
+        'no "Diagram laid out with dot" in the output'
+    $dotFailure = [regex]::Match($r.Output, 'dot rendering failed|dot execution error')
+    Check "${Label}: no dot failure in the output" (-not $dotFailure.Success) $dotFailure.Value
     $bundle = [regex]::Match($r.Output, '(?m), bundle (.+?)\r?$')
     Check "${Label}: -v shows bundle $PackageDir" ($bundle.Success -and (Test-SamePath $bundle.Groups[1].Value $PackageDir)) `
         $(if ($bundle.Success) { "shows $($bundle.Groups[1].Value)" } else { 'no bundle in the output' })

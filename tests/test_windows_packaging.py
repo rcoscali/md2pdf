@@ -10,7 +10,7 @@ import pytest
 from md2pdf import cli
 
 ROOT = pathlib.Path(__file__).parent.parent
-COMPONENTS = json.loads((ROOT / "packaging/windows/components.json").read_text())
+COMPONENTS = json.loads((ROOT / "packaging/windows/components.json").read_text(encoding="utf-8"))
 
 
 def test_components_are_fully_pinned():
@@ -29,7 +29,7 @@ def test_embedded_weasyprint_is_the_pinned_one():
 
 def test_third_party_licence_texts_are_committed():
     licenses = ROOT / "packaging/windows/licenses"
-    table = (licenses / "THIRD-PARTY.txt").read_text()
+    table = (licenses / "THIRD-PARTY.txt").read_text(encoding="utf-8")
     referenced = set(re.findall(r"[A-Za-z0-9.+-]+\.txt", table))
     built = {f"{name}.txt" for name in COMPONENTS}     # written by build.ps1
     assert referenced - built                          # the table names some
@@ -38,15 +38,24 @@ def test_third_party_licence_texts_are_committed():
 
 
 def test_launcher_contract():
-    cmd = (ROOT / "packaging/windows/md2pdf.cmd").read_text()
+    cmd = (ROOT / "packaging/windows/md2pdf.cmd").read_text(encoding="utf-8")
     assert "MD2PDF_BUNDLE" in cmd and "PYTHONUTF8=1" in cmd
     assert r"python\python.exe" in cmd and "md2pdf.py" in cmd and "%*" in cmd
     assert "exit /b %ERRORLEVEL%" in cmd
     assert r'python\python.exe" -B ' in cmd       # no __pycache__ left by an uninstall
 
 
+def test_launcher_keeps_crlf_line_endings():
+    # cmd.exe can miss labels in a file with LF line endings.
+    data = (ROOT / "packaging/windows/md2pdf.cmd").read_bytes()
+    lines = data.split(b"\n")
+    assert lines[-1] == b""                        # ends with a line ending
+    assert all(line.endswith(b"\r") for line in lines[:-1])
+    assert b"call :set_bundle\r\n" in data
+
+
 def test_wix_source_invariants():
-    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text()
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
     upgrade = re.search(r'UpgradeCode="([0-9A-Fa-f-]{36})"', wxs)
     assert upgrade, "UpgradeCode must be a literal GUID, never generated"
     assert "MajorUpgrade" in wxs
@@ -56,7 +65,7 @@ def test_wix_source_invariants():
 
 
 def test_readme_names_embedded_versions_and_commands():
-    readme = (ROOT / "README.md").read_text()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for name in ("python", "weasyprint", "pandoc", "graphviz"):
         assert COMPONENTS[name]["version"] in readme, name
     for needle in ("winget install rcoscali.md2pdf", "msiexec /i", "/qn", "ALLUSERS=1",
@@ -66,7 +75,7 @@ def test_readme_names_embedded_versions_and_commands():
 
 
 def test_readme_component_table_matches_the_pins():
-    readme = (ROOT / "README.md").read_text()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     labels = {"python": "Python (embeddable distribution)", "weasyprint": "WeasyPrint",
               "pandoc": "pandoc", "graphviz": "Graphviz", "dejavu-fonts": "DejaVu fonts",
               "fonttools": "fontTools", "pillow": "Pillow"}
@@ -85,11 +94,11 @@ def test_readme_publishes_the_certificate_fingerprint():
     if not cer.is_file():
         pytest.skip("no packaging/windows/md2pdf-codesign.cer yet: nothing to publish")
     digest = hashlib.sha256(cer.read_bytes()).hexdigest()
-    assert digest in (ROOT / "README.md").read_text().lower()
+    assert digest in (ROOT / "README.md").read_text(encoding="utf-8").lower()
 
 
 def test_release_doc_names_the_secrets():
-    doc = (ROOT / "RELEASE.md").read_text()
+    doc = (ROOT / "RELEASE.md").read_text(encoding="utf-8")
     for needle in ("WINGET_TOKEN", "SIGNPATH_API_TOKEN", "SIGNPATH_ORGANIZATION_ID",
                    "WINDOWS_SIGNING_PFX", "WINDOWS_SIGNING_PFX_PASSWORD",
                    "md2pdf-codesign.cer", "extendedKeyUsage", "TrustedPublisher",
@@ -98,9 +107,9 @@ def test_release_doc_names_the_secrets():
 
 
 def test_package_doc_matches_the_sources():
-    doc = (ROOT / "packaging/windows/README.md").read_text()
-    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text()
-    build = (ROOT / "packaging/windows/build.ps1").read_text()
+    doc = (ROOT / "packaging/windows/README.md").read_text(encoding="utf-8")
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    build = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
     upgrade = re.search(r'UpgradeCode="([0-9A-Fa-f-]{36})"', wxs).group(1)
     wix = re.search(r"^\$WixVersion = '([^']+)'", build, re.M).group(1)
     assert upgrade in doc and wix in doc
