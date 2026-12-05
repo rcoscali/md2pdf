@@ -68,6 +68,9 @@ jobs:
   # administrator, which the per-machine scenario needs.
   windows-package:
     runs-on: windows-latest
+    # A hung step must not hold the job for the default six hours: a job
+    # cancelled by hand before it ends loses its log.
+    timeout-minutes: 30
     defaults:
       run:
         shell: pwsh

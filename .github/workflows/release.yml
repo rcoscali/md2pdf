@@ -18,6 +18,9 @@ jobs:
   #   - otherwise the MSI is published unsigned.
   windows:
     runs-on: windows-latest
+    # A hung step must not hold the job for the default six hours: a job
+    # cancelled by hand before it ends loses its log.
+    timeout-minutes: 90
     permissions:
       contents: read
       # SignPath's action reads the job's details and downloads the unsigned

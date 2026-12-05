@@ -107,6 +107,9 @@ $UserInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\md2pdf'
 $MachineInstallDir = Join-Path $env:ProgramFiles 'md2pdf'
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) 'md2pdf-smoke'
 $LogDir = Join-Path $Work 'logs'
+# No command of this test may hang the job: each one is killed after this long.
+$CommandTimeoutSeconds = 300
+$MsiexecTimeoutSeconds = 600
 $Tools = 'python', 'pandoc', 'dot', 'weasyprint'
 $script:Failures = 0
 $script:WorkCount = 0
@@ -170,35 +173,56 @@ function Invoke-InCmd([string] $CommandLine, [string] $PackageDir, [string] $Wor
     # directories plus $PackageDir; returns its exit code and output.
     # /s: cmd.exe removes the outer quotes and runs the rest as written, so
     # '"md2pdf" ...' finds the launcher through PATH, quoted.
+    #
+    # The output goes to a file and the input comes from NUL, not through
+    # pipes: a process left behind by the command would keep a pipe open and
+    # make this wait for ever, and a program asking a question would wait
+    # for an answer. A command that is not over after $CommandTimeoutSeconds
+    # is killed with its children, and what it printed is shown.
+    $capture = Join-Path ([System.IO.Path]::GetTempPath()) "md2pdf-smoke-$([guid]::NewGuid().ToString('N')).out"
     $psi = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'))
-    $psi.Arguments = "/d /s /c `"$CommandLine`""
+    $psi.Arguments = "/d /s /c `"$CommandLine > `"$capture`" 2>&1 < NUL`""
     $psi.WorkingDirectory = $WorkDir
     $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
-    $psi.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
+    $psi.CreateNoWindow = $true
     foreach ($name in @($psi.Environment.Keys)) {
         if ($name -in 'PATH', 'PYTHONHOME', 'PYTHONPATH', 'MD2PDF_BUNDLE') {   # -in ignores case
             [void] $psi.Environment.Remove($name)
         }
     }
     $psi.Environment['PATH'] = "$WindowsPath;$PackageDir"
+    Write-Host "    run     $CommandLine"
     $process = [System.Diagnostics.Process]::Start($psi)
     try {
-        $stdout = $process.StandardOutput.ReadToEndAsync()
-        $stderr = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(900000)) {
+        $finished = $process.WaitForExit($CommandTimeoutSeconds * 1000)
+        if (-not $finished) {
             $process.Kill($true)
-            throw "Timed out after 15 minutes: $CommandLine"
+            [void] $process.WaitForExit(30000)
         }
-        $process.WaitForExit()
+        $output = ''
+        if (Test-Path -LiteralPath $capture) {
+            # The file may still be held for a moment by a killed child.
+            for ($try = 0; $try -lt 10; $try++) {
+                try {
+                    $output = [System.IO.File]::ReadAllText($capture, [System.Text.UTF8Encoding]::new($false))
+                    break
+                } catch [System.IO.IOException] {
+                    Start-Sleep -Milliseconds 500
+                }
+            }
+        }
+        if (-not $finished) {
+            Write-Host "    timed out after $CommandTimeoutSeconds s; what it printed:"
+            Show-Tail $output 80
+            throw "Timed out after $CommandTimeoutSeconds s: $CommandLine"
+        }
         return [pscustomobject]@{
             ExitCode = $process.ExitCode
-            Output   = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+            Output   = $output
         }
     } finally {
         $process.Dispose()
+        Remove-Item -LiteralPath $capture -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -313,8 +337,18 @@ function Invoke-Msiexec([string] $Arguments, [string] $LogName) {
     $log = Join-Path $LogDir "$LogName.log"
     $all = "$Arguments /qn /norestart /l*v `"$log`""
     Write-Host "    msiexec $all"
+    # Not -Wait: it also waits for every process msiexec leaves behind.
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
-        -ArgumentList $all -Wait -PassThru
+        -ArgumentList $all -PassThru
+    [void] $process.Handle   # without it ExitCode stays empty after the exit
+    if (-not $process.WaitForExit($MsiexecTimeoutSeconds * 1000)) {
+        $process.Kill($true)
+        Write-Host "    msiexec timed out after $MsiexecTimeoutSeconds s; end of $log :"
+        if (Test-Path -LiteralPath $log) {
+            Show-Tail ((Get-Content -LiteralPath $log -Tail 60) -join "`n") 60
+        }
+        throw "Timed out after $MsiexecTimeoutSeconds s: msiexec $Arguments"
+    }
     $code = $process.ExitCode
     if ($null -eq $code) {
         throw "msiexec ${Arguments}: no exit code"
