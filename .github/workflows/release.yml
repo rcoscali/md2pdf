@@ -3,13 +3,220 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-  actions: write
+# Each job states what it needs; nothing is granted by default.
+permissions: {}
 
 jobs:
+  # The self-contained Windows package (zip and MSI). The MSI is signed when
+  # signing is configured, then smoke-tested, so that the published file is
+  # the tested file. Two mutually exclusive providers:
+  #   - SignPath Foundation, when the SIGNPATH_API_TOKEN secret exists (it
+  #     takes precedence);
+  #   - otherwise the maintainer's own certificate, when the
+  #     WINDOWS_SIGNING_PFX secret (base64 of the PFX) exists, with its
+  #     password in WINDOWS_SIGNING_PFX_PASSWORD;
+  #   - otherwise the MSI is published unsigned.
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      # SignPath's action reads the job's details and downloads the unsigned
+      # artifact with the job token.
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    # Secrets cannot be tested in an `if:`. Only whether each provider is
+    # configured is exposed to the job; the secrets themselves go to the one
+    # step that uses each, so that build.ps1, the components it downloads and
+    # the smoke test never see them.
+    env:
+      SIGNPATH_CONFIGURED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+      OWN_CERTIFICATE_CONFIGURED: ${{ secrets.SIGNPATH_API_TOKEN == '' && secrets.WINDOWS_SIGNING_PFX != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tag matches __version__
+        run: |
+          $m = Select-String -LiteralPath src/md2pdf/cli.py -Pattern '^__version__ = "(.*)"$' | Select-Object -First 1
+          if (-not $m -or $env:GITHUB_REF_NAME -cne "v$($m.Matches[0].Groups[1].Value)") {
+              throw "tag $env:GITHUB_REF_NAME does not match __version__ of src/md2pdf/cli.py"
+          }
+      # Same cache as ci.yml: build.ps1 reuses a cached download only when its
+      # SHA-256 matches the pin.
+      - uses: actions/cache@v4
+        with:
+          path: dist/downloads
+          key: windows-components-${{ hashFiles('packaging/windows/components.json') }}
+      - name: Build the zip and the MSI
+        run: pwsh packaging/windows/build.ps1 -OutDir dist
+
+      # --- Signing with SignPath Foundation ---------------------------------
+      # The action takes a workflow artifact (zipped by upload-artifact, so the
+      # SignPath artifact configuration has a <zip-file> root holding the
+      # <msi-file>) and extracts the signed one into output-artifact-directory.
+      - name: Upload the unsigned MSI for SignPath
+        id: unsigned-msi
+        if: env.SIGNPATH_CONFIGURED == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-msi-unsigned
+          path: dist/md2pdf-*-windows-x64.msi
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign the MSI with SignPath
+        if: env.SIGNPATH_CONFIGURED == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned-msi.outputs.artifact-id }}
+          wait-for-completion: true
+          # A release signing policy may wait for a manual approval.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signpath
+      - name: Replace the MSI with the signed one
+        if: env.SIGNPATH_CONFIGURED == 'true'
+        run: |
+          $msi = Get-Item -Path dist/md2pdf-*-windows-x64.msi
+          $signed = Join-Path $env:RUNNER_TEMP "signpath/$($msi.Name)"
+          if (-not (Test-Path -LiteralPath $signed -PathType Leaf)) {
+              throw "SignPath returned no $($msi.Name)"
+          }
+          Copy-Item -LiteralPath $signed -Destination $msi.FullName -Force
+          $sig = Get-AuthenticodeSignature -LiteralPath $msi.FullName
+          Write-Host "Authenticode: $($sig.Status) - $($sig.StatusMessage)"
+          if ("$($sig.Status)" -ne 'Valid') {
+              throw "$($msi.Name): signature status $($sig.Status), Valid expected"
+          }
+          Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+
+      # --- Signing with the maintainer's own certificate --------------------
+      - name: Sign the MSI with the maintainer's certificate
+        if: env.OWN_CERTIFICATE_CONFIGURED == 'true'
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'md2pdf-codesign.pfx'
+          [System.IO.File]::WriteAllBytes($pfx, [System.Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX))
+          # signtool is not on PATH: take the newest one of the Windows SDK,
+          # whose root the SDK records in the registry.
+          $roots = @(
+              'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots',
+              'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots'
+          ) | ForEach-Object { (Get-ItemProperty -LiteralPath $_ -ErrorAction SilentlyContinue).KitsRoot10 } |
+              Where-Object { $_ }
+          $roots += Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
+          $signtool = $roots | Select-Object -Unique |
+              ForEach-Object { Get-ChildItem -Path (Join-Path $_ 'bin\*\x64\signtool.exe') -ErrorAction SilentlyContinue } |
+              Where-Object { $_.Directory.Parent.Name -as [version] } |
+              Sort-Object { [version] $_.Directory.Parent.Name } -Descending |
+              Select-Object -First 1
+          if (-not $signtool) {
+              throw "signtool.exe not found under $($roots -join ', ')"
+          }
+          Write-Host "signtool: $($signtool.FullName)"
+          $msi = (Get-Item -Path dist/md2pdf-*-windows-x64.msi).FullName
+          # The password reaches signtool's argument list only; the runner
+          # masks it should it ever be printed.
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+              /f $pfx /p $env:WINDOWS_SIGNING_PFX_PASSWORD /d "md2pdf" $msi
+          if ($LASTEXITCODE -ne 0) {
+              throw "signtool sign exited with code $LASTEXITCODE"
+          }
+      - name: Delete the decoded PFX
+        if: always()
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'md2pdf-codesign.pfx'
+          if (Test-Path -LiteralPath $pfx) {
+              Remove-Item -LiteralPath $pfx -Force
+          }
+      # The certificate is self-signed, hence untrusted on the runner: the
+      # status is UnknownError (untrusted root), which is expected. What
+      # matters is that the MSI carries an intact signature by that
+      # certificate.
+      - name: Check the signature of the maintainer's certificate
+        if: env.OWN_CERTIFICATE_CONFIGURED == 'true'
+        run: |
+          $msi = Get-Item -Path dist/md2pdf-*-windows-x64.msi
+          $sig = Get-AuthenticodeSignature -LiteralPath $msi.FullName
+          $status = "$($sig.Status)"
+          Write-Host "Authenticode: $status - $($sig.StatusMessage)"
+          if (($status -in @('NotSigned', 'HashMismatch')) -or -not $sig.SignerCertificate) {
+              throw "$($msi.Name): signature status $status"
+          }
+          $cer = 'packaging/windows/md2pdf-codesign.cer'
+          if (Test-Path -LiteralPath $cer -PathType Leaf) {
+              $expected = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+                  (Resolve-Path -LiteralPath $cer).ProviderPath).Thumbprint
+              if ($sig.SignerCertificate.Thumbprint -ne $expected) {
+                  throw "signer $($sig.SignerCertificate.Thumbprint) is not $cer ($expected)"
+              }
+              Write-Host "Signer thumbprint matches $cer ($expected)"
+          } else {
+              Write-Host "No $cer in the repository: signer thumbprint $($sig.SignerCertificate.Thumbprint) not checked"
+          }
+
+      - name: Unsigned MSI
+        if: env.SIGNPATH_CONFIGURED != 'true' && env.OWN_CERTIFICATE_CONFIGURED != 'true'
+        run: Write-Host '::notice::No signing secret is configured; the MSI is published unsigned.'
+      - name: Publish the public certificate with the packages
+        if: hashFiles('packaging/windows/md2pdf-codesign.cer') != ''
+        run: Copy-Item -LiteralPath packaging/windows/md2pdf-codesign.cer -Destination dist
+
+      # After signing, so that the published MSI is the tested one. The
+      # upgrade scenario starts from the latest release's MSI when it has
+      # one of an older version; otherwise smoke-test.ps1 rebuilds this MSI
+      # with a higher patch number.
+      - name: Smoke test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $msi = Get-Item -Path dist/md2pdf-*-windows-x64.msi
+          $current = [version] ([regex]::Match($msi.Name, '^md2pdf-(\d+\.\d+\.\d+)-windows-x64\.msi$').Groups[1].Value)
+          $previousDir = Join-Path $env:RUNNER_TEMP 'previous-release'
+          New-Item -ItemType Directory -Path $previousDir -Force | Out-Null
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern 'md2pdf-*-windows-x64.msi' --dir $previousDir
+          $previous = @(Get-ChildItem -LiteralPath $previousDir -File -Filter 'md2pdf-*-windows-x64.msi' |
+              Where-Object {
+                  $m = [regex]::Match($_.Name, '^md2pdf-(\d+\.\d+\.\d+)-windows-x64\.msi$')
+                  $m.Success -and ([version] $m.Groups[1].Value) -lt $current
+              })
+          $extra = @()
+          if ($previous.Count -eq 1) {
+              Write-Host "Upgrade tested from $($previous[0].Name)"
+              $extra = @('-PreviousMsi', $previous[0].FullName)
+          } else {
+              Write-Host 'No older MSI in the latest release: upgrade tested from a rebuild'
+          }
+          pwsh packaging/windows/smoke-test.ps1 -Dist dist @extra
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-packages
+          path: |
+            dist/md2pdf-*-windows-x64.zip
+            dist/md2pdf-*-windows-x64.msi
+            dist/md2pdf-codesign.cer
+          if-no-files-found: error
+          retention-days: 7
+
   release:
+    needs: windows
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # gh workflow run repo.yml
+      actions: write
+    # A job's `if:` cannot read secrets: whether the winget job has a token
+    # is passed on as an output.
+    outputs:
+      winget-configured: ${{ secrets.WINGET_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,10 +236,15 @@ jobs:
       - run: uv build
       - uses: ./.github/actions/setup-nfpm
       - run: packaging/build-packages.sh dist
+      - name: Windows packages
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-packages
+          path: dist
       - name: Single file and checksums
         run: |
           install -m 0755 src/md2pdf/cli.py dist/md2pdf
-          cd dist && sha256sum md2pdf *.whl *.tar.gz *.deb *.rpm > SHA256SUMS && cat SHA256SUMS
+          cd dist && sha256sum md2pdf *.whl *.tar.gz *.deb *.rpm *.zip *.msi > SHA256SUMS && cat SHA256SUMS
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="${GITHUB_REF_NAME#v}" '/^## \[/{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md
@@ -45,3 +257,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run repo.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+  # Submits the new version's manifest to microsoft/winget-pkgs. Runs only
+  # when the maintainer's classic PAT (public_repo scope) is in WINGET_TOKEN;
+  # a failure here (e.g. a pull request already open) does not fail the
+  # release, which is already published. `wingetcreate update` needs the
+  # package to exist in winget-pkgs already: the first submission is manual.
+  winget:
+    needs: release
+    if: needs.release.outputs.winget-configured == 'true'
+    runs-on: windows-latest
+    continue-on-error: true
+    # Nothing from the job token: the submission uses the maintainer's PAT.
+    permissions: {}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Update rcoscali.md2pdf in WinGet
+        env:
+          # wingetcreate reads its token from this variable; --token could
+          # end up in the log.
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/md2pdf-$version-windows-x64.msi"
+          $exe = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          Invoke-WebRequest -Uri https://aka.ms/wingetcreate/latest -OutFile $exe
+          & $exe update rcoscali.md2pdf --version $version --urls $url --submit --no-open
+          if ($LASTEXITCODE -ne 0) {
+              throw "wingetcreate update exited with code $LASTEXITCODE"
+          }

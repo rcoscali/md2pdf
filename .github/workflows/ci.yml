@@ -62,6 +62,40 @@ jobs:
           key: weasyprint-${{ hashFiles('src/md2pdf/cli.py') }}-${{ runner.os }}-py3.12
       - run: uv run --extra test pytest -v
 
+  # The self-contained Windows package: zip and MSI, built from the pins of
+  # components.json, then installed, used and uninstalled by the smoke test
+  # (zip, per-user and per-machine MSI, upgrade). Hosted runners run as
+  # administrator, which the per-machine scenario needs.
+  windows-package:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # build.ps1 keeps its downloads in <OutDir>\downloads and reuses a file
+      # only when its SHA-256 matches the pin, so a stale or tampered cache
+      # costs a download, never a wrong component. The key changes with the
+      # pins only.
+      - uses: actions/cache@v4
+        with:
+          path: dist/downloads
+          key: windows-components-${{ hashFiles('packaging/windows/components.json') }}
+      - name: Build the zip and the MSI
+        run: pwsh packaging/windows/build.ps1 -OutDir dist
+      - name: Smoke test
+        run: pwsh packaging/windows/smoke-test.ps1 -Dist dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-packages
+          path: |
+            dist/md2pdf-*-windows-x64.zip
+            dist/md2pdf-*-windows-x64.msi
+          if-no-files-found: error
+          retention-days: 7
+
   packages:
     runs-on: ubuntu-latest
     steps:
