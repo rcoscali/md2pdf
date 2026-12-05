@@ -394,7 +394,7 @@ function Get-Wix {
     if ($LASTEXITCODE -ne 0) {
         $cached = ''
     }
-    if ($cached -notmatch "(?m)^\s*$([regex]::Escape($WixUiExtension -replace '/', ' '))\s*$") {
+    if ($cached -notmatch "(?m)^\s*$([regex]::Escape(($WixUiExtension -replace '/', ' ')))\s*$") {
         & $wix extension add --global $WixUiExtension | Out-Host
         if ($LASTEXITCODE -ne 0) {
             throw "wix extension add $WixUiExtension exited with code $LASTEXITCODE"
