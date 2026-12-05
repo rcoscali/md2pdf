@@ -19,7 +19,9 @@ uses [Semantic Versioning](https://semver.org/).
   elsewhere. The MSI installs for the current user in
   `%LOCALAPPDATA%\Programs\md2pdf`, or for all users (`ALLUSERS=1`) in
   `%ProgramFiles%\md2pdf`, adds only that directory to the `PATH`, upgrades
-  in place and installs silently with `msiexec /i ... /qn`. The release
+  in place and installs silently with `msiexec /i ... /qn`. It does not use
+  the Restart Manager: installing or removing it closes no program, and a
+  file still in use is removed at the next restart. The release
   signs the MSI when a signing secret is configured (SignPath Foundation, or
   a self-signed certificate of the maintainer, whose public part is then
   published as `md2pdf-codesign.cer`); until then it is unsigned. A job of
