@@ -198,15 +198,42 @@ def bundle_dir() -> str | None:
     return os.path.abspath(explicit) if explicit else None
 
 
+def _bundle_exe(name: str) -> str:
+    """File name of a program of the bundle."""
+    return name + ".exe" if WINDOWS else name
+
+
 def use_bundle_tools() -> None:
-    """Put the pandoc and graphviz of the bundle first on the PATH."""
+    """Put the pandoc and graphviz of the bundle first on the PATH.
+
+    pandoc itself finds programs there; md2pdf runs those of the bundle by
+    their full path (bundle_tool), as Windows looks in the current directory
+    before the PATH.
+    """
     bundle = bundle_dir()
     if bundle is None:
         return
     if not os.path.isdir(bundle):
         sys.exit(f"Error: MD2PDF_BUNDLE is set to {bundle}, which is not a directory.")
+    if not os.path.isfile(os.path.join(bundle, "pandoc", _bundle_exe("pandoc"))):
+        sys.exit(f"Error: the md2pdf installation in {bundle} is damaged "
+                 f"({_bundle_exe('pandoc')} is missing); reinstall md2pdf.")
     tools = [os.path.join(bundle, "pandoc"), os.path.join(bundle, "graphviz", "bin")]
-    os.environ["PATH"] = os.pathsep.join(tools + [os.environ.get("PATH", "")])
+    # An empty entry would mean the current directory.
+    current = os.environ.get("PATH")
+    os.environ["PATH"] = os.pathsep.join(tools + ([current] if current else []))
+
+
+def bundle_tool(name: str) -> str:
+    """Full path of the bundle's pandoc or graphviz program *name*, else *name*."""
+    bundle = bundle_dir()
+    if bundle is None:
+        return name
+    for directory in (os.path.join(bundle, "pandoc"), os.path.join(bundle, "graphviz", "bin")):
+        path = os.path.join(directory, _bundle_exe(name))
+        if os.path.isfile(path):
+            return path
+    return name
 
 
 def bundled_weasyprint() -> str | None:
@@ -214,7 +241,7 @@ def bundled_weasyprint() -> str | None:
     bundle = bundle_dir()
     if bundle is None:
         return None
-    return os.path.join(bundle, "weasyprint", "weasyprint.exe" if WINDOWS else "weasyprint")
+    return os.path.join(bundle, "weasyprint", _bundle_exe("weasyprint"))
 
 
 def bundle_font_css() -> str:
@@ -946,7 +973,7 @@ def parse_tree_to_dot(text: str) -> str:
 
 
 def dot_available():
-    return shutil.which("dot") is not None
+    return shutil.which(bundle_tool("dot")) is not None
 
 
 # A4 with `@page { margin: 2cm }` leaves 170 x 257 mm; WeasyPrint shows one
@@ -993,7 +1020,7 @@ def render_dot_png(dot_source: str, dpi: int = 150, engine: str = "dot") -> byte
     """Render a DOT diagram to PNG bytes with the given layout engine."""
     try:
         result = subprocess.run(
-            ["dot", f"-K{engine}", f"-Gdpi={dpi}", "-Tpng"],
+            [bundle_tool("dot"), f"-K{engine}", f"-Gdpi={dpi}", "-Tpng"],
             input=dot_source.encode(),
             capture_output=True,
             timeout=30,
@@ -1022,11 +1049,12 @@ def render_dot_to_png_datauri(dot_source: str, dpi: int = 150, engine: str = "do
 
 def unflatten_source(dot_source: str) -> str | None:
     """Stagger wide fan-outs with graphviz `unflatten`; None if unavailable."""
-    if shutil.which("unflatten") is None:
+    unflatten = bundle_tool("unflatten")
+    if shutil.which(unflatten) is None:
         return None
     try:
         result = subprocess.run(
-            ["unflatten", "-l", "3", "-f", "-c", "4"],
+            [unflatten, "-l", "3", "-f", "-c", "4"],
             input=dot_source.encode(), capture_output=True, timeout=30,
         )
     except Exception:
@@ -2708,7 +2736,7 @@ _pandoc_version: list = []  # [version tuple or None], read once per process
 
 def _read_pandoc_version() -> tuple | None:
     try:
-        proc = subprocess.run(["pandoc", "--version"], capture_output=True,
+        proc = subprocess.run([bundle_tool("pandoc"), "--version"], capture_output=True,
                               text=True, timeout=HIGHLIGHT_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -2768,7 +2796,7 @@ def highlight_css(style: str) -> str:
     """
     try:
         result = subprocess.run(
-            ["pandoc", f"--print-highlight-style={style}"],
+            [bundle_tool("pandoc"), f"--print-highlight-style={style}"],
             capture_output=True, text=True, timeout=HIGHLIGHT_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -3326,7 +3354,7 @@ def math_ast_path(md_path: str, md_dir: str, engine: str) -> str | None:
         print(f"Warning: math formulas not rendered: {reason}", file=sys.stderr)
 
     try:
-        result = subprocess.run(["pandoc", md_path, "-t", "json"], capture_output=True,
+        result = subprocess.run([bundle_tool("pandoc"), md_path, "-t", "json"], capture_output=True,
                                 text=True, cwd=md_dir, timeout=MATH_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return give_up(str(exc))
@@ -3464,7 +3492,7 @@ def extract_title(md_text: str, fallback: str) -> str:
 
 
 def pandoc_available() -> bool:
-    return shutil.which("pandoc") is not None
+    return shutil.which(bundle_tool("pandoc")) is not None
 
 
 def pdf_engine_available(engine: str) -> bool:
@@ -3506,9 +3534,13 @@ def pinned_weasyprint() -> str:
     if bundled is not None:
         found = weasyprint_version(bundled)
         if found != WEASYPRINT_VERSION:
+            name = os.path.basename(bundled)
+            problem = (f"{name} is missing" if not os.path.isfile(bundled) else
+                       f"{name} reports no version, {WEASYPRINT_VERSION} expected"
+                       if found is None else
+                       f"{name} reports version {found} instead of {WEASYPRINT_VERSION}")
             sys.exit(f"Error: the md2pdf installation in {bundle_dir()} is damaged "
-                     f"(weasyprint {found} instead of {WEASYPRINT_VERSION}); "
-                     "reinstall md2pdf.")
+                     f"({problem}); reinstall md2pdf.")
         return bundled
     venv = weasyprint_venv_dir()
     exe = _venv_script(venv, "weasyprint")
@@ -3593,7 +3625,7 @@ def convert(
                  f"Settings: dpi {dpi}, trees {tree}, ASCII art {ascii_art}, "
                  f"math {math_engine}, "
                  + (f"highlighting {highlight_style}" if use_highlight else "no highlighting")
-                 + f", graphviz {shutil.which('dot') or 'not found'}"
+                 + f", graphviz {shutil.which(bundle_tool('dot')) or 'not found'}"
                  + ("" if use_dot else " (off)")
                  + ("" if use_mermaid else ", mermaid off")
                  + ("" if use_plantuml else ", plantuml off")
@@ -3716,7 +3748,7 @@ def convert(
         if "$" in preprocessed:
             ast_path = math_ast_path(md_tmp_path, md_dir, math_engine)
         cmd = [
-            "pandoc", ast_path or md_tmp_path,
+            bundle_tool("pandoc"), ast_path or md_tmp_path,
             *(["-f", "json"] if ast_path else []),
             "-o", output_path,
             "--standalone",
@@ -4214,12 +4246,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main():
     global VERBOSE
-    use_bundle_tools()
     # A console in a legacy code page cannot print the arrows and box-drawing
     # characters of the messages: never fail on a message.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure") and (stream.encoding or "").lower() not in ("utf-8", "utf8"):
             stream.reconfigure(errors="backslashreplace")
+    use_bundle_tools()
     parser = build_parser()
     args = parser.parse_args()
     VERBOSE = args.verbose

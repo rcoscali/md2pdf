@@ -200,7 +200,8 @@ New-CleanDirectory $WorkDir
 New-CleanDirectory $StageDir
 New-Item -ItemType Directory -Path $Bundle | Out-Null
 
-# Launcher, md2pdf itself (byte-for-byte copy of cli.py) and its documents.
+# Launcher, md2pdf itself (a copy of the checked-out cli.py, verified by hash)
+# and its documents.
 Copy-File (Join-Path $PSScriptRoot 'md2pdf.cmd') (Join-Path $Bundle 'md2pdf.cmd')
 Copy-File $CliPath (Join-Path $Bundle 'md2pdf.py')
 if ((Get-Sha256 $CliPath) -ne (Get-Sha256 (Join-Path $Bundle 'md2pdf.py'))) {
@@ -319,7 +320,8 @@ if ($WeasyOutput -notmatch "(^|\s)$([regex]::Escape($WeasyPrintVersion))(\s|$)")
 
 Step 'Checking the embedded Python'
 # No double quotes in the code: their escaping differs between PowerShell versions.
-& $PythonExe -c 'import fontTools.ttLib, PIL.Image; print(fontTools.version, PIL.__version__)'
+# -B: the imports must not leave __pycache__ directories in the stage.
+& $PythonExe -B -c 'import fontTools.ttLib, PIL.Image; print(fontTools.version, PIL.__version__)'
 if ($LASTEXITCODE -ne 0) {
     throw "The embedded Python cannot import fontTools and PIL (exit code $LASTEXITCODE)"
 }

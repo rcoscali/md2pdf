@@ -23,7 +23,7 @@ as it is, every entry under `md2pdf/`; the MSI installs it as it is.
 ```text
 md2pdf\
   md2pdf.cmd         launcher
-  md2pdf.py          src\md2pdf\cli.py, byte for byte
+  md2pdf.py          a copy of the checked-out src\md2pdf\cli.py, which build.ps1 verifies by hash
   README.md  CHANGELOG.md  LICENSE
   VERSIONS.txt       name, version and download address of md2pdf and of each component
   python\            python.org embeddable distribution; fontTools and Pillow unpacked in Lib\site-packages
@@ -38,21 +38,44 @@ The embeddable Python ignores `PYTHONPATH` and reads only its `python312._pth`
 file, so `build.ps1` inserts the line `Lib\site-packages` after the `.` line of
 that file; this is how `fontTools` and `PIL` are found.
 
+The text files of the package (`md2pdf.py`, `README.md`, `CHANGELOG.md`,
+`LICENSE`, the licence texts) are copied from the checkout as they are. For
+them to equal the repository's files, build from a checkout made with
+`core.autocrlf=false`: Git for Windows defaults to `true`, which checks them
+out with CRLF line endings. Both CI jobs that build the package run
+`git config --global core.autocrlf false` before their checkout. Locally,
+clone with `git clone -c core.autocrlf=false https://github.com/rcoscali/md2pdf.git`.
+
+The fonts of the package reach the body text and the code blocks through
+`@font-face`. Text inside Graphviz diagrams and trees is not: `dot.exe` draws
+it into a PNG with whatever font it resolves on the workstation (trees ask
+for `DejaVu Sans`, which Windows does not have). Which font that is has not
+been verified yet; it is an open point.
+
 ## How the launcher works
 
-`md2pdf.cmd` runs `python\python.exe -B md2pdf.py` with all its arguments and
-returns its exit code. Before that it:
+`md2pdf.cmd` runs `python\python.exe -B -X utf8 md2pdf.py` with all its
+arguments and returns its exit code. Before that it:
 
 - sets `MD2PDF_BUNDLE` to its own directory, without the trailing backslash.
-  When this variable is set, `md2pdf.py` takes the package's own tools: it puts
-  `pandoc` and `graphviz\bin` first on the `PATH` of its process, runs
-  `weasyprint\weasyprint.exe` instead of building a WeasyPrint virtual
-  environment, and declares the fonts of `fonts\` with `@font-face` rules. If
-  `MD2PDF_BUNDLE` names something that is not a directory, md2pdf stops with
-  an error. Setting the variable by hand on any other layout of the same
-  names has the same effect;
-- sets `PYTHONUTF8=1`, and empties `PYTHONHOME` and `PYTHONPATH`, so that the
-  embedded Python never uses the settings of another Python;
+  When this variable is set, `md2pdf.py` takes the package's own tools: it
+  runs `pandoc\pandoc.exe`, and `graphviz\bin\dot.exe` and `unflatten.exe`
+  when present, by their full paths (Windows looks for a program in the
+  current directory before the `PATH`, so a `pandoc.exe` in the folder being
+  converted would otherwise win); it also puts `pandoc` and `graphviz\bin`
+  first on the `PATH` of its process, for the programs pandoc starts itself;
+  it runs `weasyprint\weasyprint.exe` instead of building a WeasyPrint
+  virtual environment, and declares the fonts of `fonts\` with `@font-face`
+  rules. If `MD2PDF_BUNDLE` names something that is not a directory, or if
+  `pandoc\pandoc.exe` or `weasyprint\weasyprint.exe` is missing, or the
+  latter does not report version `WEASYPRINT_VERSION`, md2pdf stops with an
+  error saying the installation is damaged. Without `graphviz\bin\dot.exe`
+  it uses a `dot` found on the `PATH`, as it does without a package. Setting
+  the variable by hand on any other layout of the same names has the same
+  effect;
+- sets `PYTHONUTF8=1`, passes `-X utf8` to Python, and empties `PYTHONHOME`
+  and `PYTHONPATH`, so that the embedded Python runs in UTF-8 mode and never
+  uses the settings of another Python;
 - runs with `-B`, so that Python writes no `__pycache__` into the package
   directory: an MSI uninstallation would leave those files behind.
 
@@ -148,7 +171,8 @@ stops with a non-zero exit code at the first failure. It leaves:
 
 Before it zips, the script checks that the embedded `weasyprint.exe` reports
 the version `WEASYPRINT_VERSION` and that the embedded Python imports
-`fontTools` and `PIL`. After building the MSI it validates it with the
+`fontTools` and `PIL` (with `-B`, so that the check leaves no `__pycache__`
+in the package). After building the MSI it validates it with the
 standard ICE rules (`wix msi validate`).
 
 To test what was built:
@@ -188,8 +212,11 @@ to check `$LASTEXITCODE`. The scenarios:
    `md2pdf.cmd`, and `python`, `pandoc`, `dot` and `weasyprint` are not found.
 
 A conversion counts as good when the exit code is 0, the PDF starts with
-`%PDF`, it embeds DejaVu Sans, and the verbose output shows that md2pdf used
-the package's `dot.exe` and bundle directory.
+`%PDF`, it embeds DejaVu Sans (DejaVu Sans Mono alone does not count), and
+the verbose output shows that md2pdf used the package's `dot.exe` and bundle
+directory, that the DOT diagram of the sample document came back from `dot`
+as a picture (`Diagram laid out with dot`), and no `dot rendering failed` or
+`dot execution error` warning.
 
 In CI, `windows-package` in `.github/workflows/ci.yml` runs `build.ps1` then
 `smoke-test.ps1` on `windows-latest`, which runs as administrator, and keeps

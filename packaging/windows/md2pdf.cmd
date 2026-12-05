@@ -11,7 +11,8 @@ set "PYTHONHOME="
 set "PYTHONPATH="
 rem -B: no __pycache__ written into the package directory, which an MSI
 rem uninstallation would leave behind (and which may not be writable).
-"%MD2PDF_BUNDLE%\python\python.exe" -B "%MD2PDF_BUNDLE%\md2pdf.py" %*
+rem -X utf8, like PYTHONUTF8=1: UTF-8 mode whatever the code page.
+"%MD2PDF_BUNDLE%\python\python.exe" -B -X utf8 "%MD2PDF_BUNDLE%\md2pdf.py" %*
 exit /b %ERRORLEVEL%
 
 rem The directory of this file is read in a subroutine: in the main body, cmd.exe

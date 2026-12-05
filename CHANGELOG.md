@@ -29,7 +29,11 @@ uses [Semantic Versioning](https://semver.org/).
   `packaging/windows/README.md` the build; `RELEASE.md` the setup of WinGet
   and of signing.
 - With the environment variable `MD2PDF_BUNDLE` set to a package directory,
-  md2pdf uses the pandoc, Graphviz, WeasyPrint and DejaVu fonts of that
+  md2pdf runs the pandoc and Graphviz of that directory by their full paths,
+  so that a `pandoc.exe` or `dot.exe` in the folder being converted does not
+  replace them, converts with its WeasyPrint, stops and asks for a
+  reinstallation when its pandoc or WeasyPrint is missing, and uses the
+  DejaVu fonts of that
   directory instead of those of the workstation. The Windows launcher
   `md2pdf.cmd` sets it.
 

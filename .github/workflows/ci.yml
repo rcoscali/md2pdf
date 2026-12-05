@@ -72,6 +72,11 @@ jobs:
       run:
         shell: pwsh
     steps:
+      # Git for Windows checks text files out with CRLF line endings
+      # (core.autocrlf=true on the hosted runners): the package must carry
+      # the files as committed (md2pdf.py, README.md, LICENSE, licence texts).
+      - name: Check out text files as committed
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

@@ -34,6 +34,11 @@ jobs:
       SIGNPATH_CONFIGURED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
       OWN_CERTIFICATE_CONFIGURED: ${{ secrets.SIGNPATH_API_TOKEN == '' && secrets.WINDOWS_SIGNING_PFX != '' }}
     steps:
+      # Git for Windows checks text files out with CRLF line endings
+      # (core.autocrlf=true on the hosted runners): the package must carry
+      # the files as committed (md2pdf.py, README.md, LICENSE, licence texts).
+      - name: Check out text files as committed
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -165,8 +170,10 @@ jobs:
       - name: Unsigned MSI
         if: env.SIGNPATH_CONFIGURED != 'true' && env.OWN_CERTIFICATE_CONFIGURED != 'true'
         run: Write-Host '::notice::No signing secret is configured; the MSI is published unsigned.'
+      # The maintainer's certificate is published only when SignPath is not
+      # the signer: with SignPath, the MSI is not signed by it.
       - name: Publish the public certificate with the packages
-        if: hashFiles('packaging/windows/md2pdf-codesign.cer') != ''
+        if: env.SIGNPATH_CONFIGURED != 'true' && hashFiles('packaging/windows/md2pdf-codesign.cer') != ''
         run: Copy-Item -LiteralPath packaging/windows/md2pdf-codesign.cer -Destination dist
 
       # After signing, so that the published MSI is the tested one. The
@@ -177,6 +184,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # gh release download fails when there is no release yet: the
+          # script goes on and the upgrade is tested from a rebuild.
+          $PSNativeCommandUseErrorActionPreference = $false
           $msi = Get-Item -Path dist/md2pdf-*-windows-x64.msi
           $current = [version] ([regex]::Match($msi.Name, '^md2pdf-(\d+\.\d+\.\d+)-windows-x64\.msi$').Groups[1].Value)
           $previousDir = Join-Path $env:RUNNER_TEMP 'previous-release'
@@ -263,6 +273,8 @@ jobs:
   # a failure here (e.g. a pull request already open) does not fail the
   # release, which is already published. `wingetcreate update` needs the
   # package to exist in winget-pkgs already: the first submission is manual.
+  # wingetcreate runs with that PAT, so it is a pinned release whose SHA-256
+  # is checked before it runs (see RELEASE.md to move to a newer one).
   winget:
     needs: release
     if: needs.release.outputs.winget-configured == 'true'
@@ -283,7 +295,14 @@ jobs:
           $version = $env:GITHUB_REF_NAME -replace '^v', ''
           $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/md2pdf-$version-windows-x64.msi"
           $exe = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
-          Invoke-WebRequest -Uri https://aka.ms/wingetcreate/latest -OutFile $exe
+          $wingetcreateUrl = 'https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe'
+          $wingetcreateSha256 = '63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413'
+          Invoke-WebRequest -Uri $wingetcreateUrl -OutFile $exe
+          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $wingetcreateSha256) {
+              Remove-Item -LiteralPath $exe -Force
+              throw "wingetcreate.exe: SHA-256 $actual, $wingetcreateSha256 expected"
+          }
           & $exe update rcoscali.md2pdf --version $version --urls $url --submit --no-open
           if ($LASTEXITCODE -ne 0) {
               throw "wingetcreate update exited with code $LASTEXITCODE"
