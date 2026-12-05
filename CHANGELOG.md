@@ -6,6 +6,32 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Windows packages, built and published by the release workflow on every
+  release: `md2pdf-X.Y.Z-windows-x64.zip` and an MSI,
+  `md2pdf-X.Y.Z-windows-x64.msi`, listed in `SHA256SUMS`. They hold their own
+  Python, WeasyPrint 67.0, pandoc, Graphviz and the DejaVu fonts, so that a
+  Windows x64 workstation needs nothing else, and no network access, to
+  convert a document with diagrams; Node.js, Java and LaTeX stay optional, as
+  elsewhere. The MSI installs for the current user in
+  `%LOCALAPPDATA%\Programs\md2pdf`, or for all users (`ALLUSERS=1`) in
+  `%ProgramFiles%\md2pdf`, adds only that directory to the `PATH`, upgrades
+  in place and installs silently with `msiexec /i ... /qn`. The release
+  signs the MSI when a signing secret is configured (SignPath Foundation, or
+  a self-signed certificate of the maintainer, whose public part is then
+  published as `md2pdf-codesign.cer`); until then it is unsigned. A job of
+  `ci.yml` builds the packages and installs, uses and uninstalls them on
+  every change, and after a release the `winget` job submits the new version
+  to `microsoft/winget-pkgs` as `rcoscali.md2pdf` when the package exists
+  there. The README describes installation and verification;
+  `packaging/windows/README.md` the build; `RELEASE.md` the setup of WinGet
+  and of signing.
+- With the environment variable `MD2PDF_BUNDLE` set to a package directory,
+  md2pdf uses the pandoc, Graphviz, WeasyPrint and DejaVu fonts of that
+  directory instead of those of the workstation. The Windows launcher
+  `md2pdf.cmd` sets it.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

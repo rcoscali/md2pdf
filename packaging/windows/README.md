@@ -1,0 +1,259 @@
+# The Windows package of md2pdf
+
+This directory holds what builds the self-contained Windows x64 package of
+md2pdf: a zip and an MSI with the same content. For installing and using the
+package, see the [Windows section of the main README](../../README.md#windows).
+This file is for whoever builds, changes or releases it. The procedure that
+publishes it is in [RELEASE.md](../../RELEASE.md).
+
+| File | Role |
+|---|---|
+| `build.ps1` | Downloads the pinned components, assembles the package tree, writes the zip and the MSI |
+| `smoke-test.ps1` | Installs and uses the zip and the MSI, as a user would, and uninstalls them |
+| `components.json` | The pins: version, URL, SHA-256 and licence of each embedded component |
+| `md2pdf.cmd` | The launcher, the only program on the `PATH` |
+| `md2pdf.wxs` | The WiX source of the MSI |
+| `licenses\` | The licence texts committed to the repository and shipped in the package |
+
+## The package tree
+
+`build.ps1` assembles this tree in `<OutDir>\stage\md2pdf`. The zip holds it
+as it is, every entry under `md2pdf/`; the MSI installs it as it is.
+
+```text
+md2pdf\
+  md2pdf.cmd         launcher
+  md2pdf.py          src\md2pdf\cli.py, byte for byte
+  README.md  CHANGELOG.md  LICENSE
+  VERSIONS.txt       name, version and download address of md2pdf and of each component
+  python\            python.org embeddable distribution; fontTools and Pillow unpacked in Lib\site-packages
+  weasyprint\        weasyprint.exe
+  pandoc\            pandoc.exe
+  graphviz\          bin\ (dot.exe, its DLLs and plugin configuration) and share\
+  fonts\             the eight DejaVu Sans and DejaVu Sans Mono faces
+  licenses\          packaging\windows\licenses\*.txt, and one <component>.txt per component
+```
+
+The embeddable Python ignores `PYTHONPATH` and reads only its `python312._pth`
+file, so `build.ps1` inserts the line `Lib\site-packages` after the `.` line of
+that file; this is how `fontTools` and `PIL` are found.
+
+## How the launcher works
+
+`md2pdf.cmd` runs `python\python.exe -B md2pdf.py` with all its arguments and
+returns its exit code. Before that it:
+
+- sets `MD2PDF_BUNDLE` to its own directory, without the trailing backslash.
+  When this variable is set, `md2pdf.py` takes the package's own tools: it puts
+  `pandoc` and `graphviz\bin` first on the `PATH` of its process, runs
+  `weasyprint\weasyprint.exe` instead of building a WeasyPrint virtual
+  environment, and declares the fonts of `fonts\` with `@font-face` rules. If
+  `MD2PDF_BUNDLE` names something that is not a directory, md2pdf stops with
+  an error. Setting the variable by hand on any other layout of the same
+  names has the same effect;
+- sets `PYTHONUTF8=1`, and empties `PYTHONHOME` and `PYTHONPATH`, so that the
+  embedded Python never uses the settings of another Python;
+- runs with `-B`, so that Python writes no `__pycache__` into the package
+  directory: an MSI uninstallation would leave those files behind.
+
+All of this happens inside `setlocal`: nothing leaks into the caller's
+environment.
+
+The directory of the launcher is read in a subroutine (`call :set_bundle`).
+When cmd.exe runs a launcher invoked quoted through the `PATH`
+(`"md2pdf" file.md`), `%~dp0` is wrong in the body of the file; evaluated in a
+subroutine it is right. The file keeps its CRLF line endings, because
+cmd.exe can miss labels in a file that has only LF.
+
+An unquoted argument containing `&` is split by cmd.exe before the launcher
+sees it. This cannot be fixed in a `.cmd` file; the user must quote such
+arguments.
+
+## components.json and the bump of a component
+
+`components.json` pins each embedded component: `python`, `weasyprint`,
+`pandoc`, `graphviz`, `dejavu-fonts`, `fonttools` and `pillow`. Each entry has
+`version`, `url` (exact, never "latest"; it must contain the version),
+`sha256` of the file at that URL, `license` (SPDX expression) and
+`license_files`, the paths of its licence files inside the downloaded archive.
+Graphviz's archive holds no licence, so its entry has `license_url` and
+`license_sha256` instead, pointing at the `LICENSE` file at the tag of the
+release.
+
+`build.ps1` downloads each file into the cache directory
+(`<OutDir>\downloads`, or `-CacheDir`) and refuses it unless its SHA-256
+equals the pin. A cached file is reused only if its checksum still matches.
+
+To bump a component:
+
+1. Choose the new version and find the exact download address of the same
+   file as the current one (same archive, same platform).
+2. Download it and compute its SHA-256, for instance in PowerShell
+   `(Get-FileHash .\the-file -Algorithm SHA256).Hash.ToLower()`. Where the
+   publisher gives a checksum, compare it.
+3. In `components.json`, change `version`, `url` and `sha256`. If the
+   archive's layout changed, correct `license_files`; for Graphviz, change
+   `license_url` and `license_sha256`.
+4. Check what depends on the component:
+   - `weasyprint`: its `version` must equal `WEASYPRINT_VERSION` in
+     `src/md2pdf/cli.py`, or `build.ps1` stops. Change both, and the main
+     README wherever it names the pinned version.
+   - `python`: the Pillow wheel must be for the same Python, that is its
+     file name must contain `-cp312-cp312-win_amd64.whl` for Python 3.12 (or
+     the digits of the new minor version); a change of minor version changes
+     the name of the `._pth` file, which the script derives from the pin.
+     Only Python releases that have a Windows embeddable distribution can be
+     used: some security releases are source-only.
+   - `graphviz` and `weasyprint`: both carry libraries of other projects, and
+     `licenses\THIRD-PARTY.txt` lists them for the pinned archives. Redo that
+     list for the new archive: new or removed libraries, versions, licences,
+     and add the standard licence texts it now names to `licenses\`.
+5. Run `build.ps1` and `smoke-test.ps1` (see below), or push the change and
+   read the `windows-package` job. `tests/test_windows_packaging.py` checks
+   the pins and that the licence texts named in `THIRD-PARTY.txt` exist.
+6. Update the table "What the package contains" in the main README with the
+   new version. `tests/test_windows_packaging.py` fails if the Python,
+   WeasyPrint, pandoc or Graphviz version of `components.json` is not in the
+   README; check the other three by hand.
+
+The CI cache of the downloads is keyed on the hash of `components.json`, so a
+change of pins starts a fresh cache.
+
+## Building and testing on Windows
+
+Prerequisites: Windows x64, PowerShell 7 (`pwsh`), network access for the
+downloads. For the MSI, also the .NET SDK, with which `build.ps1` installs
+WiX 5.0.2 as a global tool
+(`dotnet tool install --global wix --version 5.0.2`) and adds its UI
+extension, `WixToolset.UI.wixext/5.0.2`, to the global WiX cache. If another
+version of `wix` is already on the `PATH`, the script stops and says so;
+`dotnet tool update --global wix --version 5.0.2` fixes it.
+
+From the root of the repository:
+
+```powershell
+pwsh packaging/windows/build.ps1 -OutDir dist
+```
+
+`-OutDir` (default `dist`) receives the work; `-CacheDir` (default
+`<OutDir>\downloads`) holds the downloads; `-SkipMsi` builds the zip only,
+without WiX or the .NET SDK. The script prints a `==>` line for each step and
+stops with a non-zero exit code at the first failure. It leaves:
+
+- `dist\md2pdf-X.Y.Z-windows-x64.zip` and `dist\md2pdf-X.Y.Z-windows-x64.msi`,
+  X.Y.Z being `__version__` of `src\md2pdf\cli.py`;
+- `dist\stage\md2pdf`, the package tree;
+- `dist\msi`, the intermediate files of the MSI, including `License.rtf`,
+  the `LICENSE` converted for the installer's licence dialog;
+- `dist\downloads`, the cache.
+
+Before it zips, the script checks that the embedded `weasyprint.exe` reports
+the version `WEASYPRINT_VERSION` and that the embedded Python imports
+`fontTools` and `PIL`. After building the MSI it validates it with the
+standard ICE rules (`wix msi validate`).
+
+To test what was built:
+
+```powershell
+pwsh packaging/windows/smoke-test.ps1 -Dist dist
+```
+
+Run it in a PowerShell started as administrator: one scenario installs for
+all users. It needs the `stage` and `msi` directories that `build.ps1` left
+in `-Dist`. `-PreviousMsi <file>` is an MSI of an older version to upgrade
+from; without it, the script rebuilds the MSI with the patch number
+incremented, which needs WiX, and upgrades to that. It prints one `ok` or
+`FAILED` line per check and exits with 0 only if every check passes. Every
+md2pdf run in it is a `cmd.exe` child process with a `PATH` reduced to
+Windows' own directories plus the package directory, no `PYTHONHOME` or
+`PYTHONPATH`, started from another directory, with the launcher quoted
+(`"md2pdf" ...`) so that it is found through the `PATH`. The scenarios:
+
+1. The zip, unpacked in a directory whose name has spaces and an accent:
+   converts a sample document, converts a file whose name contains a space
+   and `&`, and reports a missing input file with a non-zero exit code.
+2. The MSI installed for the current user: one per-user product, files under
+   `%LOCALAPPDATA%\Programs\md2pdf` and nowhere under `%ProgramFiles%`, the
+   directory once in the user `PATH` and not in the system `PATH`, a
+   successful conversion; then uninstalled: no product, no directory, no
+   `PATH` entry left.
+3. The same for all users (`ALLUSERS=1`): `%ProgramFiles%\md2pdf` and the
+   system `PATH`.
+4. The upgrade from an older MSI: one product at the new version, one
+   uninstall entry, one `PATH` entry, a working md2pdf; then the older MSI is
+   refused.
+5. The `PATH` entry exposes md2pdf only: the only program in the directory is
+   `md2pdf.cmd`, and `python`, `pandoc`, `dot` and `weasyprint` are not found.
+
+A conversion counts as good when the exit code is 0, the PDF starts with
+`%PDF`, it embeds DejaVu Sans, and the verbose output shows that md2pdf used
+the package's `dot.exe` and bundle directory.
+
+In CI, `windows-package` in `.github/workflows/ci.yml` runs `build.ps1` then
+`smoke-test.ps1` on `windows-latest`, which runs as administrator, and keeps
+the zip and the MSI for 7 days as the artifact `windows-packages`. The release
+workflow's `windows` job does the same, with signing between the build and
+the smoke test (see [RELEASE.md](../../RELEASE.md)).
+
+## The MSI source
+
+`md2pdf.wxs` is built with WiX 5.0.2 (the version is the `$WixVersion` of
+`build.ps1`, which `smoke-test.ps1` reads; change it there only).
+
+- Scope. The package is dual-scope ("single package authoring"): by default,
+  and with `msiexec /i ... /qn`, it installs for the current user in
+  `%LOCALAPPDATA%\Programs\md2pdf`, without administrator rights, and appends
+  that directory to the user's `PATH`. With `ALLUSERS=1`, or when the user
+  chooses "all users" in the installer's scope dialog, it installs in
+  `%ProgramFiles%\md2pdf`, with administrator rights, and appends to the system
+  `PATH`. One directory tree serves both: `ProgramFiles64Folder` resolves to
+  one place or the other according to the scope.
+- `PATH`. Two components, each with its `Environment` element, one per scope;
+  their conditions are exact opposites, so exactly one is installed. The entry
+  is the install directory alone and is removed on uninstallation.
+- Files. The whole tree of `-bindpath Stage=...` is harvested at build time;
+  no file is named in the source.
+- Upgrades. `MajorUpgrade`: a newer version replaces the installed one of the
+  same scope; an older one is refused. The per-user and the all-users
+  installations are different products for Windows Installer, so neither
+  replaces the other: a user who moves from one scope to the other must
+  uninstall first, or both stay installed, with two `PATH` entries. Rebuilding
+  an MSI without changing the version does not replace what is installed
+  either.
+- No custom action of its own. The only ones in the MSI belong to the WiX UI
+  extension's dialogs (the Print button of the licence dialog) and do not run
+  in a silent installation.
+- Dialogs: welcome, licence (from `LICENSE`, converted to RTF by `build.ps1`),
+  scope (current user preselected), ready to install, and the maintenance
+  dialogs. The package has one feature, so there is nothing to modify, only
+  to repair or remove.
+
+**Never change the `UpgradeCode`** (`7DEA4C73-7662-4A6C-BA69-973264499FC0`).
+It identifies md2pdf across all its versions: with another one, Windows
+Installer sees a different product, so an upgrade installs beside the old
+version instead of replacing it, both with a `PATH` entry. The two literal
+GUIDs of the `PATH` components must stay as they are for the same reason.
+`tests/test_windows_packaging.py` checks that the `UpgradeCode` is a literal
+GUID, but not its value.
+
+## Licences
+
+`licenses\` holds, in the repository:
+
+- `README.txt`, the index shipped in the package, which also says where the
+  source code of the GPL and LGPL programs is published (pandoc, and the
+  libraries bundled in Graphviz and WeasyPrint);
+- `THIRD-PARTY.txt`, the list of the libraries bundled inside the Graphviz and
+  WeasyPrint archives, with version, licence and the file that holds the
+  licence text. It was derived from the pinned archives: for Graphviz from the
+  names and version resources of its DLLs, for `weasyprint.exe`, a single-file
+  PyInstaller executable, from its table of contents, read without running it;
+- the standard licence texts, named by their SPDX identifier (`GPL-2.0.txt`,
+  `LGPL-2.1.txt`, `MIT.txt`, and so on), from gnu.org for the GPL and LGPL
+  and from the SPDX License List 3.29.0 for the others.
+
+`build.ps1` copies every `*.txt` file of that directory into `licenses\` of
+the package, then writes one `<component>.txt` per entry of `components.json`
+from the licence files of the downloaded archive (`license_files`), each
+preceded by a line naming it. A committed file may not have the name of a
+component: the script stops rather than overwrite it.
