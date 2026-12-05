@@ -24,6 +24,16 @@ def test_embedded_weasyprint_is_the_pinned_one():
     assert COMPONENTS["weasyprint"]["version"] == cli.WEASYPRINT_VERSION
 
 
+def test_third_party_licence_texts_are_committed():
+    licenses = ROOT / "packaging/windows/licenses"
+    table = (licenses / "THIRD-PARTY.txt").read_text()
+    referenced = set(re.findall(r"[A-Za-z0-9.+-]+\.txt", table))
+    built = {f"{name}.txt" for name in COMPONENTS}     # written by build.ps1
+    assert referenced - built                          # the table names some
+    missing = sorted(f for f in referenced - built if not (licenses / f).is_file())
+    assert not missing
+
+
 def test_launcher_contract():
     cmd = (ROOT / "packaging/windows/md2pdf.cmd").read_text()
     assert "MD2PDF_BUNDLE" in cmd and "PYTHONUTF8=1" in cmd

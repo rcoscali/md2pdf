@@ -261,10 +261,18 @@ foreach ($font in $FontFiles) {
     Copy-File (Join-Path $FontsRoot "ttf\$font") (Join-Path $Bundle "fonts\$font")
 }
 
-# licenses\: one file per component, plus the index.
+# licenses\: the committed files of packaging\windows\licenses (index,
+# THIRD-PARTY.txt, standard licence texts), then one file per component.
 $LicensesDir = Join-Path $Bundle 'licenses'
 New-Item -ItemType Directory -Path $LicensesDir | Out-Null
-Copy-File (Join-Path $PSScriptRoot 'licenses\README.txt') (Join-Path $LicensesDir 'README.txt')
+$Committed = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'licenses') -File -Filter '*.txt')
+foreach ($file in $Committed) {
+    if ($Components.PSObject.Properties[$file.BaseName]) {
+        throw "licenses\$($file.Name) would be overwritten by the licence of component $($file.BaseName)"
+    }
+    Copy-File $file.FullName (Join-Path $LicensesDir $file.Name)
+}
+Assert-File (Join-Path $LicensesDir 'THIRD-PARTY.txt')
 $LicenseRoots = @{
     'python'       = $PythonDir
     'weasyprint'   = $WeasyRoot
