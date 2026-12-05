@@ -149,6 +149,12 @@ def test_conversion_runs_the_bundled_pandoc(bundle, tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     monkeypatch.setattr(cli, "pdf_engine_available", lambda engine: True)
+    # The fake pandoc reports no version: keep that out of the process-wide
+    # caches, which monkeypatch restores whatever the outcome.
+    monkeypatch.setattr(cli, "_pandoc_version", [])
+    monkeypatch.setattr(cli, "_mmdc_resolved", [])
+    monkeypatch.setattr(cli, "_plantuml_resolved", {})
+    monkeypatch.setattr(cli, "_mathjax_resolved", [])
     assert cli.pandoc_available()
     md = tmp_path / "doc.md"
     md.write_text("# T\n", encoding="utf-8")
