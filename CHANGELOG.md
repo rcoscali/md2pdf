@@ -22,9 +22,10 @@ uses [Semantic Versioning](https://semver.org/).
   a self-signed certificate of the maintainer, whose public part is then
   published as `md2pdf-codesign.cer`); until then it is unsigned. A job of
   `ci.yml` builds the packages and installs, uses and uninstalls them on
-  every change, and after a release the `winget` job submits the new version
-  to `microsoft/winget-pkgs` as `rcoscali.md2pdf` when the package exists
-  there. The README describes installation and verification;
+  every push to `main` and every pull request that changes more than the
+  README, the changelog and `RELEASE.md`, and after a release the `winget`
+  job submits the new version to `microsoft/winget-pkgs` as `rcoscali.md2pdf`
+  when the secret `WINGET_TOKEN` is set and the package exists there. The README describes installation and verification;
   `packaging/windows/README.md` the build; `RELEASE.md` the setup of WinGet
   and of signing.
 - With the environment variable `MD2PDF_BUNDLE` set to a package directory,

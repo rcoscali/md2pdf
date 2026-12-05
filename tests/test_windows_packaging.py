@@ -1,8 +1,11 @@
 """Static checks of the Windows package sources (packaging/windows)."""
 
+import hashlib
 import json
 import pathlib
 import re
+
+import pytest
 
 from md2pdf import cli
 
@@ -60,6 +63,29 @@ def test_readme_names_embedded_versions_and_commands():
                    r"%LOCALAPPDATA%\Programs\md2pdf", r"%ProgramFiles%\md2pdf",
                    "SHA256SUMS", "SmartScreen"):
         assert needle in readme, needle
+
+
+def test_readme_component_table_matches_the_pins():
+    readme = (ROOT / "README.md").read_text()
+    labels = {"python": "Python (embeddable distribution)", "weasyprint": "WeasyPrint",
+              "pandoc": "pandoc", "graphviz": "Graphviz", "dejavu-fonts": "DejaVu fonts",
+              "fonttools": "fontTools", "pillow": "Pillow"}
+    assert set(labels) == set(COMPONENTS)
+    rows = {}
+    for line in readme.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) == 4:
+            rows[cells[0]] = cells[1]
+    for name, label in labels.items():
+        assert rows.get(label) == COMPONENTS[name]["version"], name
+
+
+def test_readme_publishes_the_certificate_fingerprint():
+    cer = ROOT / "packaging/windows/md2pdf-codesign.cer"
+    if not cer.is_file():
+        pytest.skip("no packaging/windows/md2pdf-codesign.cer yet: nothing to publish")
+    digest = hashlib.sha256(cer.read_bytes()).hexdigest()
+    assert digest in (ROOT / "README.md").read_text().lower()
 
 
 def test_release_doc_names_the_secrets():

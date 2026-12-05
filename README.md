@@ -196,11 +196,12 @@ the version of the release. Both contain the same tree, described in
 
 ### Install with WinGet
 
-`md2pdf` is submitted to the Windows Package Manager community repository as
-`rcoscali.md2pdf`. Once its first submission to
-[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) has been
-accepted, this installs the MSI for the current user, without administrator
-rights:
+The package is meant to be published in the Windows Package Manager
+community repository as `rcoscali.md2pdf`, but it is not there yet: the first
+submission to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)
+is made by hand after a release, and Microsoft must accept it. Once it has
+been accepted, this installs the MSI for the current user, without
+administrator rights:
 
 ```powershell
 winget install rcoscali.md2pdf
@@ -262,7 +263,8 @@ Limits of the installer:
   scope. To change scope, uninstall first; otherwise both stay installed,
   with two entries on the `PATH`.
 - Installing again an MSI of the same version, for instance one you rebuilt,
-  does not replace the installed files. Uninstall first.
+  does not replace the installed version, and may leave a second product
+  registered. Uninstall first.
 - An MSI of an older version than the installed one is refused with the
   message "A newer version of md2pdf is already installed."
 
@@ -278,8 +280,9 @@ C:\Tools\md2pdf\md2pdf.cmd --version
 ```
 
 Run `md2pdf.cmd` by its path, or add `C:\Tools\md2pdf` to your `PATH` to type
-`md2pdf`. The zip writes nothing outside its folder: no registry key, no
-`PATH` change. The folder can be anywhere, including a path with spaces or
+`md2pdf`. Unpacking and running the zip writes no registry key and changes
+no `PATH`; what md2pdf downloads on first use goes under
+`%LOCALAPPDATA%\md2pdf` (see below). The folder can be anywhere, including a path with spaces or
 accents.
 
 In `cmd.exe`, an argument that contains `&` and is not quoted is split by
@@ -288,8 +291,9 @@ PowerShell is not concerned.
 
 ### Verify the download
 
-Each release publishes `SHA256SUMS`, which lists the SHA-256 checksum of
-every asset, the zip and the MSI included. In PowerShell, in the folder of the
+Each release publishes `SHA256SUMS`, which lists the SHA-256 checksum of the
+single-file `md2pdf`, the wheel, the source archive, the deb and rpm packages,
+the zip and the MSI (not of `md2pdf-codesign.cer`, see below). In PowerShell, in the folder of the
 download, print the checksum of your file and the line of `SHA256SUMS` for it:
 
 ```powershell
@@ -328,18 +332,30 @@ certificate's key, but only on workstations where the certificate has been
 installed in the `Root` and `TrustedPublisher` stores. Everywhere else
 Windows still reports an unknown publisher and SmartScreen still warns.
 
+The SHA-256 fingerprint of the maintainer's certificate, the value to compare
+a downloaded `md2pdf-codesign.cer` with (the SHA-256 of that file, as 64
+hexadecimal digits; letter case does not matter):
+
+> No certificate is published yet: the releases are unsigned, or signed by
+> SignPath Foundation, and carry no `md2pdf-codesign.cer`.
+
 When the release carries `md2pdf-codesign.cer`, the maintainer's public
 certificate, you can trust it on a workstation:
 
 1. Download `md2pdf-codesign.cer` from the release page and check that it is
-   the genuine one: its SHA-256 must equal that of the copy in the
-   repository, `packaging/windows/md2pdf-codesign.cer`, which you read on
-   GitHub through the web interface, or the fingerprint the maintainer
-   gives you by another channel.
+   the genuine one: print its SHA-256 and compare it, digit for digit, with
+   the fingerprint above.
 
    ```powershell
    Get-FileHash .\md2pdf-codesign.cer -Algorithm SHA256
    ```
+
+   This README and the release are both served by GitHub, so this check
+   shows that the file matches the README, not that both are the
+   maintainer's. If you need an independent confirmation, obtain the
+   fingerprint from the maintainer directly. `openssl x509 -fingerprint
+   -sha256` prints the same value in capitals with a colon between bytes
+   (`65:97:...`); remove the colons to compare it with `Get-FileHash`.
 
 2. In PowerShell started as administrator, import it into the machine's
    `Root` and `TrustedPublisher` stores (use `Cert:\CurrentUser` instead of
@@ -394,8 +410,9 @@ GPL and LGPL programs is published, are in the `licenses` folder of the
 package, starting with `licenses\README.txt`.
 
 The package's own copies of Graphviz, WeasyPrint and pandoc take precedence
-over any installed on the workstation: md2pdf puts them first on the `PATH`
-of its own process, and only of that process.
+over any installed on the workstation: md2pdf puts `pandoc` and
+`graphviz\bin` first on the `PATH` of its own process, and only of that
+process, and runs `weasyprint\weasyprint.exe` by its full path.
 
 ### What it does not contain
 
@@ -420,7 +437,8 @@ access once.
 
 ### Upgrade and uninstall
 
-- WinGet: `winget upgrade rcoscali.md2pdf`, and `winget uninstall rcoscali.md2pdf`.
+- WinGet, once the package is available (see above): `winget upgrade
+  rcoscali.md2pdf`, and `winget uninstall rcoscali.md2pdf`.
 - MSI: run the MSI of the newer version, interactively or with
   `msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn` (add `ALLUSERS=1` for an
   all-users installation). It replaces the installed version, provided it is
@@ -433,7 +451,9 @@ access once.
 
 Uninstalling does not remove `%LOCALAPPDATA%\md2pdf`, where md2pdf stored
 mermaid-cli, MathJax and the PlantUML jar when it first used them. Delete it
-by hand if you no longer need it. After an all-users installation, each user
+by hand if you no longer need it. If Mermaid found no Chrome or Edge,
+puppeteer also downloaded its own Chromium, into puppeteer's default cache
+directory, which md2pdf does not set and which is not under that folder. After an all-users installation, each user
 who ran md2pdf has such a folder in their own profile.
 
 ### Without the package
