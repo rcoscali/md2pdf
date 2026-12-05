@@ -52,13 +52,15 @@ existing release:
 
 ```powershell
 $env:WINGET_CREATE_GITHUB_TOKEN = "<the token>"
-wingetcreate update rcoscali.md2pdf --version X.Y.Z `
+.\wingetcreate.exe update rcoscali.md2pdf --version X.Y.Z `
   --urls https://github.com/rcoscali/md2pdf/releases/download/vX.Y.Z/md2pdf-X.Y.Z-windows-x64.msi `
   --submit
 ```
 
-`wingetcreate` is downloaded from <https://aka.ms/wingetcreate/latest>.
-Without `--submit` it only writes the manifest files, for you to read.
+`wingetcreate.exe` is downloaded from <https://aka.ms/wingetcreate/latest>
+and run from the folder that holds it. To read the manifest files before
+anything is submitted, replace `--submit` by `--out <directory>`, which
+writes them there.
 
 ## One-time setup: WinGet
 
@@ -70,13 +72,14 @@ the README says so.
 
 1. On a Windows workstation, download `wingetcreate` from
    <https://aka.ms/wingetcreate/latest> (it saves `wingetcreate.exe`) and run
-   `wingetcreate new <MSI URL>` on the address of the MSI of that release:
+   `.\wingetcreate.exe new <MSI URL>` from its folder, on the address of the
+   MSI of that release:
 
    ```powershell
    .\wingetcreate.exe new https://github.com/rcoscali/md2pdf/releases/download/vX.Y.Z/md2pdf-X.Y.Z-windows-x64.msi
    ```
 
-   It downloads the MSI, computes its SHA-256, reads what the MSI says about
+   `wingetcreate new` downloads the MSI, computes its SHA-256, reads what the MSI says about
    itself, and asks for the rest. The answers:
 
    | Question | Answer |
@@ -124,7 +127,8 @@ the repository.
 1. Create the key and the certificate (RSA 4096, SHA-256, valid three years,
    usable for code signing only). The key stays in a private directory
    outside the repository. `openssl` asks for a passphrase to protect the
-   key:
+   key. The commands of this section are for Linux (they use GNU `base64`);
+   the maintainer runs them in WSL:
 
    ```sh
    install -d -m 700 ~/.local/share/md2pdf-signing && cd ~/.local/share/md2pdf-signing
@@ -146,13 +150,18 @@ the repository.
    ```
 
 3. Make the public certificate, in the DER form Windows imports, and read its
-   SHA-256 fingerprint (write it down, to give to those who trust the
-   certificate):
+   SHA-256 fingerprint:
 
    ```sh
    openssl x509 -in md2pdf-codesign.crt -outform DER -out md2pdf-codesign.cer
    openssl x509 -in md2pdf-codesign.crt -noout -fingerprint -sha256
+   sha256sum md2pdf-codesign.cer
    ```
+
+   `openssl` prints the fingerprint in capitals, with a colon between bytes
+   (`65:97:...`). `sha256sum` prints the SHA-256 of the `.cer` file in
+   lowercase without colons, which is the form `Get-FileHash` gives to users;
+   it is the same value as `openssl`'s, colons removed, letter case aside.
 
 4. Store the PFX (encoded in base64) and its password as secrets; the second
    command asks for the password:
@@ -175,6 +184,15 @@ the repository.
    committed, the job signs all the same and logs that it did not check the
    thumbprint.
 
+6. Publish the fingerprint in the README. In its Windows section, in the
+   subsection "Verify the download", replace the sentence that says that no
+   certificate is published by the 64 hexadecimal digits that `sha256sum`
+   printed in step 3 (a note saying that they are the SHA-256 of
+   `md2pdf-codesign.cer`). Users compare the file they download with it, and
+   `tests/test_windows_packaging.py` fails if the README does not contain the
+   SHA-256 of the committed `.cer`. Also give the fingerprint to people you
+   know directly: the README and the release are both served by GitHub, so
+   they are not an independent confirmation.
 At each release the `windows` job writes the PFX to a temporary file, signs
 the MSI with `signtool` (SHA-256, with an RFC 3161 timestamp from
 `http://timestamp.digicert.com`), deletes the PFX, and checks that the MSI
@@ -197,10 +215,11 @@ other workstation Windows still reports an unknown publisher, and SmartScreen
 still warns. The README tells users how to check and trust it.
 
 Renewal. The certificate lasts three years (`-days 1095`). Before it
-expires, repeat steps 1 to 5 with a new key (the same private directory, new
-file names or the old files moved aside), replace the two secrets and
-`packaging/windows/md2pdf-codesign.cer`, and publish the new fingerprint.
-Workstations must then import the new `.cer`.
+expires, repeat steps 1 to 6 with a new key: first move the old
+`md2pdf-codesign.*` files of the private directory aside, since the commands
+write files of the same names. Replace the two secrets and
+`packaging/windows/md2pdf-codesign.cer`, and replace the fingerprint in the
+README (step 6). Workstations must then import the new `.cer`.
 
 ## One-time setup: SignPath Foundation
 

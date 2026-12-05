@@ -112,9 +112,8 @@ To bump a component:
    read the `windows-package` job. `tests/test_windows_packaging.py` checks
    the pins and that the licence texts named in `THIRD-PARTY.txt` exist.
 6. Update the table "What the package contains" in the main README with the
-   new version. `tests/test_windows_packaging.py` fails if the Python,
-   WeasyPrint, pandoc or Graphviz version of `components.json` is not in the
-   README; check the other three by hand.
+   new version. `tests/test_windows_packaging.py` fails if a row of that
+   table does not carry the version of `components.json`.
 
 The CI cache of the downloads is keyed on the hash of `components.json`, so a
 change of pins starts a fresh cache.
@@ -159,15 +158,18 @@ pwsh packaging/windows/smoke-test.ps1 -Dist dist
 ```
 
 Run it in a PowerShell started as administrator: one scenario installs for
-all users. It needs the `stage` and `msi` directories that `build.ps1` left
-in `-Dist`. `-PreviousMsi <file>` is an MSI of an older version to upgrade
-from; without it, the script rebuilds the MSI with the patch number
-incremented, which needs WiX, and upgrades to that. It prints one `ok` or
+all users. `-Dist` must hold exactly one `md2pdf-*-windows-x64.zip` and one
+`md2pdf-*-windows-x64.msi`. `-PreviousMsi <file>` is an MSI of an older
+version to upgrade from; without it, the script rebuilds the MSI with the
+patch number incremented, which needs WiX and the `stage` and `msi`
+directories that `build.ps1` left in `-Dist`, and upgrades to that. It prints one `ok` or
 `FAILED` line per check and exits with 0 only if every check passes. Every
-md2pdf run in it is a `cmd.exe` child process with a `PATH` reduced to
-Windows' own directories plus the package directory, no `PYTHONHOME` or
+md2pdf run in it, but one, is a `cmd.exe` child process with a `PATH` reduced
+to Windows' own directories plus the package directory, no `PYTHONHOME` or
 `PYTHONPATH`, started from another directory, with the launcher quoted
-(`"md2pdf" ...`) so that it is found through the `PATH`. The scenarios:
+(`"md2pdf" ...`) so that it is found through the `PATH`. The exception is
+the run on a missing file in scenario 1, which is repeated from PowerShell
+to check `$LASTEXITCODE`. The scenarios:
 
 1. The zip, unpacked in a directory whose name has spaces and an accent:
    converts a sample document, converts a file whose name contains a space
@@ -231,8 +233,13 @@ the smoke test (see [RELEASE.md](../../RELEASE.md)).
 **Never change the `UpgradeCode`** (`7DEA4C73-7662-4A6C-BA69-973264499FC0`).
 It identifies md2pdf across all its versions: with another one, Windows
 Installer sees a different product, so an upgrade installs beside the old
-version instead of replacing it, both with a `PATH` entry. The two literal
-GUIDs of the `PATH` components must stay as they are for the same reason.
+version instead of replacing it, both with a `PATH` entry.
+
+The source gives a literal GUID to the two `PATH` components only (WiX cannot
+generate one for a component whose key path is a directory); the components
+of the harvested files get theirs from WiX. A component's GUID must stay the
+same from one version to the next, as the Windows Installer component rules
+require, so do not change those two either.
 `tests/test_windows_packaging.py` checks that the `UpgradeCode` is a literal
 GUID, but not its value.
 
