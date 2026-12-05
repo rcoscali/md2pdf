@@ -387,9 +387,12 @@ function Get-Wix {
         throw "$wix is WiX $actual, $WixVersion is required (dotnet tool update --global wix --version $WixVersion)"
     }
     Write-Host "    WiX $actual ($wix)"
-    $cached = (& $wix extension list --global | Out-String)
+    # With no extension cached yet, WiX 5.0.2 makes `extension list` fail
+    # (exit code 2 on a fresh runner): a failure means "nothing cached", and
+    # the add below is the step that must succeed.
+    $cached = (& $wix extension list --global 2>$null | Out-String)
     if ($LASTEXITCODE -ne 0) {
-        throw "wix extension list exited with code $LASTEXITCODE"
+        $cached = ''
     }
     if ($cached -notmatch "(?m)^\s*$([regex]::Escape($WixUiExtension -replace '/', ' '))\s*$") {
         & $wix extension add --global $WixUiExtension | Out-Host
