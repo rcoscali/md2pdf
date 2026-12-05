@@ -107,6 +107,10 @@ $UserInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\md2pdf'
 $MachineInstallDir = Join-Path $env:ProgramFiles 'md2pdf'
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) 'md2pdf-smoke'
 $LogDir = Join-Path $Work 'logs'
+# The workflows keep the msiexec logs of a failed run: they say where to write them.
+if ($env:MD2PDF_SMOKE_LOGS) {
+    $LogDir = $env:MD2PDF_SMOKE_LOGS
+}
 # No command of this test may hang the job: each one is killed after this long.
 $CommandTimeoutSeconds = 300
 $MsiexecTimeoutSeconds = 600
@@ -330,34 +334,67 @@ function Test-OnlyLauncher([string] $Label, [string] $PathEntry) {
     }
 }
 
+function Show-MsiFailure([string] $Log) {
+    # The cause of a failed msiexec run is not at the end of its log but
+    # around the first action that returned 3: shows that, then the end.
+    if (-not (Test-Path -LiteralPath $Log)) {
+        Write-Host "    no log at $Log"
+        return
+    }
+    $lines = @(Get-Content -LiteralPath $Log)
+    $first = -1
+    for ($n = 0; $n -lt $lines.Count; $n++) {
+        if ($lines[$n] -match 'Return value 3') { $first = $n; break }
+    }
+    if ($first -ge 0) {
+        Write-Host "    first 'Return value 3' at line $($first + 1) of ${Log}:"
+        $lines[([Math]::Max(0, $first - 40))..$first] | ForEach-Object { Write-Host "        | $_" }
+    }
+    Write-Host "    end of ${Log}:"
+    $lines | Select-Object -Last 25 | ForEach-Object { Write-Host "        | $_" }
+}
+
 function Invoke-Msiexec([string] $Arguments, [string] $LogName) {
-    # Runs msiexec silently with a verbose log; prints the log's tail when it
-    # fails. Returns its exit code (0, or 3010: done, reboot advised).
+    # Runs msiexec silently with a verbose log; shows the log's relevant
+    # parts when it fails. Returns its exit code (0, or 3010: done, reboot
+    # advised).
+    #
+    # msiexec is started directly (no shell) and its end is polled: the
+    # wait is bounded whatever msiexec or the installer service does, a
+    # line every minute shows that the test is alive, and after
+    # $MsiexecTimeoutSeconds the process tree is killed with taskkill.
     New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
     $log = Join-Path $LogDir "$LogName.log"
     $all = "$Arguments /qn /norestart /l*v `"$log`""
     Write-Host "    msiexec $all"
-    # Not -Wait: it also waits for every process msiexec leaves behind.
-    $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
-        -ArgumentList $all -PassThru
-    [void] $process.Handle   # without it ExitCode stays empty after the exit
-    if (-not $process.WaitForExit($MsiexecTimeoutSeconds * 1000)) {
-        $process.Kill($true)
-        Write-Host "    msiexec timed out after $MsiexecTimeoutSeconds s; end of $log :"
-        if (Test-Path -LiteralPath $log) {
-            Show-Tail ((Get-Content -LiteralPath $log -Tail 60) -join "`n") 60
+    $psi = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\msiexec.exe'))
+    $psi.Arguments = $all
+    $psi.UseShellExecute = $false
+    $process = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $nextNote = 60
+        while (-not $process.WaitForExit(2000)) {
+            $elapsed = [int] $watch.Elapsed.TotalSeconds
+            if ($elapsed -ge $MsiexecTimeoutSeconds) {
+                Write-Host "    msiexec still running after $elapsed s: killing it"
+                & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /F /T /PID $process.Id 2>&1 |
+                    ForEach-Object { Write-Host "        | $_" }
+                Show-MsiFailure $log
+                throw "Timed out after $MsiexecTimeoutSeconds s: msiexec $Arguments"
+            }
+            if ($elapsed -ge $nextNote) {
+                Write-Host "    ... msiexec running for $elapsed s"
+                $nextNote += 60
+            }
         }
-        throw "Timed out after $MsiexecTimeoutSeconds s: msiexec $Arguments"
-    }
-    $code = $process.ExitCode
-    if ($null -eq $code) {
-        throw "msiexec ${Arguments}: no exit code"
+        $code = $process.ExitCode
+    } finally {
+        $process.Dispose()
     }
     if ($code -ne 0 -and $code -ne 3010) {
-        Write-Host "    msiexec exited with code $code; end of $log :"
-        if (Test-Path -LiteralPath $log) {
-            Show-Tail ((Get-Content -LiteralPath $log -Tail 60) -join "`n") 60
-        }
+        Write-Host "    msiexec exited with code $code"
+        Show-MsiFailure $log
     }
     return $code
 }
@@ -423,7 +460,11 @@ function Invoke-Scenario([string] $Name, [scriptblock] $Body) {
     } finally {
         if (@(Get-Md2pdfProducts).Count -gt 0) {
             Write-Host '    cleaning up: uninstalling what is left'
-            [void] (Remove-Md2pdfProducts 'cleanup')
+            try {
+                [void] (Remove-Md2pdfProducts 'cleanup')
+            } catch {
+                Check "${Name}: cleanup" $false $_.Exception.Message
+            }
         }
     }
 }

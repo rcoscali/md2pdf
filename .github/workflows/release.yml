@@ -186,6 +186,7 @@ jobs:
       - name: Smoke test
         env:
           GH_TOKEN: ${{ github.token }}
+          MD2PDF_SMOKE_LOGS: ${{ runner.temp }}/md2pdf-smoke-logs
         run: |
           # gh release download fails when there is no release yet: the
           # script goes on and the upgrade is tested from a rebuild.
@@ -209,6 +210,15 @@ jobs:
           }
           pwsh packaging/windows/smoke-test.ps1 -Dist dist @extra
           exit $LASTEXITCODE
+      # The msiexec logs hold the cause of a failed installation or removal.
+      - name: Keep the msiexec logs of a failed smoke test
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-smoke-logs
+          path: ${{ runner.temp }}/md2pdf-smoke-logs
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: windows-packages

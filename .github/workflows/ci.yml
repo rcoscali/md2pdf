@@ -94,7 +94,18 @@ jobs:
       - name: Build the zip and the MSI
         run: pwsh packaging/windows/build.ps1 -OutDir dist
       - name: Smoke test
+        env:
+          MD2PDF_SMOKE_LOGS: ${{ runner.temp }}/md2pdf-smoke-logs
         run: pwsh packaging/windows/smoke-test.ps1 -Dist dist
+      # The msiexec logs hold the cause of a failed installation or removal.
+      - name: Keep the msiexec logs of a failed smoke test
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-smoke-logs
+          path: ${{ runner.temp }}/md2pdf-smoke-logs
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: windows-packages
