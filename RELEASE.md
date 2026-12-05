@@ -148,21 +148,20 @@ the repository.
 
    ```sh
    install -d -m 700 ~/.local/share/md2pdf-signing && cd ~/.local/share/md2pdf-signing
-   openssl req -x509 -newkey rsa:4096 -sha256 -days 1095 -utf8 \
-     -keyout md2pdf-codesign.key -out md2pdf-codesign.crt \
-     -subj "/CN=Rémi Cohen-Scali/O=md2pdf" \
-     -addext "basicConstraints=critical,CA:false" \
-     -addext "keyUsage=critical,digitalSignature" \
-     -addext "extendedKeyUsage=critical,codeSigning"
+   openssl req -x509 -newkey rsa:4096 -sha256 -days 1095 -utf8 -keyout md2pdf-codesign.key -out md2pdf-codesign.crt -subj "/CN=Rémi Cohen-Scali/O=md2pdf" -addext "basicConstraints=critical,CA:false" -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning"
    ```
+
+   The `openssl` commands of this procedure are each on one line on
+   purpose: a space pasted after a line-continuation backslash cuts the
+   command in two, and `openssl` then only answers
+   `req: Use -help for summary.`
 
 2. Make the PFX file that holds the key and the certificate together, which
    is what `signtool` reads. `openssl` asks for the key's passphrase, then for
    an export password: that password is `WINDOWS_SIGNING_PFX_PASSWORD`.
 
    ```sh
-   openssl pkcs12 -export -inkey md2pdf-codesign.key -in md2pdf-codesign.crt \
-     -name "md2pdf code signing" -out md2pdf-codesign.pfx
+   openssl pkcs12 -export -inkey md2pdf-codesign.key -in md2pdf-codesign.crt -name "md2pdf code signing" -out md2pdf-codesign.pfx
    ```
 
 3. Make the public certificate, in the DER form Windows imports, and read its
