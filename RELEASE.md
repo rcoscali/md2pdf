@@ -297,5 +297,8 @@ test.
 | `WINDOWS_SIGNING_PFX_PASSWORD` | secret | the PFX's password | needed with the PFX |
 | `WINGET_TOKEN` | secret | classic token, scope `public_repo` | the `winget` job does not run |
 
-With none of the signing secrets, the MSI is published unsigned. At the time
-of writing, none is configured.
+With none of the signing secrets, the MSI is published unsigned. Since
+2026-12-05 the maintainer's own certificate is configured
+(`WINDOWS_SIGNING_PFX`, `WINDOWS_SIGNING_PFX_PASSWORD`, and
+`packaging/windows/md2pdf-codesign.cer` in the repository), so the MSI is
+signed with it; SignPath is not configured.

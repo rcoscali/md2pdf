@@ -336,8 +336,12 @@ The SHA-256 fingerprint of the maintainer's certificate, the value to compare
 a downloaded `md2pdf-codesign.cer` with (the SHA-256 of that file, as 64
 hexadecimal digits; letter case does not matter):
 
-> No certificate is published yet: the releases are unsigned, or signed by
-> SignPath Foundation, and carry no `md2pdf-codesign.cer`.
+```text
+8278d3ec5e799507350a87fa17a8bb5c49d76b4a9128bf1ad6b72b58fdec4337
+```
+
+It is a self-signed code-signing certificate (`CN=Rémi COHEN SCALI,
+O=md2pdf`, RSA 4096), valid from 2026-12-05 to 2029-12-04.
 
 When the release carries `md2pdf-codesign.cer`, the maintainer's public
 certificate, you can trust it on a workstation:
