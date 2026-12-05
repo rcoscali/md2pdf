@@ -193,11 +193,23 @@ documented; goal 4 is reached by the maintainer afterwards, and the
 
 Signing: the `windows` job has an optional step, between building and
 smoke-testing the MSI, that signs it and verifies the signature. It runs
-only when the signing secrets exist. The maintainer is enrolling the project with SignPath Foundation, which
-the step targets (free
-for open-source projects, signs from GitHub Actions); the step is isolated
-so that another provider (Certum, Azure Artifact Signing) can replace it.
-`RELEASE.md` documents how to apply and which secrets to create.
+only when signing secrets exist. Two providers, decided by the maintainer
+on 2026-12-05:
+
+- Now: the maintainer's own self-signed code-signing certificate, stored
+  as a PFX in the secrets `WINDOWS_SIGNING_PFX` (base64) and
+  `WINDOWS_SIGNING_PFX_PASSWORD`; signed with `signtool`, SHA-256, with an
+  RFC 3161 timestamp. Its public certificate is committed as
+  `packaging/windows/md2pdf-codesign.cer` and published as a release asset,
+  so that administrators can trust it on their workstations. Such a
+  signature proves integrity and origin only where that certificate has
+  been installed; elsewhere Windows still reports an unknown publisher.
+- Later: SignPath Foundation (enrolment under way, pending their
+  conditions). When `SIGNPATH_API_TOKEN` exists it takes precedence over
+  the PFX.
+
+`RELEASE.md` documents creating the certificate, the secrets, trusting the
+certificate on a workstation, and the SignPath setup.
 
 ### Tests
 
