@@ -575,6 +575,7 @@ others, and the exit status is 1 if any failed.
 | `--highlight-style NAME` | `pygments` | Code colours: `pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock` |
 | `--no-highlight` | off | No code colours and no language guessing |
 | `--syntax-definition FILE` | | KDE syntax definition (XML) of a language pandoc does not know; repeatable (see [Syntax highlighting](#syntax-highlighting)) |
+| `--no-syntax-dir` | | Do not load the definitions of the syntax directory (see [Syntax highlighting](#syntax-highlighting)) |
 | `--math ENGINE` | `mathjax` | Formula renderer: `mathjax`, `latex` (falls back to `mathjax`) or `none` (TeX source) |
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
@@ -992,6 +993,35 @@ The file must exist, or md2pdf stops before converting; a relative path is
 read from the directory md2pdf is called in, not from the document's. A file
 pandoc cannot read as a syntax definition makes the conversion fail with
 pandoc's message. `--no-highlight` ignores the option.
+
+### The syntax directory
+
+A definition used often does not need the option: md2pdf gives pandoc every
+`*.xml` file of its syntax directory, on each conversion.
+
+| System | Directory |
+|---|---|
+| Linux, macOS | `${XDG_DATA_HOME:-~/.local/share}/md2pdf/syntax/` |
+| Windows | `%LOCALAPPDATA%\md2pdf\syntax\` |
+
+md2pdf does not create the directory; create it and copy the definitions
+into it. Its sub-directories are not read. The environment variable
+`MD2PDF_SYNTAX_DIR` names another directory, which then replaces this one,
+and `--no-syntax-dir` ignores the directory for one conversion, as
+`--no-highlight` does. The menu Explorer shows on Windows uses the directory
+too.
+
+The files are given in the order of their names, after those of
+`--syntax-definition`: pandoc keeps the first definition of a language, so
+the one named on the command line is used rather than the directory's.
+
+md2pdf reads a directory of its own, not the one of Kate
+(`~/.local/share/org.kde.syntax-highlighting/syntax/`), and pandoc reads
+neither by itself. A file pandoc cannot read makes every conversion fail
+with pandoc's message, which names the file, and a definition can replace
+one of pandoc's own languages; a directory filled for an editor would bring
+both without anybody asking. To use Kate's directory all the same, set
+`MD2PDF_SYNTAX_DIR` to it.
 
 ## Math formulas
 

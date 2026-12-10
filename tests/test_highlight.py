@@ -463,3 +463,91 @@ def test_main_passes_the_syntax_definitions(monkeypatch, tmp_path):
     except SystemExit as exc:
         assert not exc.code
     assert seen["syntax_definitions"] == [str(xml)]
+
+
+# --- the syntax directory -----------------------------------------------------
+
+def _main_syntax_definitions(monkeypatch, tmp_path, *options):
+    md = tmp_path / "doc.md"
+    md.write_text("# T\n", encoding="utf-8")
+    seen = {}
+
+    def fake_convert(input_path, pdf, **kw):
+        seen.update(kw)
+        return True
+
+    monkeypatch.setattr(cli, "pandoc_available", lambda: True)
+    monkeypatch.setattr(cli, "convert", fake_convert)
+    monkeypatch.setattr(cli.sys, "argv", ["md2pdf", "--pdf-engine", "wkhtmltopdf",
+                                          *options, str(md), str(tmp_path / "o.pdf")])
+    try:
+        cli.main()
+    except SystemExit as exc:
+        assert not exc.code
+    return seen["syntax_definitions"]
+
+
+def _syntax_dir(monkeypatch, tmp_path, *names):
+    directory = tmp_path / "syntax"
+    directory.mkdir()
+    for name in names:
+        (directory / name).write_text("<language/>", encoding="utf-8")
+    monkeypatch.setenv("MD2PDF_SYNTAX_DIR", str(directory))
+    return directory
+
+
+def test_syntax_dir_is_under_the_data_home(monkeypatch, tmp_path):
+    monkeypatch.delenv("MD2PDF_SYNTAX_DIR")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert cli.syntax_dir() == os.path.join(str(tmp_path), "md2pdf", "syntax")
+
+
+def test_syntax_dir_is_under_localappdata_on_windows(monkeypatch, tmp_path):
+    monkeypatch.delenv("MD2PDF_SYNTAX_DIR")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setattr(cli, "WINDOWS", True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert cli.syntax_dir() == os.path.join(str(tmp_path), "md2pdf", "syntax")
+
+
+def test_syntax_dir_gives_its_xml_files_in_name_order(monkeypatch, tmp_path):
+    directory = _syntax_dir(monkeypatch, tmp_path, "b.xml", "A.XML", "notes.txt")
+    (directory / "sub.xml").mkdir()
+    assert cli.syntax_dir_definitions() == [str(directory / "A.XML"),
+                                            str(directory / "b.xml")]
+
+
+def test_missing_default_syntax_dir_is_silent(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("MD2PDF_SYNTAX_DIR")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    assert cli.syntax_dir_definitions() == []
+    assert capsys.readouterr().err == ""
+
+
+def test_missing_named_syntax_dir_warns(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("MD2PDF_SYNTAX_DIR", str(tmp_path / "absent"))
+    assert cli.syntax_dir_definitions() == []
+    assert "Warning: MD2PDF_SYNTAX_DIR: cannot read" in capsys.readouterr().err
+
+
+def test_main_loads_the_syntax_dir_after_the_named_files(monkeypatch, tmp_path):
+    directory = _syntax_dir(monkeypatch, tmp_path, "dir.xml")
+    named = tmp_path / "named.xml"
+    named.write_text("<language/>", encoding="utf-8")
+    assert _main_syntax_definitions(
+        monkeypatch, tmp_path, "--syntax-definition", str(named)
+    ) == [str(named), str(directory / "dir.xml")]
+
+
+def test_no_syntax_dir_keeps_only_the_named_files(monkeypatch, tmp_path):
+    _syntax_dir(monkeypatch, tmp_path, "dir.xml")
+    named = tmp_path / "named.xml"
+    named.write_text("<language/>", encoding="utf-8")
+    assert _main_syntax_definitions(
+        monkeypatch, tmp_path, "--no-syntax-dir", "--syntax-definition", str(named)
+    ) == [str(named)]
+
+
+def test_no_highlight_does_not_read_the_syntax_dir(monkeypatch, tmp_path):
+    _syntax_dir(monkeypatch, tmp_path, "dir.xml")
+    assert _main_syntax_definitions(monkeypatch, tmp_path, "--no-highlight") == []
