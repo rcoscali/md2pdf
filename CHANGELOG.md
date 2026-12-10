@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-10
+
 ### Added
 
 - A syntax directory: every `*.xml` file of
