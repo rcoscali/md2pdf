@@ -211,7 +211,7 @@ TOY_SYNTAX = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def _convert_toy(tmp_path, *options):
-    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs").mkdir(parents=True)
     md = tmp_path / "docs" / "toy.md"
     md.write_text("# Toy\n\n```toy\nfrobnicate the widget\n```\n", encoding="utf-8")
     (tmp_path / "toy.xml").write_text(TOY_SYNTAX, encoding="utf-8")
@@ -232,6 +232,16 @@ def test_syntax_definition_colours_an_unknown_language(tmp_path):
 
 def test_unknown_language_stays_plain_without_its_definition(tmp_path):
     assert PYGMENTS_PREPROCESSOR_FILL not in _convert_toy(tmp_path)
+
+
+def test_syntax_dir_colours_an_unknown_language(tmp_path, monkeypatch):
+    directory = tmp_path / "syntax"
+    directory.mkdir()
+    (directory / "toy.xml").write_text(TOY_SYNTAX, encoding="utf-8")
+    monkeypatch.setenv("MD2PDF_SYNTAX_DIR", str(directory))
+    assert PYGMENTS_PREPROCESSOR_FILL in _convert_toy(tmp_path)
+    assert PYGMENTS_PREPROCESSOR_FILL not in _convert_toy(
+        tmp_path / "off", "--no-syntax-dir")
 
 
 MATH_DOC = ("# Math\n\nInline $\\frac{a}{b}$ text.\n\n"

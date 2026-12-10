@@ -56,6 +56,10 @@ makefile, bash, cpp, c, javascript), or stays plain. --highlight-style picks
 one of pandoc's styles (HIGHLIGHT_STYLES); --no-highlight turns both off.
 --syntax-definition FILE, repeatable, gives pandoc a KDE syntax definition
 (XML) so that it colours a language it does not know; md2pdf carries none.
+Every *.xml of ${XDG_DATA_HOME:-~/.local/share}/md2pdf/syntax/
+(%LOCALAPPDATA%\\md2pdf\\syntax\\ on Windows; MD2PDF_SYNTAX_DIR names another
+directory) is given the same way, without an option; --no-syntax-dir ignores
+the directory.
 
 Math formulas ($…$ and $$…$$) are rendered as images: --math mathjax (the
 default) uses a pinned MathJax (MATHJAX_VERSION) installed with npm in
@@ -3908,6 +3912,36 @@ def _syntax_definition(text: str) -> str:
     return os.path.abspath(text)
 
 
+SYNTAX_DIR_ENV = "MD2PDF_SYNTAX_DIR"
+
+
+def syntax_dir() -> str:
+    """The directory whose syntax definitions are loaded without an option."""
+    return os.environ.get(SYNTAX_DIR_ENV) or os.path.join(
+        data_home(), "md2pdf", "syntax")
+
+
+def syntax_dir_definitions() -> list[str]:
+    """The *.xml files of the syntax directory, absolute, in name order.
+
+    The directory is optional: nothing creates it, and its absence is not an
+    error. One named by MD2PDF_SYNTAX_DIR that cannot be read is a mistake
+    worth a warning, since somebody wrote that name.
+    """
+    directory = os.path.abspath(syntax_dir())
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError as exc:
+        if os.environ.get(SYNTAX_DIR_ENV):
+            print(f"Warning: {SYNTAX_DIR_ENV}: cannot read '{directory}' "
+                  f"({exc.strerror}); no syntax definition loaded from it.",
+                  file=sys.stderr)
+        return []
+    paths = (os.path.join(directory, name) for name in names
+             if name.lower().endswith(".xml"))
+    return [path for path in paths if os.path.isfile(path)]
+
+
 def _toc_depth(text: str) -> int:
     """argparse type of --toc-depth: a heading level, 0 for no table of contents."""
     try:
@@ -4281,6 +4315,11 @@ def build_parser() -> argparse.ArgumentParser:
              "languages. Ignored with --no-highlight",
     )
     parser.add_argument(
+        "--no-syntax-dir", action="store_true",
+        help="Do not load the syntax definitions (*.xml) of the md2pdf syntax "
+             f"directory, <data home>/md2pdf/syntax or ${SYNTAX_DIR_ENV}",
+    )
+    parser.add_argument(
         "--math", choices=MATH_ENGINES, default=MATH_DEFAULT_ENGINE,
         help="Renderer of $…$ and $$…$$ formulas (default: %(default)s): mathjax "
              "(pinned, installed with npm on first use), latex (latex + dvisvgm, "
@@ -4378,6 +4417,15 @@ def main():
     else:
         pdf_engine = engine_label = args.pdf_engine
 
+    # The directory last: pandoc keeps the first definition of a language, so
+    # a file named on the command line wins over one of the same language
+    # that sits in the directory.
+    syntax_definitions = [
+        *args.syntax_definition,
+        *([] if args.no_syntax_dir or args.no_highlight
+          else syntax_dir_definitions()),
+    ]
+
     failed = []
     for input_path in inputs:
         pdf = resolve_output(input_path, output)
@@ -4400,7 +4448,7 @@ def main():
                 plantuml_server=args.plantuml_server,
                 use_highlight=not args.no_highlight,
                 highlight_style=args.highlight_style,
-                syntax_definitions=args.syntax_definition,
+                syntax_definitions=syntax_definitions,
                 math_engine=args.math,
                 ascii_art=args.ascii_art,
                 ascii_art_font=args.ascii_art_font,

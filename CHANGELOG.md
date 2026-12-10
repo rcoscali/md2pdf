@@ -6,6 +6,17 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A syntax directory: every `*.xml` file of
+  `${XDG_DATA_HOME:-~/.local/share}/md2pdf/syntax/`
+  (`%LOCALAPPDATA%\md2pdf\syntax\` on Windows) is given to pandoc as a KDE
+  syntax definition on each conversion, without `--syntax-definition`. The
+  directory is optional and md2pdf does not create it. `MD2PDF_SYNTAX_DIR`
+  names another directory, `--no-syntax-dir` ignores it, and a file named
+  with `--syntax-definition` wins over one of the same language in the
+  directory.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added
