@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-10
+
 ### Added
 
 - `--syntax-definition FILE`, repeatable: a KDE syntax definition (XML) given
