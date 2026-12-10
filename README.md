@@ -527,6 +527,7 @@ others, and the exit status is 1 if any failed.
 | `--plantuml-server URL` | | Render with this PlantUML server instead of the local jar; the diagrams are sent to it (see [PlantUML through a server](#plantuml-through-a-server)) |
 | `--highlight-style NAME` | `pygments` | Code colours: `pygments`, `tango`, `espresso`, `zenburn`, `kate`, `monochrome`, `breezedark`, `haddock` |
 | `--no-highlight` | off | No code colours and no language guessing |
+| `--syntax-definition FILE` | | KDE syntax definition (XML) of a language pandoc does not know; repeatable (see [Syntax highlighting](#syntax-highlighting)) |
 | `--math ENGINE` | `mathjax` | Formula renderer: `mathjax`, `latex` (falls back to `mathjax`) or `none` (TeX source) |
 | `--pdf-engine ENGINE` | `weasyprint` (pinned) | pandoc PDF engine, or a path to another weasyprint |
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
@@ -923,6 +924,27 @@ tag it `text` to keep it plain. Indented code blocks are never guessed.
 `--highlight-style` selects one of pandoc's styles; the dark ones
 (`espresso`, `zenburn`, `breezedark`) also darken the background of the
 highlighted blocks. `--no-highlight` turns colours and guessing off.
+
+### A language pandoc does not know
+
+pandoc colours the languages of its own list (`pandoc
+--list-highlight-languages`). For another one, give md2pdf a syntax
+definition in the KDE format, the XML files Kate uses:
+
+```
+md2pdf --syntax-definition path/to/mylang.xml document.md
+```
+
+A block tagged with the name of the language, or with one of the names in the
+`alternativeNames` of its definition, in lower case (```` ```mylang ````), is
+then coloured with the chosen `--highlight-style`, like any other. Repeat the
+option for several languages. md2pdf ships no definition of its own and does
+not guess such a language for an untagged block.
+
+The file must exist, or md2pdf stops before converting; a relative path is
+read from the directory md2pdf is called in, not from the document's. A file
+pandoc cannot read as a syntax definition makes the conversion fail with
+pandoc's message. `--no-highlight` ignores the option.
 
 ## Math formulas
 

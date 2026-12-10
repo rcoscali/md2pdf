@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 
@@ -392,3 +393,73 @@ def test_untagged_c_block_after_empty_block_is_tagged():
     text = "```\n```\n\n```\n#include <stdio.h>\n```\n"
     assert cli.preprocess_code_languages(text) == (
         "```\n```\n\n```c\n#include <stdio.h>\n```\n")
+
+
+# --- --syntax-definition ------------------------------------------------------
+
+def test_convert_passes_syntax_definitions_as_absolute_paths(monkeypatch, tmp_path):
+    # pandoc runs in the document's directory, so a relative path must not
+    # reach it as it was typed.
+    seen = capture_pandoc(monkeypatch)
+    (tmp_path / "a.xml").write_text("<language/>", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    other = os.path.join(str(tmp_path), "b.xml")
+    assert convert(tmp_path, syntax_definitions=["a.xml", other])
+    assert [a for a in seen["cmd"] if a.startswith("--syntax-definition")] == [
+        f"--syntax-definition={os.path.join(os.getcwd(), 'a.xml')}",
+        f"--syntax-definition={other}",
+    ]
+
+
+def test_convert_passes_no_syntax_definition_by_default(monkeypatch, tmp_path):
+    seen = capture_pandoc(monkeypatch)
+    assert convert(tmp_path)
+    assert not any(a.startswith("--syntax-definition") for a in seen["cmd"])
+
+
+def test_no_highlight_drops_the_syntax_definitions(monkeypatch, tmp_path):
+    seen = capture_pandoc(monkeypatch)
+    assert convert(tmp_path, use_highlight=False, syntax_definitions=["/x/a.xml"])
+    assert not any(a.startswith("--syntax-definition") for a in seen["cmd"])
+
+
+def test_parser_collects_repeated_syntax_definitions(monkeypatch, tmp_path):
+    (tmp_path / "a.xml").write_text("<language/>", encoding="utf-8")
+    (tmp_path / "b.xml").write_text("<language/>", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    args = cli.build_parser().parse_args(
+        ["--syntax-definition", "a.xml", "--syntax-definition", "b.xml", "in.md"])
+    assert args.syntax_definition == [os.path.join(os.getcwd(), "a.xml"),
+                                      os.path.join(os.getcwd(), "b.xml")]
+    assert cli.build_parser().parse_args(["in.md"]).syntax_definition == []
+
+
+def test_parser_rejects_a_missing_syntax_definition(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.build_parser().parse_args(
+            ["--syntax-definition", str(tmp_path / "absent.xml"), "in.md"])
+    assert exc.value.code == 2
+    assert "no such file" in capsys.readouterr().err
+
+
+def test_main_passes_the_syntax_definitions(monkeypatch, tmp_path):
+    md = tmp_path / "doc.md"
+    md.write_text("# T\n", encoding="utf-8")
+    xml = tmp_path / "lang.xml"
+    xml.write_text("<language/>", encoding="utf-8")
+    seen = {}
+
+    def fake_convert(input_path, pdf, **kw):
+        seen.update(kw)
+        return True
+
+    monkeypatch.setattr(cli, "pandoc_available", lambda: True)
+    monkeypatch.setattr(cli, "convert", fake_convert)
+    monkeypatch.setattr(cli.sys, "argv", ["md2pdf", "--pdf-engine", "wkhtmltopdf",
+                                          "--syntax-definition", str(xml),
+                                          str(md), str(tmp_path / "o.pdf")])
+    try:
+        cli.main()
+    except SystemExit as exc:
+        assert not exc.code
+    assert seen["syntax_definitions"] == [str(xml)]

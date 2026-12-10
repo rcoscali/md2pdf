@@ -54,6 +54,8 @@ Code blocks are syntax-highlighted by pandoc. A fenced block without a
 language tag gets one guessed from strong clues (diff, xml, html, cmake,
 makefile, bash, cpp, c, javascript), or stays plain. --highlight-style picks
 one of pandoc's styles (HIGHLIGHT_STYLES); --no-highlight turns both off.
+--syntax-definition FILE, repeatable, gives pandoc a KDE syntax definition
+(XML) so that it colours a language it does not know; md2pdf carries none.
 
 Math formulas ($…$ and $$…$$) are rendered as images: --math mathjax (the
 default) uses a pinned MathJax (MATHJAX_VERSION) installed with npm in
@@ -3642,6 +3644,7 @@ def convert(
     plantuml_server: str | None = None,
     use_highlight: bool = True,
     highlight_style: str = HIGHLIGHT_DEFAULT_STYLE,
+    syntax_definitions: list[str] | tuple[str, ...] = (),
     math_engine: str = MATH_DEFAULT_ENGINE,
     ascii_art: str = BOX_ART_DEFAULT_MODE,
     ascii_art_font: str | None = None,
@@ -3796,6 +3799,10 @@ def convert(
             "--metadata", f"title={title}",
             *(["--variable", "md2pdf-title-block=1"] if show_title else []),
             *pandoc_highlight_args(highlight_style if use_highlight else None),
+            # pandoc runs in the document's directory: a relative path would
+            # be read from there, not from where md2pdf was called.
+            *([f"--syntax-definition={os.path.abspath(path)}"
+               for path in syntax_definitions] if use_highlight else []),
         ]
         _verbose(f"Running, in {md_dir}: {shlex.join(cmd)}")
         pandoc_started = time.monotonic()
@@ -3894,6 +3901,13 @@ def _plantuml_server(text: str) -> str:
     return text.rstrip("/")
 
 
+def _syntax_definition(text: str) -> str:
+    """argparse type of --syntax-definition: an existing file, made absolute."""
+    if not os.path.isfile(text):
+        raise argparse.ArgumentTypeError(f"no such file: '{text}'")
+    return os.path.abspath(text)
+
+
 def _toc_depth(text: str) -> int:
     """argparse type of --toc-depth: a heading level, 0 for no table of contents."""
     try:
@@ -3938,7 +3952,8 @@ _COMPLETION_PROG = "md2pdf"
 # --ascii-art-font is included even though a only-files filter would be tidier:
 # the point is to reach the .ttf quickly, and a shell filters by extension far
 # better than a completer guessing which font folders to search.
-COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine", "--ascii-art-font", "--plantuml-jar"})
+COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine", "--ascii-art-font", "--plantuml-jar",
+                                     "--syntax-definition"})
 
 
 @dataclass(frozen=True)
@@ -4259,6 +4274,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="No syntax highlighting, and no guessing of untagged blocks' language",
     )
     parser.add_argument(
+        "--syntax-definition", metavar="FILE.xml", type=_syntax_definition,
+        action="append", default=[],
+        help="KDE syntax definition (XML) of a language pandoc does not know, "
+             "to colour the blocks tagged with it; repeat for several "
+             "languages. Ignored with --no-highlight",
+    )
+    parser.add_argument(
         "--math", choices=MATH_ENGINES, default=MATH_DEFAULT_ENGINE,
         help="Renderer of $…$ and $$…$$ formulas (default: %(default)s): mathjax "
              "(pinned, installed with npm on first use), latex (latex + dvisvgm, "
@@ -4378,6 +4400,7 @@ def main():
                 plantuml_server=args.plantuml_server,
                 use_highlight=not args.no_highlight,
                 highlight_style=args.highlight_style,
+                syntax_definitions=args.syntax_definition,
                 math_engine=args.math,
                 ascii_art=args.ascii_art,
                 ascii_art_font=args.ascii_art_font,

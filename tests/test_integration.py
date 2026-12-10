@@ -189,6 +189,51 @@ def test_dark_style_converts_without_weasyprint_warnings(tmp_path):
     assert "WARNING" not in res.stderr.upper(), res.stderr
 
 
+# A language pandoc does not know: one keyword, coloured as a preprocessor
+# directive so that the fill of PYGMENTS_PREPROCESSOR_FILL proves it was read.
+TOY_SYNTAX = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language>
+<language name="Toy" section="Other" extensions="*.toy" version="1" kateversion="5.0">
+  <highlighting>
+    <list name="words"><item>frobnicate</item></list>
+    <contexts>
+      <context name="Normal" attribute="Normal" lineEndContext="#stay">
+        <keyword attribute="Word" context="#stay" String="words"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Normal" defStyleNum="dsNormal"/>
+      <itemData name="Word" defStyleNum="dsPreprocessor"/>
+    </itemDatas>
+  </highlighting>
+</language>
+"""
+
+
+def _convert_toy(tmp_path, *options):
+    (tmp_path / "docs").mkdir()
+    md = tmp_path / "docs" / "toy.md"
+    md.write_text("# Toy\n\n```toy\nfrobnicate the widget\n```\n", encoding="utf-8")
+    (tmp_path / "toy.xml").write_text(TOY_SYNTAX, encoding="utf-8")
+    out = tmp_path / "toy.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    # A relative path, from a directory that is not the document's.
+    res = subprocess.run([sys.executable, "-m", "md2pdf", *options, str(md), str(out)],
+                         capture_output=True, text=True, env=env, timeout=900,
+                         cwd=str(tmp_path))
+    assert res.returncode == 0, res.stderr
+    return b"".join(p.get_contents().get_data() for p in pypdf.PdfReader(str(out)).pages)
+
+
+def test_syntax_definition_colours_an_unknown_language(tmp_path):
+    assert PYGMENTS_PREPROCESSOR_FILL in _convert_toy(
+        tmp_path, "--syntax-definition", "toy.xml")
+
+
+def test_unknown_language_stays_plain_without_its_definition(tmp_path):
+    assert PYGMENTS_PREPROCESSOR_FILL not in _convert_toy(tmp_path)
+
+
 MATH_DOC = ("# Math\n\nInline $\\frac{a}{b}$ text.\n\n"
             "$$\\sum_{n=1}^{\\infty} \\frac{1}{n^2}$$\n\n"
             "$$E = mc^2 \\tag{1}$$\n")

@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `--syntax-definition FILE`, repeatable: a KDE syntax definition (XML) given
+  to pandoc, so that the blocks tagged with a language pandoc does not know
+  are coloured with the chosen `--highlight-style`. md2pdf ships no
+  definition; a relative path is read from the directory md2pdf is called in,
+  a missing file stops md2pdf before the conversion, and `--no-highlight`
+  ignores the option. The completion scripts complete a file name for it.
+
 ## [1.7.1] - 2026-12-05
 
 ### Added
