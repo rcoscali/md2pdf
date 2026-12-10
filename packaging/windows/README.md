@@ -12,6 +12,7 @@ publishes it is in [RELEASE.md](../../RELEASE.md).
 | `smoke-test.ps1` | Installs and uses the zip and the MSI, as a user would, and uninstalls them |
 | `components.json` | The pins: version, URL, SHA-256 and licence of each embedded component |
 | `md2pdf.cmd` | The launcher, the only program on the `PATH` |
+| `explorer\convert.cmd` | What the Explorer menu runs: the launcher, on the file that was clicked |
 | `md2pdf.wxs` | The WiX source of the MSI |
 | `licenses\` | The licence texts committed to the repository and shipped in the package |
 
@@ -23,6 +24,7 @@ as it is, every entry under `md2pdf/`; the MSI installs it as it is.
 ```text
 md2pdf\
   md2pdf.cmd         launcher
+  explorer\          convert.cmd, the command of the Explorer menu
   md2pdf.py          a copy of the checked-out src\md2pdf\cli.py, which build.ps1 verifies by hash
   README.md  CHANGELOG.md  LICENSE
   VERSIONS.txt       name, version and download address of md2pdf and of each component
@@ -91,6 +93,66 @@ cmd.exe can miss labels in a file that has only LF.
 An unquoted argument containing `&` is split by cmd.exe before the launcher
 sees it. This cannot be fixed in a `.cmd` file; the user must quote such
 arguments.
+
+## The Explorer menu
+
+The MSI registers the verb `md2pdf`, shown as "Convert to PDF with md2pdf",
+under `Software\Classes\SystemFileAssociations\.md\shell` and the same key
+for `.markdown`, in `HKCU` for a per-user installation and in `HKLM` for a
+per-machine one (`HKMU` in the source). A verb on `SystemFileAssociations`
+shows whatever program is associated with the extension, and associates
+nothing. Its command is:
+
+```text
+"<System32>\cmd.exe" /d /c ""<install directory>\explorer\convert.cmd" "%1""
+```
+
+Explorer replaces `%1` and gives the string to `CreateProcess`. cmd.exe is
+named in full, and the two quoted paths stand between one more pair of
+quotes: with `/c`, cmd.exe removes that outer pair and reads the rest as
+written, so a path with spaces or `&` stays one argument. A path with `%` is
+not safe: cmd.exe expands `%name%`. This is a classic verb; the menu of
+Windows 11 shows it under "Show more options" only. An entry in that menu
+itself needs a shell extension in a signed package with an identity, which
+this package does not have.
+
+`explorer\convert.cmd` finds the package directory as the parent of its own
+(read in a subroutine, like the launcher's), then runs
+`md2pdf.cmd %MD2PDF_EXPLORER_OPTIONS% "<file>"`: with no output argument,
+md2pdf writes the PDF next to the file. It returns md2pdf's exit code; when
+that is not 0 it first prints a line and waits for a key, so that the window
+Explorer opened does not close on the error. With its input closed or
+redirected from `NUL`, as in the smoke test, that wait ends at once. It is in
+a subdirectory because the directory of `md2pdf.cmd` is on the `PATH` and
+must expose one program only.
+
+Two public properties drive it, from the installer's "Explorer menu" page or
+from the `msiexec` command line: `EXPLORERMENU` (`1` or `0`) and
+`EXPLOREROPTIONS`. How the MSI handles them:
+
+- `EXPLORERMENU = "1"` installs the component with the two verbs; any other
+  value, or none, installs instead a marker, the value `ExplorerMenu` = `0`
+  of `Software\md2pdf` in the hive of the scope.
+- A non-empty `EXPLOREROPTIONS` installs an `Environment` element that sets
+  `MD2PDF_EXPLORER_OPTIONS` to it, in the user's environment or the system's
+  by scope, with the same two conditions as the `PATH`.
+- Four registry searches read the marker and the variable back, in both
+  hives, into properties of their own: `AppSearch` would overwrite a value
+  given on the command line if it wrote to the public ones. Three property
+  assignments (`SetProperty`) then give `EXPLOREROPTIONS` the value found,
+  the user's first, and `EXPLORERMENU` the value `1` unless the marker was
+  found. None replaces a value given to `msiexec`. This is what makes an
+  upgrade keep the choices: `AppSearch` runs before the older version is
+  removed.
+- The assignments run once (`Sequence="first"`): before the dialogs, which
+  therefore show the remembered values, or in the execute sequence of a
+  silent installation. The dialog sets `EXPLORERMENUDLG` when it is answered,
+  and no assignment runs after that: an unticked box and an emptied field are
+  answers. The tick box removes `EXPLORERMENU` when unticked, which is why
+  the property has no default in the Property table and the default is an
+  assignment.
+- The three properties and the four search properties are secure, so that
+  they reach the elevated part of an all-users installation.
 
 ## components.json and the bump of a component
 
@@ -201,13 +263,20 @@ to check `$LASTEXITCODE`. The scenarios:
 2. The MSI installed for the current user: one per-user product, files under
    `%LOCALAPPDATA%\Programs\md2pdf` and nowhere under `%ProgramFiles%`, the
    directory once in the user `PATH` and not in the system `PATH`, a
-   successful conversion; then uninstalled: no product, no directory, no
-   `PATH` entry left.
-3. The same for all users (`ALLUSERS=1`): `%ProgramFiles%\md2pdf` and the
-   system `PATH`.
-4. The upgrade from an older MSI: one product at the new version, one
-   uninstall entry, one `PATH` entry, a working md2pdf; then the older MSI is
-   refused.
+   successful conversion; the Explorer menu registered in `HKCU` only, with
+   no options variable, and its command converting a file whose name has a
+   space, `&` and parentheses, then failing on a missing file without
+   waiting for a key; then uninstalled: no product, no directory, no `PATH`
+   entry, no menu entry, variable or marker left.
+3. The same for all users (`ALLUSERS=1`), with `EXPLOREROPTIONS=-v`:
+   `%ProgramFiles%\md2pdf`, the system `PATH`, the menu in `HKLM` only, the
+   variable in the system environment, and a menu conversion whose output is
+   the verbose one.
+4. The upgrade from an older MSI, installed with `EXPLORERMENU=0
+   EXPLOREROPTIONS=--no-toc`: one product at the new version, one uninstall
+   entry, one `PATH` entry, a working md2pdf; the menu still declined and
+   the options kept when the older version had the menu, the default menu
+   when it is from before it; then the older MSI is refused.
 5. The `PATH` entry exposes md2pdf only: the only program in the directory is
    `md2pdf.cmd`, and `python`, `pandoc`, `dot` and `weasyprint` are not found.
 
@@ -249,11 +318,13 @@ the smoke test (see [RELEASE.md](../../RELEASE.md)).
   uninstall first, or both stay installed, with two `PATH` entries. Rebuilding
   an MSI without changing the version does not replace what is installed
   either.
-- No custom action of its own. The only ones in the MSI belong to the WiX UI
-  extension's dialogs (the Print button of the licence dialog) and do not run
-  in a silent installation.
+- No code of its own. The package's only actions are the three property
+  assignments of [the Explorer menu](#the-explorer-menu). The others in the
+  MSI belong to the WiX UI extension's dialogs (the Print button of the
+  licence dialog) and do not run in a silent installation.
 - Dialogs: welcome, licence (from `LICENSE`, converted to RTF by `build.ps1`),
-  scope (current user preselected), ready to install, and the maintenance
+  scope (current user preselected), Explorer menu (`ExplorerMenuDlg`, the
+  only dialog authored here), ready to install, and the maintenance
   dialogs. The package has one feature, so there is nothing to modify, only
   to repair or remove.
 
