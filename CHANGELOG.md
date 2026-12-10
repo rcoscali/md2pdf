@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-10
+
 ### Added
 
 - The Windows MSI adds "Convert to PDF with md2pdf" to the menu Explorer
