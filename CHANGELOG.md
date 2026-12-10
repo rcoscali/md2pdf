@@ -6,6 +6,19 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The Windows MSI adds "Convert to PDF with md2pdf" to the menu Explorer
+  shows on a right click on a `.md` or `.markdown` file: the PDF is written
+  next to the file, and the console window stays open when the conversion
+  fails. On Windows 11 the entry is under "Show more options". The installer
+  has a page for it, with a box to decline the menu and a field for the
+  options md2pdf is run with; `EXPLORERMENU=0` and `EXPLOREROPTIONS="..."`
+  do the same on the `msiexec` command line. The options are kept in the
+  environment variable `MD2PDF_EXPLORER_OPTIONS`, which can be changed
+  afterwards. An upgrade keeps both choices, and uninstalling removes the
+  entry and the variable. The portable zip adds no menu.
+
 ## [1.7.2] - 2026-12-10
 
 ### Added

@@ -215,9 +215,10 @@ the MSI or the zip below.
 Download `md2pdf-X.Y.Z-windows-x64.msi` from the
 [release page](https://github.com/rcoscali/md2pdf/releases), check it as
 described in [Verify the download](#verify-the-download), and double-click it.
-The installer shows the licence, then asks whether to install for the
-current user (preselected) or for all users, then installs. Choosing "all
-users" requires administrator rights; Windows asks for them.
+The installer shows the licence, asks whether to install for the current
+user (preselected) or for all users, asks about the
+[Explorer menu](#the-explorer-menu), then installs. Choosing "all users"
+requires administrator rights; Windows asks for them.
 
 For a silent installation, as a deployment tool runs it, use `msiexec`. For
 the current user only, with no administrator rights:
@@ -255,6 +256,51 @@ md2pdf --version
 ```
 
 It prints `md2pdf` followed by the version.
+
+#### The Explorer menu
+
+The MSI adds an entry, "Convert to PDF with md2pdf", to the menu Explorer
+shows on a right click on a `.md` or `.markdown` file. It converts that file
+and writes the PDF next to it, with the same name. A console window shows
+md2pdf at work and closes when the PDF is written; if the conversion fails,
+it stays open until a key is pressed, so that the messages can be read.
+Several selected files are converted one after the other, each in its window.
+
+On Windows 11 the entry is under "Show more options" (or Shift + right
+click); on Windows 10 it is in the menu itself. It is added for the current
+user or for all users, like the rest of the installation, whatever program
+opens Markdown files, and without changing which one does. The portable zip
+adds no menu.
+
+The page "Explorer menu" of the installer has a box to tick, ticked at first,
+and a field for the options md2pdf is run with from the menu, empty at first:
+md2pdf's defaults. In a silent installation the same two choices are
+properties on the command line:
+
+```powershell
+msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn EXPLORERMENU=0
+msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn EXPLOREROPTIONS="--highlight-style breezedark --dot-auto-layout"
+```
+
+| Property | Value | Effect |
+|---|---|---|
+| `EXPLORERMENU` | `1` (default) or `0` | Add the menu entry, or not |
+| `EXPLOREROPTIONS` | md2pdf options | Options of every conversion started from the menu |
+
+The options are kept in the environment variable `MD2PDF_EXPLORER_OPTIONS`,
+of the user or of the system according to the scope. To change them later,
+change that variable in Windows' settings ("Edit environment variables"); to
+have none, delete it. The variable is read when the menu is used, so no
+reinstallation is needed, but Explorer may have to be restarted, or the
+session reopened, before it sees the new value.
+
+An upgrade keeps both choices: a menu that was declined stays out, and the
+options stay what they were, changed by hand or not, unless the property is
+given again. Uninstalling removes the menu entry and the variable.
+
+A file whose name contains `%` may not be found: cmd.exe, which runs the
+menu's command, reads `%name%` as a variable. Convert such a file from a
+terminal.
 
 Limits of the installer:
 
@@ -462,7 +508,8 @@ access once.
   single. To uninstall, use "Installed apps" in Windows Settings, or, with
   the MSI of the installed version, `msiexec /x md2pdf-X.Y.Z-windows-x64.msi /qn`
   (from an administrator prompt for an all-users installation). The
-  installation directory and its `PATH` entry are removed.
+  installation directory, its `PATH` entry, the Explorer menu entry and its
+  options variable are removed.
 - Zip: delete the folder, and unpack the newer zip in its place.
 
 Uninstalling does not remove `%LOCALAPPDATA%\md2pdf`, where md2pdf stored

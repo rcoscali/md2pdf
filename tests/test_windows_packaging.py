@@ -60,8 +60,67 @@ def test_wix_source_invariants():
     assert upgrade, "UpgradeCode must be a literal GUID, never generated"
     assert "MajorUpgrade" in wxs
     assert "CustomAction" not in wxs
-    assert wxs.count("<Environment") == 2          # user PATH and system PATH
+    # user PATH and system PATH, then the Explorer menu's options, per scope
+    assert wxs.count("<Environment") == 4
+    assert wxs.count('Name="PATH"') == 2
     assert "python.exe" not in wxs                 # files are harvested, none named
+
+
+def test_explorer_command_contract():
+    cmd = (ROOT / "packaging/windows/explorer/convert.cmd").read_text(encoding="ascii")
+    # The package's launcher, one directory up, with the options variable
+    # before the file name, which stays one quoted argument.
+    assert r'"%MD2PDF_EXPLORER_PACKAGE%\md2pdf.cmd" %MD2PDF_EXPLORER_OPTIONS% "%~1"' in cmd
+    assert '"%~dp0.."' in cmd
+    # A failed conversion keeps the window open and returns md2pdf's code.
+    assert "pause >nul" in cmd
+    assert cmd.index("pause >nul") < cmd.index("exit /b %MD2PDF_EXPLORER_STATUS%")
+    assert 'if "%MD2PDF_EXPLORER_STATUS%"=="0" exit /b 0' in cmd
+
+
+def test_explorer_command_keeps_crlf_line_endings():
+    data = (ROOT / "packaging/windows/explorer/convert.cmd").read_bytes()
+    lines = data.split(b"\n")
+    assert lines[-1] == b""
+    assert all(line.endswith(b"\r") for line in lines[:-1])
+    assert b"call :set_package\r\n" in data
+
+
+def test_explorer_command_is_packaged_outside_the_path_directory():
+    # The directory of md2pdf.cmd goes on the PATH and holds that one program.
+    build = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+    assert r"(Join-Path $Bundle 'explorer\convert.cmd')" in build
+    assert "'md2pdf/explorer/convert.cmd'" in build
+    assert [p.name for p in (ROOT / "packaging/windows").glob("*.cmd")] == ["md2pdf.cmd"]
+
+
+def test_wix_explorer_menu():
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    command = ('Value="&quot;[System64Folder]cmd.exe&quot; /d /c '
+               '&quot;&quot;[InstallDir]explorer\\convert.cmd&quot; &quot;%1&quot;&quot;"')
+    assert wxs.count(command) == 2
+    for extension in (".md", ".markdown"):
+        key = rf'Root="HKMU" Key="Software\Classes\SystemFileAssociations\{extension}\shell\md2pdf"'
+        assert key in wxs, extension
+    assert "HKCR" not in wxs                       # the verb takes over no file type
+    # Chosen in the dialog or on the command line, kept by an upgrade.
+    for name in ("EXPLORERMENU", "EXPLOREROPTIONS", "EXPLORERMENUDLG"):
+        assert f'<Property Id="{name}" Secure="yes" />' in wxs, name
+    assert wxs.count("<RegistrySearch") == 4
+    assert wxs.count("<SetProperty") == 3          # property assignments, no code
+    assert 'Name="MD2PDF_EXPLORER_OPTIONS" Value="[EXPLOREROPTIONS]"' in wxs
+    assert '<Dialog Id="ExplorerMenuDlg"' in wxs
+    assert 'Property="EXPLORERMENU" CheckBoxValue="1"' in wxs
+
+
+def test_smoke_test_names_the_menu_as_the_wix_source_does():
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    smoke = (ROOT / "packaging/windows/smoke-test.ps1").read_text(encoding="utf-8")
+    for needle in (r"Software\Classes\SystemFileAssociations\.md\shell\md2pdf",
+                   r"Software\Classes\SystemFileAssociations\.markdown\shell\md2pdf",
+                   "Convert to PDF with md2pdf", "MD2PDF_EXPLORER_OPTIONS",
+                   r"Software\md2pdf", "ExplorerMenu"):
+        assert needle in wxs and needle in smoke, needle
 
 
 def test_readme_names_embedded_versions_and_commands():
@@ -70,7 +129,9 @@ def test_readme_names_embedded_versions_and_commands():
         assert COMPONENTS[name]["version"] in readme, name
     for needle in ("winget install rcoscali.md2pdf", "msiexec /i", "/qn", "ALLUSERS=1",
                    r"%LOCALAPPDATA%\Programs\md2pdf", r"%ProgramFiles%\md2pdf",
-                   "SHA256SUMS", "SmartScreen"):
+                   "SHA256SUMS", "SmartScreen", "Convert to PDF with md2pdf",
+                   "EXPLORERMENU=0", "EXPLOREROPTIONS=", "MD2PDF_EXPLORER_OPTIONS",
+                   "Show more options"):
         assert needle in readme, needle
 
 

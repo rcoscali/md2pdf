@@ -22,7 +22,15 @@
   single directory tree serves both scopes. Nothing is installed under a
   profile folder, hence no HKCU key paths (ICE38/ICE64 do not apply).
 
-  The package authors no custom action of its own. The only ones in the MSI
+  The Explorer menu ("Convert to PDF with md2pdf" on .md and .markdown files)
+  and its options are chosen in a dialog, or with the public properties
+  EXPLORERMENU (1, the default, or 0) and EXPLOREROPTIONS (the options the
+  menu passes to md2pdf) on the msiexec command line. Both choices are found
+  again by AppSearch at the next installation, so that an upgrade keeps them.
+
+  The package runs no code of its own during an installation. Its only
+  actions are three property assignments (SetProperty), which give the two
+  properties above their remembered or default value. The others in the MSI
   come with the WiX UI extension's dialogs (printing the licence, run only when
   its Print button is clicked) and never run in a silent installation.
 -->
@@ -69,6 +77,58 @@
          Restart Manager. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
+    <!-- The Explorer menu. EXPLORERMENU and EXPLOREROPTIONS are public and
+         secure, so that the value typed in the dialog, or given to msiexec,
+         reaches the elevated part of an all-users installation. Neither has
+         a default in the Property table: an absent EXPLORERMENU is how an
+         unticked box reads, and "given on the command line" must be told
+         from "not given". EXPLORERMENUDLG is set when the dialog was
+         answered: its answer is final, an emptied field included.
+
+         What a previous installation chose is read back before anything is
+         removed: the options from the environment variable the package set
+         (so a value the user changed by hand since is kept too), the menu
+         switched off from the marker the package writes in that case. The
+         search properties are separate from the public ones because AppSearch
+         would overwrite a value given on the command line. The per-user
+         value is preferred to the system one. -->
+    <Property Id="EXPLORERMENU" Secure="yes" />
+    <Property Id="EXPLOREROPTIONS" Secure="yes" />
+    <Property Id="EXPLORERMENUDLG" Secure="yes" />
+    <Property Id="EXPLOREROPTIONSUSER" Secure="yes">
+      <RegistrySearch Id="ExplorerOptionsUser" Root="HKCU" Key="Environment"
+                      Name="MD2PDF_EXPLORER_OPTIONS" Type="raw" />
+    </Property>
+    <Property Id="EXPLOREROPTIONSMACHINE" Secure="yes">
+      <RegistrySearch Id="ExplorerOptionsMachine" Root="HKLM"
+                      Key="SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+                      Name="MD2PDF_EXPLORER_OPTIONS" Type="raw" />
+    </Property>
+    <Property Id="EXPLORERMENUOFFUSER" Secure="yes">
+      <RegistrySearch Id="ExplorerMenuOffUser" Root="HKCU" Key="Software\md2pdf"
+                      Name="ExplorerMenu" Type="raw" />
+    </Property>
+    <Property Id="EXPLORERMENUOFFMACHINE" Secure="yes">
+      <RegistrySearch Id="ExplorerMenuOffMachine" Root="HKLM" Key="Software\md2pdf"
+                      Name="ExplorerMenu" Type="raw" />
+    </Property>
+
+    <!-- Sequence="first": in the UI sequence when there are dialogs, which
+         then show these values, and once only; in the execute sequence of a
+         silent installation. A value given to msiexec is never replaced, and
+         nothing is assigned once the dialog was answered. The menu is on
+         unless it was declined before: left unset then, which is also how
+         the dialog shows an unticked box. -->
+    <SetProperty Action="ExplorerOptionsFromUser" Id="EXPLOREROPTIONS" Value="[EXPLOREROPTIONSUSER]"
+                 After="AppSearch" Sequence="first"
+                 Condition="NOT EXPLOREROPTIONS AND EXPLOREROPTIONSUSER AND NOT EXPLORERMENUDLG" />
+    <SetProperty Action="ExplorerOptionsFromMachine" Id="EXPLOREROPTIONS" Value="[EXPLOREROPTIONSMACHINE]"
+                 After="ExplorerOptionsFromUser" Sequence="first"
+                 Condition="NOT EXPLOREROPTIONS AND EXPLOREROPTIONSMACHINE AND NOT EXPLORERMENUDLG" />
+    <SetProperty Action="ExplorerMenuDefault" Id="EXPLORERMENU" Value="1"
+                 After="ExplorerOptionsFromMachine" Sequence="first"
+                 Condition="NOT EXPLORERMENU AND NOT EXPLORERMENUOFFUSER AND NOT EXPLORERMENUOFFMACHINE AND NOT EXPLORERMENUDLG" />
+
     <!-- The directory id is mixed case, that is a private property: it is
          resolved again by the execution sequence once the scope is final,
          never carried over from the dialogs. -->
@@ -105,9 +165,56 @@
         <Environment Id="SystemPathEntry" Name="PATH" Value="[InstallDir]" Action="set" Part="last"
                      System="yes" Permanent="no" />
       </Component>
+
+      <!-- The Explorer menu: a verb on the .md and .markdown extensions
+           themselves (SystemFileAssociations), so that it shows whatever
+           program opens those files, and without taking them over. HKMU is
+           HKCU in a per-user installation and HKLM in a per-machine one.
+           The command names cmd.exe in full: Explorer hands the string to
+           CreateProcess, and cmd.exe then reads the two quoted paths between
+           the outer quotes as they are, "&" and spaces included. -->
+      <Component Id="ExplorerMenu" Directory="InstallDir" Guid="4EFA4C00-69DC-4C2D-810C-1C8BD412952E"
+                 Condition="EXPLORERMENU = &quot;1&quot;">
+        <RegistryKey Root="HKMU" Key="Software\Classes\SystemFileAssociations\.md\shell\md2pdf">
+          <RegistryValue Type="string" Value="Convert to PDF with md2pdf" KeyPath="yes" />
+          <RegistryValue Key="command" Type="string"
+                         Value="&quot;[System64Folder]cmd.exe&quot; /d /c &quot;&quot;[InstallDir]explorer\convert.cmd&quot; &quot;%1&quot;&quot;" />
+        </RegistryKey>
+        <RegistryKey Root="HKMU" Key="Software\Classes\SystemFileAssociations\.markdown\shell\md2pdf">
+          <RegistryValue Type="string" Value="Convert to PDF with md2pdf" />
+          <RegistryValue Key="command" Type="string"
+                         Value="&quot;[System64Folder]cmd.exe&quot; /d /c &quot;&quot;[InstallDir]explorer\convert.cmd&quot; &quot;%1&quot;&quot;" />
+        </RegistryKey>
+      </Component>
+
+      <!-- The menu was declined: remembered, so that an upgrade does not
+           bring it back. Removed with the package. -->
+      <Component Id="ExplorerMenuOff" Directory="InstallDir" Guid="7C588D3D-853D-40EB-B392-096C7D0BE133"
+                 Condition="NOT (EXPLORERMENU = &quot;1&quot;)">
+        <RegistryValue Root="HKMU" Key="Software\md2pdf" Name="ExplorerMenu" Type="string" Value="0"
+                       KeyPath="yes" />
+      </Component>
+
+      <!-- The options of the menu: the environment variable convert.cmd
+           reads, in the user's environment or the system's by scope, like the
+           PATH above. Set only when options were given, removed with the
+           package; it can be changed afterwards in Windows' settings. -->
+      <Component Id="UserExplorerOptions" Directory="InstallDir" Guid="D0E627E8-73C2-4DBA-8303-40E05E39B4AB"
+                 Condition="EXPLOREROPTIONS AND NOT (ALLUSERS = 1 OR (ALLUSERS = 2 AND MSIINSTALLPERUSER &lt;&gt; &quot;1&quot;))">
+        <CreateFolder />
+        <Environment Id="UserExplorerOptionsEntry" Name="MD2PDF_EXPLORER_OPTIONS" Value="[EXPLOREROPTIONS]"
+                     Action="set" Part="all" System="no" Permanent="no" />
+      </Component>
+      <Component Id="SystemExplorerOptions" Directory="InstallDir" Guid="55FCF626-E362-4B7E-9FBF-CA9C56ADE01D"
+                 Condition="EXPLOREROPTIONS AND (ALLUSERS = 1 OR (ALLUSERS = 2 AND MSIINSTALLPERUSER &lt;&gt; &quot;1&quot;))">
+        <CreateFolder />
+        <Environment Id="SystemExplorerOptionsEntry" Name="MD2PDF_EXPLORER_OPTIONS" Value="[EXPLOREROPTIONS]"
+                     Action="set" Part="all" System="yes" Permanent="no" />
+      </Component>
     </Feature>
 
-    <!-- Dialogs: welcome, licence, scope (just for you / all users), ready. -->
+    <!-- Dialogs: welcome, licence, scope (just for you / all users), Explorer
+         menu, ready. -->
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <ui:WixUI Id="md2pdf_UI" />
   </Package>
@@ -153,6 +260,7 @@
       <DialogRef Id="WelcomeDlg" />
       <DialogRef Id="LicenseAgreementDlg" />
       <DialogRef Id="InstallScopeDlg" />
+      <DialogRef Id="CancelDlg" />
       <DialogRef Id="VerifyReadyDlg" />
       <DialogRef Id="MaintenanceWelcomeDlg" />
       <DialogRef Id="MaintenanceTypeDlg" />
@@ -171,9 +279,13 @@
       <Publish Dialog="InstallScopeDlg" Control="Next" Property="ALLUSERS" Value="2" Order="1" Condition="WixAppFolder = &quot;WixPerUserFolder&quot;" />
       <Publish Dialog="InstallScopeDlg" Control="Next" Property="MSIINSTALLPERUSER" Value="1" Order="2" Condition="WixAppFolder = &quot;WixPerUserFolder&quot;" />
       <Publish Dialog="InstallScopeDlg" Control="Next" Property="ALLUSERS" Value="1" Order="3" Condition="WixAppFolder = &quot;WixPerMachineFolder&quot;" />
-      <Publish Dialog="InstallScopeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="4" />
+      <Publish Dialog="InstallScopeDlg" Control="Next" Event="NewDialog" Value="ExplorerMenuDlg" Order="4" />
 
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="InstallScopeDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="ExplorerMenuDlg" Control="Back" Event="NewDialog" Value="InstallScopeDlg" />
+      <Publish Dialog="ExplorerMenuDlg" Control="Next" Property="EXPLORERMENUDLG" Value="1" Order="1" />
+      <Publish Dialog="ExplorerMenuDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ExplorerMenuDlg" Order="1" Condition="NOT Installed" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="Installed AND PATCH" />
 
@@ -182,6 +294,41 @@
       <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
       <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
       <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+
+      <!-- The Explorer menu: a tick box bound to EXPLORERMENU (ticked sets it
+           to 1, unticked removes it) and the options, bound to
+           EXPLOREROPTIONS, greyed out while the box is unticked. Laid out
+           like the dialogs of the WiX UI extension, whose banner it uses. -->
+      <Dialog Id="ExplorerMenuDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="210" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Explorer menu" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Convert a Markdown file with a right click." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="MenuCheckBox" Type="CheckBox" X="20" Y="60" Width="330" Height="17"
+                 Property="EXPLORERMENU" CheckBoxValue="1"
+                 Text="&amp;Add &quot;Convert to PDF with md2pdf&quot; to the menu of .md and .markdown files" />
+        <Control Id="MenuNote" Type="Text" X="32" Y="80" Width="318" Height="30" NoPrefix="yes"
+                 Text="The PDF is written next to the file. On Windows 11 the entry is under &quot;Show more options&quot;." />
+
+        <Control Id="OptionsLabel" Type="Text" X="20" Y="122" Width="330" Height="15" NoPrefix="yes"
+                 Text="Options md2pdf is run with from that menu (optional):"
+                 DisableCondition="NOT (EXPLORERMENU = &quot;1&quot;)" EnableCondition="EXPLORERMENU = &quot;1&quot;" />
+        <Control Id="OptionsEdit" Type="Edit" X="20" Y="138" Width="330" Height="18"
+                 Property="EXPLOREROPTIONS" Text="{255}"
+                 DisableCondition="NOT (EXPLORERMENU = &quot;1&quot;)" EnableCondition="EXPLORERMENU = &quot;1&quot;" />
+        <Control Id="OptionsNote" Type="Text" X="20" Y="162" Width="330" Height="40" NoPrefix="yes"
+                 Text="For example: --highlight-style breezedark --dot-auto-layout. They are kept in the environment variable MD2PDF_EXPLORER_OPTIONS, which you can change later." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
     </UI>
 
     <UIRef Id="WixUI_Common" />

@@ -14,6 +14,13 @@ md2pdf-X.Y.Z-windows-x64.msi, stage\md2pdf, msi\License.rtf). Scenarios:
      the patch number incremented) and refused downgrade;
   5. the PATH entries the MSI adds expose md2pdf only.
 
+Scenarios 2 to 4 also check the Explorer menu the MSI adds to .md and
+.markdown files: its registry entries in the hive of the scope, the options
+variable, the marker of a declined menu, what an upgrade keeps of them, and
+that nothing of it is left after the uninstallation. The command the registry
+holds is run as Explorer runs it, started directly with the path of a file in
+place of %1.
+
 Every md2pdf run but one is a cmd.exe child process whose PATH is Windows'
 own directories plus the package directory, without PYTHONHOME or
 PYTHONPATH, started from another working directory, with the launcher quoted
@@ -115,6 +122,13 @@ if ($env:MD2PDF_SMOKE_LOGS) {
 $CommandTimeoutSeconds = 300
 $MsiexecTimeoutSeconds = 600
 $Tools = 'python', 'pandoc', 'dot', 'weasyprint'
+# The Explorer menu: its verb on each extension, the marker of a declined
+# menu, and the variable that holds its options (all as in md2pdf.wxs).
+$MenuVerbKeys = 'Software\Classes\SystemFileAssociations\.md\shell\md2pdf',
+                'Software\Classes\SystemFileAssociations\.markdown\shell\md2pdf'
+$MenuTitle = 'Convert to PDF with md2pdf'
+$MenuMarkerKey = 'Software\md2pdf'
+$MenuOptionsVariable = 'MD2PDF_EXPLORER_OPTIONS'
 $script:Failures = 0
 $script:WorkCount = 0
 
@@ -320,6 +334,180 @@ function Test-Conversion([string] $Label, [string] $PackageDir, [string] $PathEn
         "exit code $($r.ExitCode), output: $($r.Output.Trim())"
 }
 
+function Get-RegistryString([string] $Target, [string] $Key, [string] $Name) {
+    # The value $Name ('' for the default value) of $Key in HKCU ('User') or
+    # HKLM ('Machine'), 64-bit view, unexpanded; $null when it is absent.
+    $hive = if ($Target -eq 'Machine') { [Microsoft.Win32.RegistryHive]::LocalMachine }
+            else { [Microsoft.Win32.RegistryHive]::CurrentUser }
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $sub = $base.OpenSubKey($Key)
+        if ($null -eq $sub) {
+            return $null
+        }
+        try {
+            return $sub.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        } finally {
+            $sub.Dispose()
+        }
+    } finally {
+        $base.Dispose()
+    }
+}
+
+function Get-MenuCommand([string] $InstallDir) {
+    # The command md2pdf.wxs registers for an installation in $InstallDir.
+    return "`"$env:SystemRoot\System32\cmd.exe`" /d /c `"`"$InstallDir\explorer\convert.cmd`" `"%1`"`""
+}
+
+function Test-ExplorerMenu([string] $Label, [string] $Target, [string] $InstallDir) {
+    # The menu is registered in the hive of $Target ('User' or 'Machine') for
+    # an installation in $InstallDir, and not in the other hive; $Target
+    # 'None': in neither.
+    foreach ($key in $MenuVerbKeys) {
+        $extension = ($key -split '\\')[3]
+        foreach ($hive in 'User', 'Machine') {
+            $title = Get-RegistryString $hive $key ''
+            $command = Get-RegistryString $hive "$key\command" ''
+            if ($hive -eq $Target) {
+                Check "${Label}: $extension menu entry in the $hive hive" ($title -eq $MenuTitle) "title: $title"
+                $expected = Get-MenuCommand $InstallDir
+                Check "${Label}: $extension menu command in the $hive hive" ($command -eq $expected) `
+                    "found: $command; expected: $expected"
+            } else {
+                Check "${Label}: no $extension menu entry in the $hive hive" ($null -eq $title -and $null -eq $command) `
+                    "title: $title; command: $command"
+            }
+        }
+    }
+}
+
+function Test-MenuSettings([string] $Label, [string] $Target, [string] $Options, [bool] $Declined) {
+    # The options variable holds $Options in the environment of $Target (absent
+    # when $Options is empty) and is absent from the other one; the marker of
+    # a declined menu is there, or not, in the hive of $Target, never in the
+    # other. $Target 'None': nothing anywhere.
+    foreach ($hive in 'User', 'Machine') {
+        $value = [Environment]::GetEnvironmentVariable($MenuOptionsVariable, $hive)
+        $marker = Get-RegistryString $hive $MenuMarkerKey 'ExplorerMenu'
+        if ($hive -eq $Target) {
+            if ($Options) {
+                Check "${Label}: $MenuOptionsVariable is '$Options' in the $hive environment" ($value -ceq $Options) "found: $value"
+            } else {
+                Check "${Label}: no $MenuOptionsVariable in the $hive environment" (-not $value) "found: $value"
+            }
+            if ($Declined) {
+                Check "${Label}: declined menu remembered in the $hive hive" ($marker -eq '0') "found: $marker"
+            } else {
+                Check "${Label}: no declined-menu marker in the $hive hive" ($null -eq $marker) "found: $marker"
+            }
+        } else {
+            Check "${Label}: no $MenuOptionsVariable in the $hive environment" (-not $value) "found: $value"
+            Check "${Label}: no declined-menu marker in the $hive hive" ($null -eq $marker) "found: $marker"
+        }
+    }
+}
+
+function Invoke-MenuCommand([string] $Target, [string] $File, [string] $Options) {
+    # Runs the menu command registered for .md in the hive of $Target on
+    # $File, as Explorer does: %1 replaced by the path, then the program
+    # started directly with the rest as its command line, no shell in between
+    # (a shell would read the "&" of a file name). The environment is the one
+    # of Invoke-InCmd, without the package directory on the PATH, plus the
+    # options variable when $Options is given. Returns the exit code and what
+    # was printed, or $null when there is no usable command.
+    #
+    # The input is closed at once, so that the "press a key" of a failed
+    # conversion does not wait; the output is read while the command runs,
+    # and a command that is not over after $CommandTimeoutSeconds is killed
+    # with its children.
+    $registered = Get-RegistryString $Target "$($MenuVerbKeys[0])\command" ''
+    $parts = [regex]::Match([string] $registered, '^"([^"]+)" (.+)$')
+    if (-not $parts.Success) {
+        return $null
+    }
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($parts.Groups[1].Value)
+    $psi.Arguments = $parts.Groups[2].Value.Replace('%1', $File)
+    $psi.WorkingDirectory = Split-Path -Parent $File
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    foreach ($name in @($psi.Environment.Keys)) {
+        if ($name -in 'PATH', 'PYTHONHOME', 'PYTHONPATH', 'MD2PDF_BUNDLE', $MenuOptionsVariable) {
+            [void] $psi.Environment.Remove($name)
+        }
+    }
+    $psi.Environment['PATH'] = $WindowsPath
+    if ($Options) {
+        $psi.Environment[$MenuOptionsVariable] = $Options
+    }
+    Write-Host "    run     `"$($psi.FileName)`" $($psi.Arguments)"
+    $process = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $process.StandardInput.Close()
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $finished = $process.WaitForExit($CommandTimeoutSeconds * 1000)
+        if (-not $finished) {
+            $process.Kill($true)
+            [void] $process.WaitForExit(30000)
+        }
+        $output = ''
+        if ([System.Threading.Tasks.Task]::WaitAll(@($stdout, $stderr), 30000)) {
+            $output = $stdout.Result + $stderr.Result
+        }
+        if (-not $finished) {
+            Write-Host "    timed out after $CommandTimeoutSeconds s; what it printed:"
+            Show-Tail $output 80
+            throw "Timed out after $CommandTimeoutSeconds s: the Explorer menu command on $File"
+        }
+        return [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            Output   = $output
+        }
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Test-MenuConversion([string] $Label, [string] $Target, [string] $InstallDir, [string] $Options) {
+    # The menu command converts a file whose name has a space, "&" and
+    # parentheses, and writes the PDF next to it; with '-v' as $Options the
+    # output is the verbose one, without options it is not; on a file that
+    # does not exist it fails, says so, and does not wait for a key.
+    $work = New-WorkDirectory
+    $file = Join-Path $work 'menu & example (1).md'
+    Copy-Item -LiteralPath $Example -Destination $file
+    $r = Invoke-MenuCommand $Target $file $Options
+    Check "${Label}: the menu command is registered and can be run" ($null -ne $r)
+    if ($null -eq $r) {
+        return
+    }
+    Check "${Label}: menu conversion exits with 0" ($r.ExitCode -eq 0) "exit code $($r.ExitCode)"
+    if ($r.ExitCode -ne 0) {
+        Show-Tail $r.Output
+    }
+    Test-Pdf "$Label (menu)" (Join-Path $work 'menu & example (1).pdf')
+    $bundle = [regex]::Match($r.Output, '(?m), bundle (.+?)\r?$')
+    if ($Options -eq '-v') {
+        Check "${Label}: the menu passes $MenuOptionsVariable (-v shows bundle $InstallDir)" `
+            ($bundle.Success -and (Test-SamePath $bundle.Groups[1].Value $InstallDir)) `
+            $(if ($bundle.Success) { "shows $($bundle.Groups[1].Value)" } else { 'no bundle in the output' })
+    } else {
+        Check "${Label}: the menu passes no option of its own" (-not $bundle.Success) 'the output is the verbose one'
+    }
+
+    $missing = Join-Path $work 'no such file.md'
+    $r = Invoke-MenuCommand $Target $missing $Options
+    Check "${Label}: menu conversion of a missing file fails" ($null -ne $r -and $r.ExitCode -ne 0) `
+        "exit code $(if ($null -ne $r) { $r.ExitCode })"
+    Check "${Label}: it says so and asks for a key" `
+        ($null -ne $r -and $r.Output -match 'md2pdf could not convert' -and $r.Output -match 'Press a key') `
+        'no such message in the output'
+}
+
 function Test-OnlyLauncher([string] $Label, [string] $PathEntry) {
     # Scenario 5: a PATH entry added by the MSI exposes md2pdf and nothing else.
     $dir = ConvertTo-NormalPath $PathEntry
@@ -459,6 +647,8 @@ function Test-Uninstalled([string] $Label, [string] $Dir, [string] $Target) {
     Check "${Label}: no md2pdf product left" (@(Get-Md2pdfProducts).Count -eq 0)
     Check "${Label}: $Dir removed" (-not (Test-Path -LiteralPath $Dir))
     Check "${Label}: $Dir no longer in the $Target PATH" (@(Get-PathEntriesFor $Target $Dir).Count -eq 0)
+    Test-ExplorerMenu $Label 'None' $Dir
+    Test-MenuSettings $Label 'None' '' $false
 }
 
 function Invoke-Scenario([string] $Name, [scriptblock] $Body) {
@@ -630,6 +820,10 @@ Invoke-Scenario '2. MSI, per-user (default)' {
         Test-Conversion '2' $UserInstallDir $entries[0]
         Test-OnlyLauncher 'per-user' $entries[0]
     }
+    # The menu is there by default, with no option of its own.
+    Test-ExplorerMenu '2' 'User' $UserInstallDir
+    Test-MenuSettings '2' 'User' '' $false
+    Test-MenuConversion '2' 'User' $UserInstallDir ''
 
     $codes = Remove-Md2pdfProducts 'uninstall-per-user'
     Check '2: msiexec /x /qn succeeds' ($codes.Count -eq 1 -and $codes[0] -in 0, 3010) "exit codes $($codes -join ', ')"
@@ -639,8 +833,9 @@ Invoke-Scenario '2. MSI, per-user (default)' {
 # --- 3. Per-machine MSI ------------------------------------------------------
 
 Invoke-Scenario '3. MSI, per-machine (ALLUSERS=1)' {
-    $code = Invoke-Msiexec "/i `"$Msi`" ALLUSERS=1" 'install-per-machine'
-    Check '3: msiexec /i /qn ALLUSERS=1 succeeds' ($code -in 0, 3010) "exit code $code"
+    # EXPLOREROPTIONS: the options of the Explorer menu, here md2pdf's -v.
+    $code = Invoke-Msiexec "/i `"$Msi`" ALLUSERS=1 EXPLOREROPTIONS=-v" 'install-per-machine'
+    Check '3: msiexec /i /qn ALLUSERS=1 EXPLOREROPTIONS=-v succeeds' ($code -in 0, 3010) "exit code $code"
     $products = @(Get-Md2pdfProducts)
     Check '3: one per-machine md2pdf product installed' ($products.Count -eq 1 -and $products[0].PerMachine) `
         "$($products.Count) product(s)"
@@ -655,6 +850,9 @@ Invoke-Scenario '3. MSI, per-machine (ALLUSERS=1)' {
         Test-Conversion '3' $MachineInstallDir $entries[0]
         Test-OnlyLauncher 'per-machine' $entries[0]
     }
+    Test-ExplorerMenu '3' 'Machine' $MachineInstallDir
+    Test-MenuSettings '3' 'Machine' '-v' $false
+    Test-MenuConversion '3' 'Machine' $MachineInstallDir '-v'
 
     $codes = Remove-Md2pdfProducts 'uninstall-per-machine'
     Check '3: msiexec /x /qn succeeds' ($codes.Count -eq 1 -and $codes[0] -in 0, 3010) "exit codes $($codes -join ', ')"
@@ -675,8 +873,15 @@ Invoke-Scenario '4. Upgrade (per-user)' {
         $newer = New-UpgradeMsi $newVersion
     }
 
-    $code = Invoke-Msiexec "/i `"$older`"" 'upgrade-older'
+    # The older version is installed with the Explorer menu declined and
+    # options for it. An MSI from before the menu ignores both properties.
+    $code = Invoke-Msiexec "/i `"$older`" EXPLORERMENU=0 EXPLOREROPTIONS=--no-toc" 'upgrade-older'
     Check "4: older MSI installed ($([System.IO.Path]::GetFileName($older)))" ($code -in 0, 3010) "exit code $code"
+    $olderHasMenu = Test-Path -LiteralPath (Join-Path $UserInstallDir 'explorer\convert.cmd')
+    if ($olderHasMenu) {
+        Test-ExplorerMenu '4 (older)' 'None' $UserInstallDir
+        Test-MenuSettings '4 (older)' 'User' '--no-toc' $true
+    }
     $code = Invoke-Msiexec "/i `"$newer`"" 'upgrade-newer'
     Check "4: newer MSI installed over it ($([System.IO.Path]::GetFileName($newer)))" ($code -in 0, 3010) "exit code $code"
 
@@ -693,6 +898,17 @@ Invoke-Scenario '4. Upgrade (per-user)' {
         $r = Invoke-InCmd '"md2pdf" --version' $entries[0] (New-WorkDirectory)
         Check '4: upgraded md2pdf runs' ($r.ExitCode -eq 0) "exit code $($r.ExitCode), output: $($r.Output.Trim())"
         Test-OnlyLauncher 'upgrade' $entries[0]
+    }
+    # The newer MSI was given no property: it keeps what the older one was
+    # told, or, over a version from before the menu, installs the default.
+    if ($olderHasMenu) {
+        Write-Host '    the older version had the Explorer menu: its choices must be kept'
+        Test-ExplorerMenu '4' 'None' $UserInstallDir
+        Test-MenuSettings '4' 'User' '--no-toc' $true
+    } else {
+        Write-Host '    the older version had no Explorer menu: the default must be installed'
+        Test-ExplorerMenu '4' 'User' $UserInstallDir
+        Test-MenuSettings '4' 'User' '' $false
     }
 
     # Downgrades are refused: the older MSI fails and changes nothing.

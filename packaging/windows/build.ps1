@@ -203,6 +203,10 @@ New-Item -ItemType Directory -Path $Bundle | Out-Null
 # Launcher, md2pdf itself (a copy of the checked-out cli.py, verified by hash)
 # and its documents.
 Copy-File (Join-Path $PSScriptRoot 'md2pdf.cmd') (Join-Path $Bundle 'md2pdf.cmd')
+# The Explorer menu's command, in a subdirectory: the directory of md2pdf.cmd
+# goes on the PATH and must hold that one program only.
+New-Item -ItemType Directory -Path (Join-Path $Bundle 'explorer') | Out-Null
+Copy-File (Join-Path $PSScriptRoot 'explorer\convert.cmd') (Join-Path $Bundle 'explorer\convert.cmd')
 Copy-File $CliPath (Join-Path $Bundle 'md2pdf.py')
 if ((Get-Sha256 $CliPath) -ne (Get-Sha256 (Join-Path $Bundle 'md2pdf.py'))) {
     throw 'md2pdf.py differs from src/md2pdf/cli.py'
@@ -350,6 +354,9 @@ if ($Outside.Count -gt 0) {
 }
 if ($Names -notcontains 'md2pdf/md2pdf.cmd') {
     throw 'The zip has no md2pdf/md2pdf.cmd'
+}
+if ($Names -notcontains 'md2pdf/explorer/convert.cmd') {
+    throw 'The zip has no md2pdf/explorer/convert.cmd'
 }
 
 # --- MSI ---------------------------------------------------------------------
