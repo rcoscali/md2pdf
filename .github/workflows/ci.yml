@@ -91,6 +91,12 @@ jobs:
         with:
           path: dist/downloads
           key: windows-components-${{ hashFiles('packaging/windows/components.json') }}
+      # The interpreter that builds the WeasyPrint onedir bundle. Its
+      # major.minor must equal weasyprint.build.python in components.json, so
+      # it is asked for here rather than taken from the runner's PATH.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build the zip and the MSI
         run: pwsh packaging/windows/build.ps1 -OutDir dist
       - name: Smoke test

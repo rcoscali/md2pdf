@@ -17,10 +17,164 @@ def test_components_are_fully_pinned():
     assert set(COMPONENTS) == {"python", "weasyprint", "pandoc", "graphviz",
                                "dejavu-fonts", "fonttools", "pillow"}
     for name, c in COMPONENTS.items():
+        assert c["version"] and c["license"], name
+        if name == "weasyprint":
+            # Built, not downloaded: its sources are pinned in c["build"], and
+            # the archive url of the upstream onefile is gone on purpose.
+            assert "url" not in c and "sha256" not in c, name
+            assert c["source"].startswith("https://"), name
+            continue
         assert c["url"].startswith("https://"), name
         assert re.fullmatch(r"[0-9a-f]{64}", c["sha256"]), name
-        assert c["version"] and c["license"], name
         assert c["version"] in c["url"], name          # no "latest" URLs
+
+
+def test_weasyprint_build_is_fully_pinned():
+    """Every input of the WeasyPrint build is pinned by hash and by version.
+
+    The build is a build of a third-party tool, so it is only reproducible if
+    each wheel and each GTK package is named at an exact version whose bytes
+    are checked. Nothing is resolved from "latest" at build time.
+    """
+    build = COMPONENTS["weasyprint"]["build"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", build["python"]), build["python"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", build["pyinstaller"]), build["pyinstaller"]
+    assert build["msys2"]["repository"].startswith("https://")
+
+    wheels = build["wheels"]
+    assert len(wheels) == len({w["name"] for w in wheels})       # no duplicates
+    for w in wheels:
+        assert re.fullmatch(r"[0-9a-f]{64}", w["sha256"]), w["name"]
+        assert w["url"].startswith("https://"), w["name"]
+        assert w["version"] in w["file"], w["name"]
+        assert w["file"].endswith(".whl"), w["name"]
+    # The pins exist to install exactly these versions, offline.
+    assert {"weasyprint", "pyinstaller"} <= {w["name"] for w in wheels}
+    assert any(w["name"] == "weasyprint" and w["version"] == COMPONENTS["weasyprint"]["version"]
+               for w in wheels)
+
+    packages = build["msys2"]["packages"]
+    assert len(packages) == len({p["name"] for p in packages})   # no duplicates
+    for p in packages:
+        assert re.fullmatch(r"[0-9a-f]{64}", p["sha256"]), p["name"]
+        # MSYS2 names the archive after the package and its version, so the
+        # pin is verifiable from the file name alone: the file must be exactly
+        # <name>-<version>-any.pkg.tar.zst. The names are fully qualified
+        # (mingw-w64-x86_64-pango), and the arch is `any` for these.
+        assert p["file"] == f"{p['name']}-{p['version']}-any.pkg.tar.zst", p["name"]
+        assert re.fullmatch(r"\d[^-]*(\.\d+[^-]*)*-\d+", p["version"]), p["name"]
+    names = {p["name"] for p in packages}
+    assert {"mingw-w64-x86_64-pango", "mingw-w64-x86_64-harfbuzz",
+            "mingw-w64-x86_64-glib2", "mingw-w64-x86_64-fontconfig"} <= names
+
+
+def test_the_build_interpreter_is_the_embedded_one():
+    """A wheel built for one Python cannot run on another."""
+    assert COMPONENTS["weasyprint"]["build"]["python"] == COMPONENTS["python"]["version"]
+
+
+def test_third_party_table_agrees_with_the_pins_of_the_weasyprint_build():
+    """The licence table must name the versions the build actually ships.
+
+    The table was first written from the upstream onefile, and so named Python
+    3.13, GLib 2.86, HarfBuzz 12.1 and others while the pins -- and therefore
+    the bundle -- carried different versions. A licence inventory that
+    misstates versions is worse than none, so the versions of the WeasyPrint
+    section are checked against components.json.
+    """
+    table = (ROOT / "packaging/windows/licenses/THIRD-PARTY.txt").read_text(encoding="utf-8")
+    build = COMPONENTS["weasyprint"]["build"]
+    wheels = {w["name"]: w["version"] for w in build["wheels"]}
+    packages = {}
+    for p in build["msys2"]["packages"]:
+        # mingw-w64-x86_64-pango-1.59.0-1 -> pango, 1.59.0
+        short = p["name"].removeprefix("mingw-w64-x86_64-")
+        packages[short] = p["version"].rsplit("-", 1)[0]
+
+    rows = {}
+    for line in table.splitlines():
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) == 6 and cells[2] and re.fullmatch(r"[0-9][\w.+-]*", cells[2] or ""):
+            rows[cells[1]] = cells[2]
+
+    # The version a reader would look up, and the pin it must equal.
+    expected = {
+        "WeasyPrint": wheels["weasyprint"],
+        "PyInstaller bootloader": wheels["pyinstaller"],
+        "Python": COMPONENTS["weasyprint"]["build"]["python"],
+        "Pango": packages["pango"],
+        "HarfBuzz": packages["harfbuzz"],
+        "GLib": packages["glib2"],
+        "Fontconfig": packages["fontconfig"],
+        "FreeType": packages["freetype"],
+        "Cairo": packages["cairo"],
+        "Expat": packages["expat"],
+        "libpng": packages["libpng"],
+        "Pillow": wheels["pillow"],
+        "fontTools": wheels["fonttools"],
+        "cffi": wheels["cffi"],
+        "cssselect2": wheels["cssselect2"],
+        "tinycss2": wheels["tinycss2"],
+        "tinyhtml5": wheels["tinyhtml5"],
+        "pydyf": wheels["pydyf"],
+        "Pyphen": wheels["pyphen"],
+        "packaging": wheels["packaging"],
+        "pycparser": wheels["pycparser"],
+        "webencodings": wheels["webencodings"],
+        "zopfli (Python)": wheels["zopfli"],
+        "Brotli (Python)": wheels["brotli"],
+        "setuptools": wheels["setuptools"],
+    }
+    missing = sorted(k for k in expected if k not in rows)
+    assert not missing, missing
+    wrong = {k: (rows[k], v) for k, v in expected.items() if rows[k] != v}
+    assert not wrong, wrong
+
+
+def test_msys2_pins_cover_the_libraries_the_build_copies():
+    """Every DLL build.ps1 copies must come from a pinned package.
+
+    This is the regression guard for a real defect: the first pin set named
+    `mingw-w64-x86_64-cc-libs` as the source of the C++ runtime, but that
+    package is a dependency-only stub of zero bytes, so `libgcc_s_seh-1.dll`,
+    `libstdc++-6.dll` and `libwinpthread-1.dll` had no source at all. The
+    build copied nothing, silently, and the bundle only worked because the
+    build machine happened to have those DLLs on its PATH -- exactly the
+    machine-dependent behaviour the pins exist to prevent.
+    """
+    build = COMPONENTS["weasyprint"]["build"]
+    packages = {p["name"] for p in build["msys2"]["packages"]}
+
+    # The DLLs build.ps1 copies that a package name does not spell out, and
+    # the package that ships each.
+    suppliers = {
+        "libgcc_s_seh-1.dll": "mingw-w64-x86_64-libgcc",
+        "libstdc++-6.dll": "mingw-w64-x86_64-libstdc++",
+        "libwinpthread-1.dll": "mingw-w64-x86_64-libwinpthread",
+        "libpango-1.0-0.dll": "mingw-w64-x86_64-pango",
+        "libharfbuzz-0.dll": "mingw-w64-x86_64-harfbuzz",
+        "libglib-2.0-0.dll": "mingw-w64-x86_64-glib2",
+        "libfontconfig-1.dll": "mingw-w64-x86_64-fontconfig",
+        "libfreetype-6.dll": "mingw-w64-x86_64-freetype",
+        "zlib1.dll": "mingw-w64-x86_64-zlib",
+    }
+    missing = sorted(p for p in suppliers.values() if p and p not in packages)
+    assert not missing, missing
+
+    # cc-libs is a stub whose dependencies ship the files: pinning it and
+    # nothing else provides no DLL.
+    assert "mingw-w64-x86_64-cc-libs" not in packages
+
+    # The list of DLLs the build copies must be non-empty and must not name a
+    # Windows system library, which would shadow the system's own.
+    build_ps1 = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+    block = re.search(r"\$NativeLibraries = @\((.*?)\n    \)", build_ps1, re.S)
+    assert block, "no $NativeLibraries list in build.ps1"
+    copied = set(re.findall(r"'([^']+\.dll)'", block.group(1)))
+    assert copied, "the build copies no native library"
+    for name in copied:
+        assert not name.lower().startswith(("api-ms-win", "msvcp140", "vcruntime140",
+                                            "ucrtbase", "python3")), name
 
 
 def test_embedded_weasyprint_is_the_pinned_one():

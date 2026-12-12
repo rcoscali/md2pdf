@@ -3931,8 +3931,8 @@ def weasyprint_version(exe: str) -> str | None:
     """Return the version *exe* reports ("WeasyPrint version 67.0"), or None.
 
     LAUNCHES THE PROGRAM. Under Windows the bundle's weasyprint.exe is a
-    PyInstaller onefile, which unpacks ~28 MiB into %TEMP% before it can
-    answer: measured at 0.9 s on Linux and several seconds there. Call
+    PyInstaller onedir bundle: it starts without unpacking anything, but it
+    still has to initialise GTK and Pango, so it costs about 0.9 s. Call
     cached_weasyprint_version instead, which pays this only once.
     """
     if not os.access(exe, os.X_OK):
@@ -3948,11 +3948,11 @@ def weasyprint_version(exe: str) -> str | None:
 def bundle_declared_versions() -> dict[str, str]:
     """The components of the bundle and their versions, from its VERSIONS.txt.
 
-    Why this file rather than `weasyprint --version`: the Windows package
-    ships weasyprint.exe as a PyInstaller onefile, so every launch unpacks it
-    into a temporary directory. The build has already run the program, and
-    failed if it did not report WEASYPRINT_VERSION, so what it wrote here is
-    the answer we would get back -- for free.
+    Why this file rather than `weasyprint --version`: the build has already
+    run the program, and failed if it did not report WEASYPRINT_VERSION, so
+    what it wrote here is the answer we would get back -- for free. That
+    matters most under Windows, where the bundle's weasyprint.exe costs about
+    0.9 s to start because it initialises GTK and Pango.
 
     A missing or unreadable VERSIONS.txt gives {}: the caller then falls back
     to asking the program.

@@ -29,7 +29,7 @@ md2pdf\
   README.md  CHANGELOG.md  LICENSE
   VERSIONS.txt       name, version and download address of md2pdf and of each component
   python\            python.org embeddable distribution; fontTools and Pillow unpacked in Lib\site-packages
-  weasyprint\        weasyprint.exe
+  weasyprint\        weasyprint.exe and _internal\, its DLLs and its Python packages
   pandoc\            pandoc.exe
   graphviz\          bin\ (dot.exe, its DLLs and plugin configuration) and share\
   fonts\             the eight DejaVu Sans and DejaVu Sans Mono faces
@@ -169,6 +169,34 @@ release.
 (`<OutDir>\downloads`, or `-CacheDir`) and refuses it unless its SHA-256
 equals the pin. A cached file is reused only if its checksum still matches.
 
+`weasyprint` is the exception: it has no `url` and no `sha256`, because
+md2pdf does not download it. Its entry has instead a `build` object that
+pins everything needed to build it:
+
+- `python` and `pyinstaller`: the two versions of the build. `python` must
+  be the same major.minor as the embedded Python of the `python` entry, since
+  a C extension of one cannot run on the other; `build.ps1` stops if it is
+  not, and `-PythonExe` must name an interpreter of that version.
+- `msys2.repository` and `msys2.packages`: the mingw64 packages that provide
+  the GTK, Pango, HarfBuzz, GLib and C++ runtime DLLs. Each package has
+  `name`, `version`, `file` and `sha256`. PyInstaller finds those DLLs with
+  `ctypes.util.find_library`, which only scans the `PATH`: the packages are
+  therefore downloaded and unpacked by `build.ps1` rather than taken from the
+  machine that builds, so that the same bytes are bundled everywhere. Pin
+  the whole dependency closure, not just the packages that are named: a
+  package such as `mingw-w64-x86_64-cc-libs` is a stub of zero bytes whose
+  dependencies ship the actual DLLs, so pinning it alone provides nothing.
+  `build.ps1` fails when a DLL it copies comes from no pinned package.
+- `wheels`: the Python packages, each with `name`, `version`, `file`,
+  `sha256` and `url`. They are downloaded with `pip download --platform
+  win_amd64 --python-version 3.12` and each one is checked against its pin
+  before the offline install.
+
+MSYS2 publishes no release archive: a pinned `.pkg.tar.zst` stays on
+`repo.msys2.org` only until a newer build supersedes it. A bump of an MSYS2
+package is therefore a deliberate act, and an old pin can stop being
+downloadable. The wheels, by contrast, are permanent on PyPI.
+
 To bump a component:
 
 1. Choose the new version and find the exact download address of the same
@@ -178,7 +206,9 @@ To bump a component:
    publisher gives a checksum, compare it.
 3. In `components.json`, change `version`, `url` and `sha256`. If the
    archive's layout changed, correct `license_files`; for Graphviz, change
-   `license_url` and `license_sha256`.
+   `license_url` and `license_sha256`. For `weasyprint`, which has no url,
+   change `version` and the `build.wheels` entry of the same name instead
+   (plus `build.pyinstaller` if PyInstaller is bumped too).
 4. Check what depends on the component:
    - `weasyprint`: its `version` must equal `WEASYPRINT_VERSION` in
      `src/md2pdf/cli.py`, or `build.ps1` stops. Change both, and the main
@@ -190,9 +220,11 @@ To bump a component:
      Only Python releases that have a Windows embeddable distribution can be
      used: some security releases are source-only.
    - `graphviz` and `weasyprint`: both carry libraries of other projects, and
-     `licenses\THIRD-PARTY.txt` lists them for the pinned archives. Redo that
-     list for the new archive: new or removed libraries, versions, licences,
-     and add the standard licence texts it now names to `licenses\`.
+     `licenses\THIRD-PARTY.txt` lists them for the pinned sources. Redo that
+     list for the new source: new or removed libraries, versions, licences,
+     and add the standard licence texts it now names to `licenses\`. A
+     `test_windows_packaging.py` test compares the versions of that table
+     with the pins, so a version left behind fails the suite.
 5. Run `build.ps1` and `smoke-test.ps1` (see below), or push the change and
    read the `windows-package` job. `tests/test_windows_packaging.py` checks
    the pins and that the licence texts named in `THIRD-PARTY.txt` exist.
@@ -236,6 +268,11 @@ the version `WEASYPRINT_VERSION` and that the embedded Python imports
 `fontTools` and `PIL` (with `-B`, so that the check leaves no `__pycache__`
 in the package). After building the MSI it validates it with the
 standard ICE rules (`wix msi validate`).
+
+`weasyprint\` is not a download: `build.ps1` BUILDS it as a PyInstaller
+onedir bundle (`Build-WeasyprintOnedir`), because upstream publishes only a
+onefile executable, which unpacks itself on every launch. See the next
+section.
 
 To test what was built:
 
@@ -352,7 +389,8 @@ GUID, but not its value.
   WeasyPrint archives, with version, licence and the file that holds the
   licence text. It was derived from the pinned archives: for Graphviz from the
   names and version resources of its DLLs, for `weasyprint.exe`, a single-file
-  PyInstaller executable, from its table of contents, read without running it;
+  onedir bundle md2pdf builds itself, from the sources pinned in
+  `components.json` (its `build` section);
 - the standard licence texts, named by their SPDX identifier (`GPL-2.0.txt`,
   `LGPL-2.1.txt`, `MIT.txt`, and so on), from gnu.org for the GPL and LGPL
   and from the SPDX License List 3.29.0 for the others.

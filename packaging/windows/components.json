@@ -4,21 +4,333 @@
     "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
     "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
     "license": "PSF-2.0",
-    "license_files": ["LICENSE.txt"]
+    "license_files": [
+      "LICENSE.txt"
+    ]
   },
   "weasyprint": {
     "version": "67.0",
-    "url": "https://github.com/Kozea/WeasyPrint/releases/download/v67.0/weasyprint-windows.zip",
-    "sha256": "0b6eeffd23028de17726bb7724217e35f4397b169a07ade702747f07125896f0",
     "license": "BSD-3-Clause",
-    "license_files": ["LICENSE"]
+    "license_files": [
+      "weasyprint-67.0.dist-info/licenses/LICENSE"
+    ],
+    "source": "https://pypi.org/project/WeasyPrint/67.0/",
+    "build": {
+      "python": "3.12.10",
+      "pyinstaller": "6.22.3",
+      "msys2": {
+        "repository": "https://repo.msys2.org/mingw/mingw64",
+        "packages": [
+          {
+            "name": "mingw-w64-x86_64-brotli",
+            "version": "1.2.1-1",
+            "file": "mingw-w64-x86_64-brotli-1.2.1-1-any.pkg.tar.zst",
+            "sha256": "3163fae24021624b49d3372a6a7fe05c0f3e01b301e65fcbcb3a95557019fb2d"
+          },
+          {
+            "name": "mingw-w64-x86_64-bzip2",
+            "version": "1.0.8-4",
+            "file": "mingw-w64-x86_64-bzip2-1.0.8-4-any.pkg.tar.zst",
+            "sha256": "123768f30ae14ba654a6feb70f8526146a331bc85f831a91a549ffb3f6cbffc7"
+          },
+          {
+            "name": "mingw-w64-x86_64-cairo",
+            "version": "1.18.6-2",
+            "file": "mingw-w64-x86_64-cairo-1.18.6-2-any.pkg.tar.zst",
+            "sha256": "937a911b5efd6388b4ed8e6e268bbc4985db2f897648fb60de57ae4bc7fac7d6"
+          },
+          {
+            "name": "mingw-w64-x86_64-expat",
+            "version": "2.11.0-1",
+            "file": "mingw-w64-x86_64-expat-2.11.0-1-any.pkg.tar.zst",
+            "sha256": "247987b33ccef023e5c0800b1f46238c4529adb7f7d9012b74ea08c3de08103c"
+          },
+          {
+            "name": "mingw-w64-x86_64-fontconfig",
+            "version": "2.18.4-1",
+            "file": "mingw-w64-x86_64-fontconfig-2.18.4-1-any.pkg.tar.zst",
+            "sha256": "9fc63012ff6cd8799bf0f43ad4ebbc22012fc8d4770a5f024ad7fc911a6c600a"
+          },
+          {
+            "name": "mingw-w64-x86_64-freetype",
+            "version": "2.15.0-1",
+            "file": "mingw-w64-x86_64-freetype-2.15.0-1-any.pkg.tar.zst",
+            "sha256": "426bd4e0e979118682be881ace475ef4d3ff1668084ac796350fb7e0504b82ef"
+          },
+          {
+            "name": "mingw-w64-x86_64-fribidi",
+            "version": "1.0.18-1",
+            "file": "mingw-w64-x86_64-fribidi-1.0.18-1-any.pkg.tar.zst",
+            "sha256": "0855a60a2060e2d07d71531839fcd05ef75043c93b8feeede2087533c5bc9b64"
+          },
+          {
+            "name": "mingw-w64-x86_64-gettext-runtime",
+            "version": "1.0-1",
+            "file": "mingw-w64-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst",
+            "sha256": "be68d7f260633284b910c588c6d82ee304a81c8817a686d2cd9df83f872c27af"
+          },
+          {
+            "name": "mingw-w64-x86_64-glib2",
+            "version": "2.90.2-2",
+            "file": "mingw-w64-x86_64-glib2-2.90.2-2-any.pkg.tar.zst",
+            "sha256": "6e963e426621a1faae739d22df8c869ac49e5ee8f47e45f4f5c1b33603d1d18e"
+          },
+          {
+            "name": "mingw-w64-x86_64-graphite2",
+            "version": "1.3.15-1",
+            "file": "mingw-w64-x86_64-graphite2-1.3.15-1-any.pkg.tar.zst",
+            "sha256": "6ad20d6c16e559f7c4b06fe71248e1201c7edf494d04e5721ed7f9b3f7fd1f74"
+          },
+          {
+            "name": "mingw-w64-x86_64-harfbuzz",
+            "version": "15.2.0-1",
+            "file": "mingw-w64-x86_64-harfbuzz-15.2.0-1-any.pkg.tar.zst",
+            "sha256": "16690e14ac19d048cc2c13b9b44b13c4343f2625c9a522c5ddbf7482f848fac6"
+          },
+          {
+            "name": "mingw-w64-x86_64-libdatrie",
+            "version": "0.2.14-1",
+            "file": "mingw-w64-x86_64-libdatrie-0.2.14-1-any.pkg.tar.zst",
+            "sha256": "fbbf30e9a911c1139ba5c38c5ae008309dd912f6c6b1e05f4310ec698e1b1339"
+          },
+          {
+            "name": "mingw-w64-x86_64-libffi",
+            "version": "3.8.3-1",
+            "file": "mingw-w64-x86_64-libffi-3.8.3-1-any.pkg.tar.zst",
+            "sha256": "760633a988e63c378ca854e3d3fa474d4506efd6fca3c5f820128d8d83d965bf"
+          },
+          {
+            "name": "mingw-w64-x86_64-libgcc",
+            "version": "16.2.0-7",
+            "file": "mingw-w64-x86_64-libgcc-16.2.0-7-any.pkg.tar.zst",
+            "sha256": "6d1311b397ba33be542fd46bae3de60338bfd967e95e221847f01269e98983b8"
+          },
+          {
+            "name": "mingw-w64-x86_64-libiconv",
+            "version": "1.19.1-1",
+            "file": "mingw-w64-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst",
+            "sha256": "50e915aa36fdbe6c84acc8954e939275609ba051cdb4eeeff3884453c28efde0"
+          },
+          {
+            "name": "mingw-w64-x86_64-libpng",
+            "version": "1.6.59-2",
+            "file": "mingw-w64-x86_64-libpng-1.6.59-2-any.pkg.tar.zst",
+            "sha256": "8cf4e17ed9f592d23a5d1f1f8875c6a8da42eaf7772a997908565e94131cfc20"
+          },
+          {
+            "name": "mingw-w64-x86_64-libstdc++",
+            "version": "16.2.0-7",
+            "file": "mingw-w64-x86_64-libstdc++-16.2.0-7-any.pkg.tar.zst",
+            "sha256": "578db695632bdb5bafd716958c4caa62560f3de2633680b258ae6f684201276d"
+          },
+          {
+            "name": "mingw-w64-x86_64-libthai",
+            "version": "0.1.30-1",
+            "file": "mingw-w64-x86_64-libthai-0.1.30-1-any.pkg.tar.zst",
+            "sha256": "e8cfad91934e24e9a88221b66f2d1c5a310c952ef86631107a632d3ff1738211"
+          },
+          {
+            "name": "mingw-w64-x86_64-libwinpthread",
+            "version": "14.0.0.r777.g38da246f8-2",
+            "file": "mingw-w64-x86_64-libwinpthread-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst",
+            "sha256": "d91352e827624a80a91a11bc164453156ff51ef5628098c33ddb4d5316134d07"
+          },
+          {
+            "name": "mingw-w64-x86_64-lzo2",
+            "version": "2.10-3",
+            "file": "mingw-w64-x86_64-lzo2-2.10-3-any.pkg.tar.zst",
+            "sha256": "445115c31e91486801af9493278c0eb86c6194c2644a54e92d5afac10edea630"
+          },
+          {
+            "name": "mingw-w64-x86_64-pango",
+            "version": "1.59.0-1",
+            "file": "mingw-w64-x86_64-pango-1.59.0-1-any.pkg.tar.zst",
+            "sha256": "4c497a84503285d0759a6bc9912bd451a4b5f6ca114c82bbaa639d47cc64d0d4"
+          },
+          {
+            "name": "mingw-w64-x86_64-pcre2",
+            "version": "10.49-2",
+            "file": "mingw-w64-x86_64-pcre2-10.49-2-any.pkg.tar.zst",
+            "sha256": "60211e4d11e0a891f9a55d8bbe8702c4cddace3a68967ac8eb82f1cffdcfca5f"
+          },
+          {
+            "name": "mingw-w64-x86_64-pixman",
+            "version": "0.46.4-3",
+            "file": "mingw-w64-x86_64-pixman-0.46.4-3-any.pkg.tar.zst",
+            "sha256": "435715dd1ca4c55873cf3c38d644615196bc2d238e3366f8ff81cc0811260eb2"
+          },
+          {
+            "name": "mingw-w64-x86_64-tzdata",
+            "version": "2026f-1",
+            "file": "mingw-w64-x86_64-tzdata-2026f-1-any.pkg.tar.zst",
+            "sha256": "ee33831fd41045555220d250a816a2a3a57116f8b1fb7f574bf3db7079299da2"
+          },
+          {
+            "name": "mingw-w64-x86_64-wineditline",
+            "version": "2.208-1",
+            "file": "mingw-w64-x86_64-wineditline-2.208-1-any.pkg.tar.zst",
+            "sha256": "dfe7fab66632eececc73d84053eae2be8dd2146ecefe0fc2133277706084d7ea"
+          },
+          {
+            "name": "mingw-w64-x86_64-zlib",
+            "version": "1.4-3",
+            "file": "mingw-w64-x86_64-zlib-1.4-3-any.pkg.tar.zst",
+            "sha256": "5b9d8501886814d21a621635c28855737218c21dac97701a71b66e4ae8cd5e7e"
+          }
+        ]
+      },
+      "wheels": [
+        {
+          "name": "altgraph",
+          "version": "0.17.5",
+          "file": "altgraph-0.17.5-py2.py3-none-any.whl",
+          "sha256": "f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597",
+          "url": "https://files.pythonhosted.org/packages/a9/ba/000a1996d4308bc65120167c21241a3b205464a2e0b58deda26ae8ac21d1/altgraph-0.17.5-py2.py3-none-any.whl"
+        },
+        {
+          "name": "brotli",
+          "version": "1.2.1",
+          "file": "brotli-1.2.1-cp312-cp312-win_amd64.whl",
+          "sha256": "f5342b8256476554b4045db8b7bf4dc4044d0405485f220f0cd80764bc0d7faf",
+          "url": "https://files.pythonhosted.org/packages/3e/82/b7f6c56393f2224ff4108cf1cc255921be1c0ae5962163edbe367c8a55bc/brotli-1.2.1-cp312-cp312-win_amd64.whl"
+        },
+        {
+          "name": "cffi",
+          "version": "2.1.1",
+          "file": "cffi-2.1.1-cp312-cp312-win_amd64.whl",
+          "sha256": "f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a",
+          "url": "https://files.pythonhosted.org/packages/d9/79/615cc094e2fb508cade7de88d3b4f6c4ec2bab695c97bce9153dc65aadf5/cffi-2.1.1-cp312-cp312-win_amd64.whl"
+        },
+        {
+          "name": "cssselect2",
+          "version": "0.10.1",
+          "file": "cssselect2-0.10.1-py3-none-any.whl",
+          "sha256": "25cc4494d55985d6a6da359be48da6ce98c28dcbafa2314c383ace3fc32ec868",
+          "url": "https://files.pythonhosted.org/packages/bd/59/6b1daa3b94de8970e2a2787ba73616c2d0675d2f948ef4cad8bef7f21bc6/cssselect2-0.10.1-py3-none-any.whl"
+        },
+        {
+          "name": "fonttools",
+          "version": "4.69.1",
+          "file": "fonttools-4.69.1-cp312-cp312-win_amd64.whl",
+          "sha256": "fc373eed76df520e33cdc37709f0e86c2b519a54faa0e84e7d9f772ce88d063a",
+          "url": "https://files.pythonhosted.org/packages/37/a4/c64ac8a6259a43b00e1690898d25df897cc6ccdd61b3336c49048ed7e5bc/fonttools-4.69.1-cp312-cp312-win_amd64.whl"
+        },
+        {
+          "name": "packaging",
+          "version": "26.4",
+          "file": "packaging-26.4-py3-none-any.whl",
+          "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+          "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
+        },
+        {
+          "name": "pefile",
+          "version": "2024.8.26",
+          "file": "pefile-2024.8.26-py3-none-any.whl",
+          "sha256": "76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f",
+          "url": "https://files.pythonhosted.org/packages/54/16/12b82f791c7f50ddec566873d5bdd245baa1491bac11d15ffb98aecc8f8b/pefile-2024.8.26-py3-none-any.whl"
+        },
+        {
+          "name": "pillow",
+          "version": "13.0.0",
+          "file": "pillow-13.0.0-cp312-cp312-win_amd64.whl",
+          "sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
+          "url": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl"
+        },
+        {
+          "name": "pycparser",
+          "version": "3.12",
+          "file": "pycparser-3.12-py3-none-any.whl",
+          "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+          "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl"
+        },
+        {
+          "name": "pydyf",
+          "version": "0.13.0",
+          "file": "pydyf-0.13.0-py3-none-any.whl",
+          "sha256": "85b28a3af8c35e6fe1415f2b3f1d6851cb3b52f53592c2cda4db9a00a8979677",
+          "url": "https://files.pythonhosted.org/packages/78/0a/091fdda21512cc4a149c5d43a3d29b8b336f4f04181f2553f43ed54f7490/pydyf-0.13.0-py3-none-any.whl"
+        },
+        {
+          "name": "pyinstaller",
+          "version": "6.22.3",
+          "file": "pyinstaller-6.22.3-py3-none-win_amd64.whl",
+          "sha256": "500bd58c7bf7e584a8435adccbd763a0b918d5c12b08d74ff50fd79b2915458b",
+          "url": "https://files.pythonhosted.org/packages/24/83/c5422204772a27aef643280fdc887b7ef55679989096b21dceb1b9625fc4/pyinstaller-6.22.3-py3-none-win_amd64.whl"
+        },
+        {
+          "name": "pyinstaller_hooks_contrib",
+          "version": "2026.11",
+          "file": "pyinstaller_hooks_contrib-2026.11-py3-none-any.whl",
+          "sha256": "20709535dc4e30d19b1767097ce622f40e12c3112b88d084a1289d01f1183f1b",
+          "url": "https://files.pythonhosted.org/packages/7d/4b/999373355238e75063445b3ac917c03047a4e9ced0e9d470180553a0c250/pyinstaller_hooks_contrib-2026.11-py3-none-any.whl"
+        },
+        {
+          "name": "pyphen",
+          "version": "0.19.0",
+          "file": "pyphen-0.19.0-py3-none-any.whl",
+          "sha256": "2e0551b3ac0073fdde50524d9a60f7a7489553790ab5e92d848b924ba800babb",
+          "url": "https://files.pythonhosted.org/packages/2d/e0/997d60c820c8eba47e16bbbe3d541122d78a8dc51b9cd734bc894a756165/pyphen-0.19.0-py3-none-any.whl"
+        },
+        {
+          "name": "pywin32_ctypes",
+          "version": "0.2.3",
+          "file": "pywin32_ctypes-0.2.3-py3-none-any.whl",
+          "sha256": "8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8",
+          "url": "https://files.pythonhosted.org/packages/de/3d/8161f7711c017e01ac9f008dfddd9410dff3674334c233bde66e7ba65bbf/pywin32_ctypes-0.2.3-py3-none-any.whl"
+        },
+        {
+          "name": "setuptools",
+          "version": "84.2.1",
+          "file": "setuptools-84.2.1-py3-none-any.whl",
+          "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+          "url": "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl"
+        },
+        {
+          "name": "tinycss2",
+          "version": "1.5.1",
+          "file": "tinycss2-1.5.1-py3-none-any.whl",
+          "sha256": "3415ba0f5839c062696996998176c4a3751d18b7edaaeeb658c9ce21ec150661",
+          "url": "https://files.pythonhosted.org/packages/60/45/c7b5c3168458db837e8ceab06dc77824e18202679d0463f0e8f002143a97/tinycss2-1.5.1-py3-none-any.whl"
+        },
+        {
+          "name": "tinyhtml5",
+          "version": "2.1.0",
+          "file": "tinyhtml5-2.1.0-py3-none-any.whl",
+          "sha256": "6e11cfff38515834268daf89d5f85bbde0b6dd02e8d9e212d1385c2289b89f0a",
+          "url": "https://files.pythonhosted.org/packages/52/48/01695a036b695f83fea7aef6955d735db0f517b1c8e25ddb399ac0bdbcbf/tinyhtml5-2.1.0-py3-none-any.whl"
+        },
+        {
+          "name": "weasyprint",
+          "version": "67.0",
+          "file": "weasyprint-67.0-py3-none-any.whl",
+          "sha256": "abc2f40872ea01c29c11f7799dafc4b23c078335bf7777f72a8affeb36e1d201",
+          "url": "https://files.pythonhosted.org/packages/1e/3a/a225e214ae2accd8781e4d22e9397bd51290c631ea0943d3a0a1840bc667/weasyprint-67.0-py3-none-any.whl"
+        },
+        {
+          "name": "webencodings",
+          "version": "0.6.1",
+          "file": "webencodings-0.6.1-py3-none-any.whl",
+          "sha256": "7fab6269c8bf237c657876b52058ccb182e861518d1c695c1a9aaa8c1c105d5b",
+          "url": "https://files.pythonhosted.org/packages/77/c6/040cbc72480d789a5f40d63fb484d3106554c4dfa2d2b70ad5022057750f/webencodings-0.6.1-py3-none-any.whl"
+        },
+        {
+          "name": "zopfli",
+          "version": "0.4.3",
+          "file": "zopfli-0.4.3-cp310-abi3-win_amd64.whl",
+          "sha256": "921c2c9907f4364963848da5ad194b46d68865e07fdb975d04fd09bc42d47357",
+          "url": "https://files.pythonhosted.org/packages/9d/3a/4ff4fdead77ef30f5832b38a47eb7a1283e98b3c678576b83f8fdfff53eb/zopfli-0.4.3-cp310-abi3-win_amd64.whl"
+        }
+      ]
+    }
   },
   "pandoc": {
     "version": "3.14",
     "url": "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip",
     "sha256": "0144b96e8c7b023fd382ec5ef5bdc475e873f1019d6fa72502492df2c9a94a3b",
     "license": "GPL-2.0-or-later",
-    "license_files": ["COPYRIGHT.txt"]
+    "license_files": [
+      "COPYRIGHT.txt"
+    ]
   },
   "graphviz": {
     "version": "16.1.2",
@@ -33,7 +345,9 @@
     "url": "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.zip",
     "sha256": "7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a",
     "license": "Bitstream-Vera AND LicenseRef-Arev-Fonts",
-    "license_files": ["LICENSE"]
+    "license_files": [
+      "LICENSE"
+    ]
   },
   "fonttools": {
     "version": "4.69.1",
@@ -50,6 +364,8 @@
     "url": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl",
     "sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
     "license": "MIT-CMU",
-    "license_files": ["pillow-13.0.0.dist-info/licenses/LICENSE"]
+    "license_files": [
+      "pillow-13.0.0.dist-info/licenses/LICENSE"
+    ]
   }
 }

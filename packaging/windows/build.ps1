@@ -12,6 +12,15 @@ the same tree with WiX (md2pdf.wxs; WiX is installed as a global .NET tool if
 absent). Downloads are kept in the cache directory and reused when their
 checksum still matches. Exits with a non-zero code on any failure.
 
+WeasyPrint is the exception among the components: upstream publishes only a
+PyInstaller onefile executable, whose every launch unpacks ~29 MiB into %TEMP%
+before it can render anything, and a conversion pays that before any useful
+work. This script therefore BUILDS WeasyPrint as a onedir bundle from the
+wheels pinned in components.json, so that the executable runs unpacked. That
+needs a Python interpreter, an internet connection for the wheels and the GTK
+DLLs of MSYS2 mingw64 (all pinned by version and SHA-256 in components.json),
+and no MSYS2 installation: the packages are unpacked into the package tree.
+
 .PARAMETER OutDir
 Output directory (created if missing). Default: dist.
 
@@ -21,6 +30,11 @@ Download cache. Default: <OutDir>\downloads.
 .PARAMETER SkipMsi
 Do not build the MSI (no WiX or .NET SDK needed).
 
+.PARAMETER PythonExe
+Python interpreter used to build the WeasyPrint bundle. Default: the python
+of the PATH, then the py launcher. Its major.minor must be the one pinned as
+weasyprint.build.python in components.json (3.12 today).
+
 .EXAMPLE
 pwsh packaging/windows/build.ps1 -OutDir dist -SkipMsi
 #>
@@ -28,6 +42,7 @@ pwsh packaging/windows/build.ps1 -OutDir dist -SkipMsi
 param(
     [string] $OutDir = 'dist',
     [string] $CacheDir = '',
+    [string] $PythonExe = '',
     [switch] $SkipMsi
 )
 
@@ -156,6 +171,270 @@ function Get-PythonConstant([string] $Text, [string] $Name) {
     return $m.Groups[1].Value
 }
 
+function Find-Interpreter([string] $Requested) {
+    # The Python that builds the weasyprint bundle. -PythonExe wins; otherwise
+    # the one of the PATH, then the py launcher. Reports itself so that a
+    # build log names the interpreter that produced the bundle.
+    $found = $null
+    if ($Requested) {
+        # Resolve-Path, not Test-Path: it turns a relative path into the
+        # absolute one the log should show. Its $null is checked before
+        # .ProviderPath, which under StrictMode throws on $null.
+        $resolved = Resolve-Path -LiteralPath $Requested -ErrorAction SilentlyContinue
+        if ($null -eq $resolved) {
+            throw "-PythonExe $Requested does not exist"
+        }
+        $found = $resolved.ProviderPath
+        if (-not (Test-Path -LiteralPath $found -PathType Leaf)) {
+            throw "-PythonExe $Requested is not a file"
+        }
+    } else {
+        $cmd = Get-Command python -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($cmd) {
+            $found = $cmd.Source
+        } else {
+            $cmd = Get-Command py -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($cmd) {
+                $found = $cmd.Source
+            }
+        }
+        if (-not $found) {
+            throw 'No Python interpreter found: put one on the PATH or pass -PythonExe'
+        }
+    }
+    $version = (& $found -c 'import sys; print("%d.%d" % sys.version_info[:2])').Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw "$found -c failed with code $LASTEXITCODE"
+    }
+    if ($version -ne $script:BuildPythonMM) {
+        throw "$found is Python $version; the weasyprint bundle is built with $($script:BuildPythonMM) (components.json weasyprint.build.python)"
+    }
+    return $found
+}
+
+function Expand-Package([string] $Archive, [string] $Destination) {
+    # A .pkg.tar.zst of MSYS2. Windows' tar (bsdtar) reads zstd natively, so no
+    # zstd program is needed.
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+    & tar -xf $Archive -C $Destination
+    if ($LASTEXITCODE -ne 0) {
+        throw "tar -xf $Archive exited with code $LASTEXITCODE"
+    }
+}
+
+function Save-NativeLibrary([string] $Source, [string] $Destination) {
+    # Copies a DLL of the MSYS2 packages into the bundle when it is a file
+    # (a package carries the same name as a symlink and as its target).
+    if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) {
+        return $false
+    }
+    $item = Get-Item -LiteralPath $Source
+    # A symlink would not survive the zip and the MSI: copy the target's bytes.
+    if ($item.LinkType) { return $false }
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force
+    return $true
+}
+
+function Build-WeasyprintOnedir([string] $Destination) {
+    <#
+      Builds WeasyPrint as a PyInstaller onedir bundle into $Destination.
+
+      Why build rather than download: upstream publishes a onefile executable,
+      and a onefile self-extracts into %TEMP% on every launch. Measured on a
+      windows-latest runner, a render takes 1.5-1.8 s from the onefile and
+      0.4 s from the onedir: the extraction is what the difference is.
+
+      What makes the build reproducible, since it is a build of a third-party
+      tool and not a download of its output:
+        - every wheel is pinned by URL and SHA-256 in components.json;
+        - PyInstaller finds the GTK DLLs through ctypes.util.find_library, a
+          PATH scan, so the DLLs are NOT taken from the runner: the MSYS2
+          packages are downloaded at their pinned SHA-256 and unpacked, so the
+          same bytes are bundled whatever the machine has installed;
+        - the Pango closure that PyInstaller does not collect by itself (it
+          collects only the libraries the weasyprint hook names) is copied.
+    #>
+    Step "Building the WeasyPrint $WeasyPrintVersion onedir bundle"
+
+    $Weasy = $Components.weasyprint
+    if (-not $Weasy.PSObject.Properties['build']) {
+        throw 'components.json has no weasyprint.build section'
+    }
+    $Build = $Weasy.build
+
+    # --- The build's own Python, in a throwaway virtual environment ----------
+    $Py = Find-Interpreter $PythonExe
+    $Venv = Join-Path $WorkDir 'weasyprint-venv'
+    New-CleanDirectory $Venv
+    & $Py -m venv $Venv
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Py -m venv exited with code $LASTEXITCODE"
+    }
+    $VenvPy = Join-Path $Venv 'Scripts\python.exe'
+    Assert-File $VenvPy
+
+    # --- The wheels, pinned by hash -----------------------------------------
+    # Downloaded through pip (which knows the platform tags) and then verified
+    # against the pins, the way Get-PinnedFile verifies a component archive.
+    $WheelDir = Join-Path $WorkDir 'weasyprint-wheels'
+    New-CleanDirectory $WheelDir
+    $Pins = @{}
+    foreach ($pin in $Build.wheels) {
+        $Pins[$pin.file] = $pin.sha256
+    }
+    $Wanted = @($Build.wheels | ForEach-Object { "$($_.name)==$($_.version)" })
+    Write-Host "    resolving $($Wanted.Count) pinned wheels for win_amd64 / cp$PyTag"
+    & $VenvPy -m pip download --quiet --dest $WheelDir --only-binary=:all: `
+        --platform win_amd64 --python-version $script:BuildPythonMM --implementation cp --abi "cp$PyTag" `
+        --no-cache-dir @Wanted
+    if ($LASTEXITCODE -ne 0) {
+        throw "pip download of the pinned wheels exited with code $LASTEXITCODE"
+    }
+    $Downloaded = @(Get-ChildItem -LiteralPath $WheelDir -File -Filter '*.whl')
+    foreach ($wheel in $Downloaded) {
+        if (-not $Pins.ContainsKey($wheel.Name)) {
+            throw "pip downloaded $($wheel.Name), which components.json does not pin"
+        }
+        $actual = Get-Sha256 $wheel.FullName
+        if ($actual -ne $Pins[$wheel.Name]) {
+            throw "SHA-256 mismatch for $($wheel.Name)`n  expected $($Pins[$wheel.Name])`n  actual   $actual"
+        }
+    }
+    $Missing = @($Pins.Keys | Where-Object { $Downloaded.Name -notcontains $_ })
+    if ($Missing.Count -gt 0) {
+        throw "pip did not download the pinned wheel(s): $($Missing -join ', ')"
+    }
+    Write-Host "    $($Downloaded.Count) wheels verified against their pins"
+
+    & $VenvPy -m pip install --quiet --no-index --find-links $WheelDir @Wanted
+    if ($LASTEXITCODE -ne 0) {
+        throw "pip install of the pinned wheels exited with code $LASTEXITCODE"
+    }
+
+    # The licence files of the component. components.json names them relative
+    # to the unpacked weasyprint wheel, which is not the package tree: the
+    # wheel is unpacked into the work directory and the caller's licence loop
+    # reads license_files from there, at the same relative path (so that this
+    # entry means what it means for the downloaded components).
+    $WheelRoot = Join-Path $WorkDir 'weasyprint-wheel'
+    New-CleanDirectory $WheelRoot
+    $WeasyPin = $Build.wheels | Where-Object { $_.name -eq 'weasyprint' }
+    if (-not $WeasyPin) {
+        throw 'components.json pins no weasyprint wheel'
+    }
+    $WeasyWheel = Join-Path $WheelDir $WeasyPin.file
+    Assert-File $WeasyWheel
+    Expand-Zip $WeasyWheel $WheelRoot
+    foreach ($rel in $Weasy.license_files) {
+        Assert-File (Join-Path $WheelRoot $rel)
+    }
+    $script:WeasyprintLicenseRoot = $WheelRoot
+
+    # --- The GTK DLLs, pinned by version too --------------------------------
+    # PyInstaller leaves these to ctypes.util.find_library, which scans the
+    # PATH: the bundle would otherwise carry whatever GTK the machine happens
+    # to have, and a machine without GTK would produce a broken bundle.
+    $Mingw = Join-Path $WorkDir 'msys2-mingw64'
+    New-CleanDirectory $Mingw
+    foreach ($pkg in $Build.msys2.packages) {
+        $url = "$($Build.msys2.repository)/$($pkg.file)"
+        $archive = Get-PinnedFile $url $pkg.sha256 "msys2-$($pkg.name)-$($pkg.version).pkg.tar.zst"
+        Expand-Package $archive $Mingw
+    }
+    $MingwBin = Join-Path $Mingw 'mingw64\bin'
+    if (-not (Test-Path -LiteralPath $MingwBin)) {
+        throw "The MSYS2 packages unpacked to no $MingwBin"
+    }
+    # ctypes.util.find_library, used by the weasyprint hook, looks the DLLs up
+    # on the PATH only: prepend the unpacked package so PyInstaller sees them.
+    $SavedPath = $env:PATH
+    $env:PATH = "$MingwBin;$SavedPath"
+
+    try {
+        # --- PyInstaller ----------------------------------------------------
+        # An entry point rather than upstream's sed of weasyprint/__main__.py:
+        # the two relative imports of that file are absolute in the wheel, and
+        # a three-line module needs no patching of a third-party file.
+        $Entry = Join-Path $WorkDir 'weasyprint-entry.py'
+        $EntrySource = @'
+"""Entry point of the WeasyPrint bundled by md2pdf (built by build.ps1)."""
+
+import sys
+
+from weasyprint.__main__ import main
+
+sys.exit(main() or 0)
+'@
+        [System.IO.File]::WriteAllText($Entry, $EntrySource.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+        $DistDir = Join-Path $WorkDir 'weasyprint-dist'
+        $PyInstWork = Join-Path $WorkDir 'weasyprint-pyinstaller'
+        New-CleanDirectory $DistDir
+        New-CleanDirectory $PyInstWork
+        Write-Host '    running PyInstaller'
+        & $VenvPy -m PyInstaller $Entry -n weasyprint -D --noconfirm `
+            --distpath $DistDir --workpath $PyInstWork --specpath $PyInstWork
+        if ($LASTEXITCODE -ne 0) {
+            throw "PyInstaller exited with code $LASTEXITCODE"
+        }
+    } finally {
+        $env:PATH = $SavedPath
+    }
+
+    $Built = Join-Path $DistDir 'weasyprint'
+    $BuiltExe = Join-Path $Built 'weasyprint.exe'
+    Assert-File $BuiltExe
+
+    # --- The Pango closure the hook does not collect ------------------------
+    # The weasyprint hook names pango, harfbuzz, gobject, fontconfig and the
+    # harfbuzz subset; the libraries those depend on (glib, fribidi, pcre2,
+    # freetype's own dependencies, ...) are found by the PATH scan above. They
+    # are listed here so that the bundle does not depend on which of them the
+    # scan happened to find: each of these is referenced by one of the
+    # collected DLLs, and a missing one makes weasyprint fail to start.
+    $NativeLibraries = @(
+        'libbrotlicommon.dll', 'libbrotlidec.dll', 'libbz2-1.dll', 'libdatrie-1.dll',
+        'libexpat-1.dll', 'libffi-8.dll', 'libfontconfig-1.dll', 'libfreetype-6.dll',
+        'libfribidi-0.dll', 'libgcc_s_seh-1.dll', 'libgio-2.0-0.dll', 'libglib-2.0-0.dll',
+        'libgmodule-2.0-0.dll', 'libgobject-2.0-0.dll', 'libgraphite2.dll',
+        'libharfbuzz-0.dll', 'libharfbuzz-subset-0.dll', 'libiconv-2.dll', 'libintl-8.dll',
+        'libpango-1.0-0.dll', 'libpangoft2-1.0-0.dll', 'libpcre2-8-0.dll', 'libpng16-16.dll',
+        'libstdc++-6.dll', 'libthai-0.dll', 'libwinpthread-1.dll', 'zlib1.dll'
+    )
+    # PyInstaller puts the collected DLLs in _internal when it makes a onedir
+    # bundle; a newer or older layout would put them beside the executable.
+    $Internal = Join-Path $Built '_internal'
+    $LibDir = if (Test-Path -LiteralPath $Internal) { $Internal } else { $Built }
+    $Copied = 0
+    $Unprovided = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in $NativeLibraries) {
+        if (Save-NativeLibrary (Join-Path $MingwBin $name) (Join-Path $LibDir $name)) {
+            $Copied++
+        } else {
+            $Unprovided.Add($name)
+        }
+    }
+    # Fatal, not skipped: a DLL listed here and absent from the pinned
+    # packages means the pins no longer cover what the build copies, and the
+    # bundle would fail to start on a machine without GTK. That is how an
+    # incomplete set of pins is caught, here, rather than at the customer's.
+    if ($Unprovided.Count -gt 0) {
+        throw ("The pinned MSYS2 packages provide no $($Unprovided -join ', '): " +
+               'components.json weasyprint.build.msys2 is missing a package.')
+    }
+    Write-Host "    $Copied native libraries copied from the pinned MSYS2 packages"
+
+    # --- Move the bundle into the package tree ------------------------------
+    New-CleanDirectory $Destination
+    Copy-Item -LiteralPath (Join-Path $Built '*') -Destination $Destination -Recurse -Force
+    $BundleExe = Join-Path $Destination 'weasyprint.exe'
+    Assert-File $BundleExe
+    $Bytes = (Get-ChildItem -LiteralPath $Destination -Recurse -File | Measure-Object -Property Length -Sum).Sum
+    $Files = @(Get-ChildItem -LiteralPath $Destination -Recurse -File)
+    Write-Host ("    {0} files, {1:N1} MB" -f $Files.Count, ($Bytes / 1MB))
+}
+
 # --- Version and pins --------------------------------------------------------
 
 Step 'Reading the version and the pins'
@@ -180,6 +459,22 @@ if ($Components.pillow.url -notmatch "-cp$PyTag-cp$PyTag-win_amd64\.whl$") {
     throw "The Pillow wheel must be cp$PyTag-win_amd64 to match Python $($Components.python.version)"
 }
 
+# The interpreter that builds the WeasyPrint bundle, from the pins so that
+# Find-Interpreter can refuse one of another major.minor. Two forms: the full
+# version as pinned, and its major.minor, which is what an interpreter reports
+# and what pip's --python-version expects.
+$script:BuildPython = [string] $Components.weasyprint.build.python
+if ($script:BuildPython -notmatch '^(\d+)\.(\d+)(\.\d+)?$') {
+    throw "weasyprint.build.python is not X.Y or X.Y.Z: $($script:BuildPython)"
+}
+$script:BuildPythonMM = "$($Matches[1]).$($Matches[2])"
+if ($script:BuildPythonMM -ne [string] $Components.python.version.Substring(0, $script:BuildPythonMM.Length)) {
+    throw "weasyprint.build.python is $($script:BuildPython) but the embedded Python is $($Components.python.version): the wheels of one cannot be used by the other"
+}
+if ($Components.weasyprint.build.pyinstaller -notmatch '^\d+\.\d+\.\d+$') {
+    throw "components.json pins no weasyprint.build.pyinstaller version"
+}
+
 # --- Downloads ---------------------------------------------------------------
 
 Step "Downloading the components into $CacheDir"
@@ -187,6 +482,11 @@ New-Item -ItemType Directory -Path $CacheDir -Force | Out-Null
 $Files = @{}
 foreach ($prop in $Components.PSObject.Properties) {
     $c = $prop.Value
+    # weasyprint is built, not downloaded: its archives are the wheels and the
+    # MSYS2 packages of its build section, fetched by Build-WeasyprintOnedir.
+    if ($prop.Name -eq 'weasyprint') {
+        continue
+    }
     $leaf = [System.IO.Path]::GetFileName(([uri] $c.url).AbsolutePath)
     $Files[$prop.Name] = Get-PinnedFile $c.url $c.sha256 "$($prop.Name)-$($c.version)-$leaf"
 }
@@ -218,13 +518,22 @@ foreach ($doc in 'README.md', 'CHANGELOG.md', 'LICENSE') {
 # python\: the embeddable distribution, as published (no top-level directory).
 $PythonDir = Join-Path $Bundle 'python'
 Expand-Zip $Files['python'] $PythonDir
-$PythonExe = Join-Path $PythonDir 'python.exe'
-Assert-File $PythonExe
+$EmbeddedPython = Join-Path $PythonDir 'python.exe'
+Assert-File $EmbeddedPython
 
-# weasyprint\: the executable is dist\weasyprint.exe in the archive.
-$WeasyRoot = Expand-Component $Files['weasyprint'] 'weasyprint'
+# weasyprint\: built here, as a PyInstaller onedir bundle.
+#
+# Upstream publishes only a onefile executable (one file, self-extracting:
+# every launch unpacks ~29 MiB into %TEMP% and deletes it afterwards, which a
+# conversion pays before any work starts). A onedir bundle unpacks nothing, so
+# the render starts at once: measured at 1.5-1.8 s per render for the onefile
+# against 0.4 s for the onedir (docs/pdfs/windows-perf measurements).
+#
+# We therefore build it: the wheels are pinned in components.json, PyInstaller
+# resolves the Python DLLs itself, and the GTK/Pango DLLs of MSYS2's mingw64
+# are bundled by hand because PyInstaller cannot find those.
 $WeasyExe = Join-Path $Bundle 'weasyprint\weasyprint.exe'
-Copy-File (Join-Path $WeasyRoot 'dist\weasyprint.exe') $WeasyExe
+Build-WeasyprintOnedir (Join-Path $Bundle 'weasyprint')
 
 # pandoc\: pandoc.exe only (the archive also holds the manual).
 $PandocRoot = Expand-Component $Files['pandoc'] 'pandoc'
@@ -282,7 +591,9 @@ foreach ($file in $Committed) {
 Assert-File (Join-Path $LicensesDir 'THIRD-PARTY.txt')
 $LicenseRoots = @{
     'python'       = $PythonDir
-    'weasyprint'   = $WeasyRoot
+    # The built bundle has no licence file of its own: the licenses come out
+    # of the unpacked weasyprint wheel, whose paths license_files names.
+    'weasyprint'   = $script:WeasyprintLicenseRoot
     'pandoc'       = $PandocRoot
     'dejavu-fonts' = $FontsRoot
     'fonttools'    = $SitePackages
@@ -303,10 +614,13 @@ foreach ($prop in $Components.PSObject.Properties) {
 }
 
 # VERSIONS.txt: name, version and source of each component, md2pdf first.
+# A component that is built rather than downloaded has no archive url: its
+# source field says where its sources come from.
 $Versions = [System.Collections.Generic.List[string]]::new()
 $Versions.Add(('{0,-14} {1,-10} {2}' -f 'md2pdf', $Version, 'https://github.com/rcoscali/md2pdf'))
 foreach ($prop in $Components.PSObject.Properties) {
-    $Versions.Add(('{0,-14} {1,-10} {2}' -f $prop.Name, $prop.Value.version, $prop.Value.url))
+    $source = if ($prop.Value.PSObject.Properties['url']) { $prop.Value.url } else { $prop.Value.source }
+    $Versions.Add(('{0,-14} {1,-10} {2}' -f $prop.Name, $prop.Value.version, $source))
 }
 [System.IO.File]::WriteAllLines((Join-Path $Bundle 'VERSIONS.txt'), $Versions.ToArray())
 
@@ -325,7 +639,7 @@ if ($WeasyOutput -notmatch "(^|\s)$([regex]::Escape($WeasyPrintVersion))(\s|$)")
 Step 'Checking the embedded Python'
 # No double quotes in the code: their escaping differs between PowerShell versions.
 # -B: the imports must not leave __pycache__ directories in the stage.
-& $PythonExe -B -c 'import fontTools.ttLib, PIL.Image; print(fontTools.version, PIL.__version__)'
+& $EmbeddedPython -B -c 'import fontTools.ttLib, PIL.Image; print(fontTools.version, PIL.__version__)'
 if ($LASTEXITCODE -ne 0) {
     throw "The embedded Python cannot import fontTools and PIL (exit code $LASTEXITCODE)"
 }
