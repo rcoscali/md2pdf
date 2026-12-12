@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-12
+
 ### Fixed
 
 - Task lists (`- [ ]` / `- [x]`) now show a tick in a checked box. pandoc
