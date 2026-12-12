@@ -6,7 +6,27 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.9.0] - 2026-12-12
+## [1.9.1] - 2026-12-12
+
+### Changed
+
+- On Windows, the bundled WeasyPrint is now a PyInstaller *onedir* bundle that
+  md2pdf builds itself, instead of the *onefile* executable upstream
+  publishes. A onefile unpacks its whole runtime into `%TEMP%` on every
+  launch, which cost 1.5 to 1.8 s per conversion before any rendering; the
+  onedir bundle starts in about 0.4 s. The MSI gets smaller (79.4 MiB to
+  67.9 MiB), because the Windows Installer compresses the tree as one solid
+  block; the zip gets slightly bigger (99.9 MiB to 102.4 MiB), because it
+  stores the 223 files of the bundle individually. The installer is the form
+  WinGet and most workstations use, so the faster bundle is also the smaller
+  download.
+- The WeasyPrint build is reproduced from pinned sources: 20 wheels and 26
+  MSYS2 packages, by version and SHA-256, plus Python 3.12.10 and PyInstaller
+  6.22.3. Building it rather than taking the build machine's libraries is what
+  makes the bundle the same on every runner. An MSYS2 bump is therefore a
+  deliberate change (MSYS2 keeps no archive of a superseded package), as
+  `packaging/windows/README.md` documents.
+
 
 ### Added
 
