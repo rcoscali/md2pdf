@@ -52,7 +52,7 @@ def test_missing_bundle_dir_is_an_error(tmp_path, monkeypatch):
 def test_bundled_weasyprint_is_used(bundle, monkeypatch):
     # The bundle names the versions it carries; build.ps1 ran the check.
     (bundle / "VERSIONS.txt").write_text(
-        "md2pdf       1.8.2   https://github.com/rcoscali/md2pdf\n"
+        "md2pdf       1.9.0   https://github.com/rcoscali/md2pdf\n"
         f"weasyprint   {cli.WEASYPRINT_VERSION}   https://github.com/Kozea/WeasyPrint\n",
         encoding="utf-8")
     monkeypatch.setattr(cli, "weasyprint_version",

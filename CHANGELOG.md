@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-12
+
 ### Added
 
 - A render cache: the image drawn for a diagram or a formula is kept on disk
@@ -45,6 +47,16 @@ uses [Semantic Versioning](https://semver.org/).
   converts in 1.2 s instead of 2.5 s.
 - Mermaid diagrams are rendered in parallel, up to three at a time, as
   PlantUML diagrams already were: four diagrams take 7.2 s instead of 11.2 s.
+
+### Fixed
+
+- The Windows installer writes `MD2PDF_CACHE`, `MD2PDF_CACHE_DIR` and
+  `MD2PDF_CACHE_MAX_AGE` only when the installation answered something about
+  the cache, in its dialog or on the `msiexec` command line. A silent
+  installation given no cache property wrote `MD2PDF_CACHE=1` all the same,
+  which turned the cache on without the user asking for it. An upgrade that
+  is given nothing now also keeps the settings of the installation it
+  replaces instead of dropping them with its components.
 
 ## [1.8.2] - 2026-12-12
 
