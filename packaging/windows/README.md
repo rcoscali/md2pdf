@@ -274,6 +274,22 @@ onedir bundle (`Build-WeasyprintOnedir`), because upstream publishes only a
 onefile executable, which unpacks itself on every launch. See the next
 section.
 
+A onefile executable unpacks its whole runtime into `%TEMP%` on every run,
+which cost about 1.5 to 1.8 s per conversion. The onedir bundle skips that
+step: it holds 223 files under `weasyprint\_internal\` and starts in about
+0.4 s. The trade-off is a heavier zip, because the archive stores those files
+one by one instead of one compressed blob, and a lighter MSI, because the
+Windows Installer compresses the whole tree as one solid block:
+
+| | onefile | onedir |
+|---|---|---|
+| `md2pdf-X.Y.Z-windows-x64.msi` | 79.4 MiB | 67.9 MiB |
+| `md2pdf-X.Y.Z-windows-x64.zip` | 99.9 MiB | 102.4 MiB |
+
+Measured on 1.9.0, built by CI. The Windows Installer is the form WinGet and
+most workstations use, so the bundle that starts faster is also the one that
+takes less disk and less download.
+
 To test what was built:
 
 ```powershell
@@ -388,9 +404,8 @@ GUID, but not its value.
 - `THIRD-PARTY.txt`, the list of the libraries bundled inside the Graphviz and
   WeasyPrint archives, with version, licence and the file that holds the
   licence text. It was derived from the pinned archives: for Graphviz from the
-  names and version resources of its DLLs, for `weasyprint.exe`, a single-file
-  onedir bundle md2pdf builds itself, from the sources pinned in
-  `components.json` (its `build` section);
+  names and version resources of its DLLs, for the onedir bundle md2pdf builds
+  itself, from the sources pinned in `components.json` (its `build` section);
 - the standard licence texts, named by their SPDX identifier (`GPL-2.0.txt`,
   `LGPL-2.1.txt`, `MIT.txt`, and so on), from gnu.org for the GPL and LGPL
   and from the SPDX License List 3.29.0 for the others.

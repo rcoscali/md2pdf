@@ -91,12 +91,14 @@ jobs:
         with:
           path: dist/downloads
           key: windows-components-${{ hashFiles('packaging/windows/components.json') }}
-      # The interpreter that builds the WeasyPrint onedir bundle. Its
-      # major.minor must equal weasyprint.build.python in components.json, so
-      # it is asked for here rather than taken from the runner's PATH.
+      # The interpreter that builds the WeasyPrint onedir bundle. Pinned to
+      # the exact patch of weasyprint.build.python, not to '3.12': PyInstaller
+      # bundles this interpreter's standard library, whose OpenSSL and zlib
+      # change from one patch release to the next, so the bundle would too.
+      # tests/test_windows_packaging.py compares this line with the pin.
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.10'
       - name: Build the zip and the MSI
         run: pwsh packaging/windows/build.ps1 -OutDir dist
       - name: Smoke test

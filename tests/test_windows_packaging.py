@@ -73,6 +73,25 @@ def test_the_build_interpreter_is_the_embedded_one():
     assert COMPONENTS["weasyprint"]["build"]["python"] == COMPONENTS["python"]["version"]
 
 
+def test_the_ci_interpreter_matches_the_pinned_build_python():
+    """The workflows must build with the exact pinned patch version.
+
+    PyInstaller bundles the *build interpreter's* standard library, including
+    its OpenSSL and zlib DLLs. Asking setup-python for "3.12" would let the
+    patch float, and the bundle's contents with it, so the workflows ask for
+    the full version pinned as weasyprint.build.python.
+    """
+    pin = COMPONENTS["weasyprint"]["build"]["python"]
+    for workflow in ("ci.yml", "release.yml"):
+        path = ROOT / ".github/workflows" / workflow
+        text = path.read_text(encoding="utf-8")
+        versions = re.findall(
+            r"uses: actions/setup-python@v5\n\s+with:\n\s+python-version: ['\"]?([0-9.]+)['\"]?\n",
+            text)
+        assert versions, f"{workflow}: no setup-python step with a version"
+        assert pin in versions, f"{workflow}: setup-python asks for {versions}, pin is {pin}"
+
+
 def test_third_party_table_agrees_with_the_pins_of_the_weasyprint_build():
     """The licence table must name the versions the build actually ships.
 

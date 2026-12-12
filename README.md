@@ -480,13 +480,14 @@ authority.
 ### What the package contains
 
 The versions are those pinned in `packaging/windows/components.json`; the
-file `VERSIONS.txt` of the package lists them with their download addresses.
+file `VERSIONS.txt` of the package lists them with the address of the
+archive they come from.
 
 | Component | Version | Used for | Licence |
 |---|---|---|---|
 | md2pdf | the release | the program itself (`md2pdf.py`, the same file as the single-file asset) | MIT |
 | Python (embeddable distribution) | 3.12.10 | runs md2pdf | PSF-2.0 |
-| WeasyPrint | 67.0 | HTML to PDF (the official `weasyprint.exe`, not built on first use) | BSD-3-Clause |
+| WeasyPrint | 67.0 | HTML to PDF (a `weasyprint.exe` the build makes from the pinned sources, so that it does not unpack itself on every run) | BSD-3-Clause |
 | pandoc | 3.14 | Markdown to HTML | GPL-2.0-or-later |
 | Graphviz | 16.1.2 | `dot` blocks, trees, diagrams | EPL-2.0 |
 | DejaVu fonts | 2.37 | the typeface of the PDF (Sans and Sans Mono, regular, bold, oblique, bold oblique) | Bitstream Vera and Arev Fonts licences |

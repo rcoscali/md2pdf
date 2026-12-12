@@ -95,6 +95,8 @@ weasyprint\_internal\       |                        |          |               
 python312.dll, python3.dll,| Python                 | 3.12.10  | PSF-2.0                                | python.txt (note 2)                 | https://www.python.org/
 *.pyd of the standard      |                        |          |                                        |                                     |
 library                    |                        |          |                                        |                                     |
+libcrypto-3.dll,           | OpenSSL                | 3.0.16   | Apache-2.0                             | Apache-2.0.txt                      | https://www.openssl.org/
+libssl-3.dll               | (see note 6)           |          |                                        |                                     |
 libbrotlicommon.dll,       | Brotli                 | 1.2.1    | MIT                                    | MIT.txt                             | https://github.com/google/brotli
 libbrotlidec.dll           |                        |          |                                        |                                     |
 libbz2-1.dll               | bzip2                  | 1.0.8    | bzip2-1.0.6                            | bzip2-1.0.6.txt                     | https://sourceware.org/bzip2/
@@ -166,3 +168,12 @@ Notes
    packages pinned in components.json (weasyprint.build.msys2), which fixes
    the version given here. Their licence texts are those of the upstream
    projects, referenced in the table above.
+6. libcrypto-3.dll and libssl-3.dll are not from MSYS2: PyInstaller collects
+   the _ssl and _hashlib modules of the build interpreter's standard library,
+   and those link against the OpenSSL built into the Windows Python
+   distribution. That is why weasyprint.build.python pins the exact patch
+   version, and why the workflows ask setup-python for it: the OpenSSL of the
+   Python binaries changes from one patch release to the next. The 3.0.16
+   above was read from the version resource of libssl-3.dll in the Windows
+   embeddable distribution of Python 3.12.10; it belongs to that
+   distribution, not to the pins of components.json.
