@@ -95,6 +95,56 @@
     <Property Id="EXPLORERMENU" Secure="yes" />
     <Property Id="EXPLOREROPTIONS" Secure="yes" />
     <Property Id="EXPLORERMENUDLG" Secure="yes" />
+
+    <!-- The render cache: the same scheme as the Explorer menu above. The
+         tick box and the two fields answer CACHEMENU, CACHEDIR and
+         CACHEAGE; the answers are written as the environment variables
+         md2pdf reads (MD2PDF_CACHE, MD2PDF_CACHE_DIR, MD2PDF_CACHE_MAX_AGE),
+         in the user's environment or the system's by scope, and read back
+         at the next installation so that an upgrade keeps them. The cache
+         is on unless it was declined: an absent CACHEMENU is a ticked box
+         for a first installation and unticked after a decline (the marker
+         key under Software\md2pdf, like the menu's). -->
+    <Property Id="CACHEMENU" Secure="yes" />
+    <Property Id="CACHEDIR" Secure="yes" />
+    <Property Id="CACHEAGE" Secure="yes" />
+    <Property Id="CACHEDIALOG" Secure="yes" />
+    <Property Id="CACHECONFIRMED" Secure="yes" />
+    <Property Id="CACHEMENUOFFUSER" Secure="yes">
+      <RegistrySearch Id="CacheMenuOffUser" Root="HKCU" Key="Software\md2pdf"
+                      Name="Cache" Type="raw" />
+    </Property>
+    <Property Id="CACHEMENUOFFMACHINE" Secure="yes">
+      <RegistrySearch Id="CacheMenuOffMachine" Root="HKLM" Key="Software\md2pdf"
+                      Name="Cache" Type="raw" />
+    </Property>
+    <Property Id="CACHEDIRUSER" Secure="yes">
+      <RegistrySearch Id="CacheDirUser" Root="HKCU" Key="Environment"
+                      Name="MD2PDF_CACHE_DIR" Type="raw" />
+    </Property>
+    <Property Id="CACHEDIRMACHINE" Secure="yes">
+      <RegistrySearch Id="CacheDirMachine" Root="HKLM"
+                      Key="SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+                      Name="MD2PDF_CACHE_DIR" Type="raw" />
+    </Property>
+    <Property Id="CACHEAGEUSER" Secure="yes">
+      <RegistrySearch Id="CacheAgeUser" Root="HKCU" Key="Environment"
+                      Name="MD2PDF_CACHE_MAX_AGE" Type="raw" />
+    </Property>
+    <Property Id="CACHEAGEMACHINE" Secure="yes">
+      <RegistrySearch Id="CacheAgeMachine" Root="HKLM"
+                      Key="SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+                      Name="MD2PDF_CACHE_MAX_AGE" Type="raw" />
+    </Property>
+    <Property Id="CACHEOFFUSER" Secure="yes">
+      <RegistrySearch Id="CacheOffUser" Root="HKCU" Key="Environment"
+                      Name="MD2PDF_CACHE" Type="raw" />
+    </Property>
+    <Property Id="CACHEOFFMACHINE" Secure="yes">
+      <RegistrySearch Id="CacheOffMachine" Root="HKLM"
+                      Key="SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+                      Name="MD2PDF_CACHE" Type="raw" />
+    </Property>
     <Property Id="EXPLOREROPTIONSUSER" Secure="yes">
       <RegistrySearch Id="ExplorerOptionsUser" Root="HKCU" Key="Environment"
                       Name="MD2PDF_EXPLORER_OPTIONS" Type="raw" />
@@ -128,6 +178,36 @@
     <SetProperty Action="ExplorerMenuDefault" Id="EXPLORERMENU" Value="1"
                  After="ExplorerOptionsFromMachine" Sequence="first"
                  Condition="NOT EXPLORERMENU AND NOT EXPLORERMENUOFFUSER AND NOT EXPLORERMENUOFFMACHINE AND NOT EXPLORERMENUDLG" />
+
+    <!-- The cache. MD2PDF_CACHE is read back too: "0" there means the cache
+         was switched off, which the tick box must show as unticked. A cache
+         declined before writes no environment variable at all, hence the
+         marker key under Software\md2pdf, as for the menu. -->
+    <SetProperty Action="CacheMenuFromOff" Id="CACHEMENU" Value="0"
+                 After="ExplorerMenuDefault" Sequence="first"
+                 Condition="NOT CACHEMENU AND (CACHEMENUOFFUSER OR CACHEMENUOFFMACHINE OR CACHEOFFUSER = &quot;0&quot; OR CACHEOFFMACHINE = &quot;0&quot;)" />
+    <SetProperty Action="CacheMenuDefault" Id="CACHEMENU" Value="1"
+                 After="CacheMenuFromOff" Sequence="first"
+                 Condition="NOT CACHEMENU AND NOT CACHEMENUOFFUSER AND NOT CACHEMENUOFFMACHINE AND NOT CACHEDIALOG" />
+    <SetProperty Action="CacheDirFromUser" Id="CACHEDIR" Value="[CACHEDIRUSER]"
+                 After="CacheMenuDefault" Sequence="first"
+                 Condition="NOT CACHEDIR AND CACHEDIRUSER AND NOT CACHEDIALOG" />
+    <SetProperty Action="CacheDirFromMachine" Id="CACHEDIR" Value="[CACHEDIRMACHINE]"
+                 After="CacheDirFromUser" Sequence="first"
+                 Condition="NOT CACHEDIR AND CACHEDIRMACHINE AND NOT CACHEDIALOG" />
+    <SetProperty Action="CacheAgeFromUser" Id="CACHEAGE" Value="[CACHEAGEUSER]"
+                 After="CacheDirFromMachine" Sequence="first"
+                 Condition="NOT CACHEAGE AND CACHEAGEUSER AND NOT CACHEDIALOG" />
+    <SetProperty Action="CacheAgeFromMachine" Id="CACHEAGE" Value="[CACHEAGEMACHINE]"
+                 After="CacheAgeFromUser" Sequence="first"
+                 Condition="NOT CACHEAGE AND CACHEAGEMACHINE AND NOT CACHEDIALOG" />
+    <!-- A silent installation has no dialog to confirm anything: the settings
+         given to msiexec (CACHEMENU=0 CACHEDIR=... CACHEAGE=8h) are taken as
+         the answer. Nothing given and no dialog means nothing to write: the
+         cache then keeps md2pdf's own defaults. -->
+    <SetProperty Action="CacheGivenOnCommandLine" Id="CACHECONFIRMED" Value="1"
+                 After="CacheAgeFromMachine" Sequence="first"
+                 Condition="NOT CACHEDIALOG AND (CACHEMENU OR CACHEDIR OR CACHEAGE)" />
 
     <!-- The directory id is mixed case, that is a private property: it is
          resolved again by the execution sequence once the scope is final,
@@ -211,6 +291,56 @@
         <Environment Id="SystemExplorerOptionsEntry" Name="MD2PDF_EXPLORER_OPTIONS" Value="[EXPLOREROPTIONS]"
                      Action="set" Part="all" System="yes" Permanent="no" />
       </Component>
+
+      <!-- The render cache settings, as the cache dialog collected them.
+           MD2PDF_CACHE is always written (it reads "1"), so that the cache
+           of an upgraded installation is found switched on in the
+           environment, not only in md2pdf's own default. The two others are
+           written when given, and removed from the environment when the
+           field is emptied: an empty directory or age would only be a value
+           md2pdf has to ignore. -->
+      <Component Id="UserCache" Directory="InstallDir" Guid="2B7D5A16-9C4E-4C4F-8C1B-63A0F4A2D9E7"
+                 Condition="CACHECONFIRMED = &quot;1&quot; AND CACHEMENU = &quot;1&quot; AND NOT (ALLUSERS = 1 OR (ALLUSERS = 2 AND MSIINSTALLPERUSER &lt;&gt; &quot;1&quot;))">
+        <CreateFolder />
+        <Environment Id="UserCacheEntry" Name="MD2PDF_CACHE" Value="1"
+                     Action="set" Part="all" System="no" Permanent="no" />
+        <Environment Id="UserCacheDirEntry" Name="MD2PDF_CACHE_DIR" Value="[CACHEDIR]"
+                     Action="set" Part="all" System="no" Permanent="no" />
+        <Environment Id="UserCacheAgeEntry" Name="MD2PDF_CACHE_MAX_AGE" Value="[CACHEAGE]"
+                     Action="set" Part="all" System="no" Permanent="no" />
+      </Component>
+      <Component Id="SystemCache" Directory="InstallDir" Guid="8E4C1F72-3A5B-4D61-9E28-5B7C0D3A1F64"
+                 Condition="CACHECONFIRMED = &quot;1&quot; AND CACHEMENU = &quot;1&quot; AND (ALLUSERS = 1 OR (ALLUSERS = 2 AND MSIINSTALLPERUSER &lt;&gt; &quot;1&quot;))">
+        <CreateFolder />
+        <Environment Id="SystemCacheEntry" Name="MD2PDF_CACHE" Value="1"
+                     Action="set" Part="all" System="yes" Permanent="no" />
+        <Environment Id="SystemCacheDirEntry" Name="MD2PDF_CACHE_DIR" Value="[CACHEDIR]"
+                     Action="set" Part="all" System="yes" Permanent="no" />
+        <Environment Id="SystemCacheAgeEntry" Name="MD2PDF_CACHE_MAX_AGE" Value="[CACHEAGE]"
+                     Action="set" Part="all" System="yes" Permanent="no" />
+      </Component>
+
+      <!-- The cache was declined: MD2PDF_CACHE=0 in the environment, so
+           that the choice holds however md2pdf is run, and the marker the
+           next installation reads. HKMU is HKCU or HKLM by scope, as for
+           the menu. Removed with the package, which puts the environment
+           back as it was. -->
+      <Component Id="CacheOff" Directory="InstallDir" Guid="6A15E8D4-7B02-4C39-A5F8-1D9E3C6B4A27"
+                 Condition="CACHECONFIRMED = &quot;1&quot; AND NOT (CACHEMENU = &quot;1&quot;) AND NOT (ALLUSERS = 1 OR (ALLUSERS = 2 AND MSIINSTALLPERUSER &lt;&gt; &quot;1&quot;))">
+        <CreateFolder />
+        <Environment Id="UserCacheOffEntry" Name="MD2PDF_CACHE" Value="0"
+                     Action="set" Part="all" System="no" Permanent="no" />
+        <RegistryValue Root="HKMU" Key="Software\md2pdf" Name="Cache" Type="string" Value="0"
+                       KeyPath="yes" />
+      </Component>
+      <Component Id="SystemCacheOff" Directory="InstallDir" Guid="3F8A2C05-6D14-4E97-B7A3-0C2E5A91D8B4"
+                 Condition="CACHECONFIRMED = &quot;1&quot; AND NOT (CACHEMENU = &quot;1&quot;) AND (ALLUSERS = 1 OR (ALLUSERS = 2 AND MSIINSTALLPERUSER &lt;&gt; &quot;1&quot;))">
+        <CreateFolder />
+        <Environment Id="SystemCacheOffEntry" Name="MD2PDF_CACHE" Value="0"
+                     Action="set" Part="all" System="yes" Permanent="no" />
+        <RegistryValue Root="HKMU" Key="Software\md2pdf" Name="Cache" Type="string" Value="0"
+                       KeyPath="yes" />
+      </Component>
     </Feature>
 
     <!-- Dialogs: welcome, licence, scope (just for you / all users), Explorer
@@ -283,9 +413,14 @@
 
       <Publish Dialog="ExplorerMenuDlg" Control="Back" Event="NewDialog" Value="InstallScopeDlg" />
       <Publish Dialog="ExplorerMenuDlg" Control="Next" Property="EXPLORERMENUDLG" Value="1" Order="1" />
-      <Publish Dialog="ExplorerMenuDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" />
+      <Publish Dialog="ExplorerMenuDlg" Control="Next" Event="NewDialog" Value="CacheDlg" Order="2" />
 
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ExplorerMenuDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="CacheDlg" Control="Back" Event="NewDialog" Value="ExplorerMenuDlg" />
+      <Publish Dialog="CacheDlg" Control="Next" Property="CACHEDIALOG" Value="1" Order="1" />
+      <Publish Dialog="CacheDlg" Control="Next" Property="CACHECONFIRMED" Value="1" Order="2" />
+      <Publish Dialog="CacheDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="CacheDlg" Order="1" Condition="NOT Installed" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="Installed AND PATCH" />
 
@@ -321,6 +456,49 @@
                  DisableCondition="NOT (EXPLORERMENU = &quot;1&quot;)" EnableCondition="EXPLORERMENU = &quot;1&quot;" />
         <Control Id="OptionsNote" Type="Text" X="20" Y="162" Width="330" Height="40" NoPrefix="yes"
                  Text="For example: --highlight-style breezedark --dot-auto-layout. They are kept in the environment variable MD2PDF_EXPLORER_OPTIONS, which you can change later." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- The render cache: a tick box and the two settings of the cache,
+           greyed out while the box is unticked, like the Explorer menu. The
+           answers become environment variables (see the Feature above),
+           which is also where they can be changed later. -->
+      <Dialog Id="CacheDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="210" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Render cache" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Keep rendered diagrams and formulas to reuse them." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="CacheCheckBox" Type="CheckBox" X="20" Y="60" Width="330" Height="17"
+                 Property="CACHEMENU" CheckBoxValue="1"
+                 Text="&amp;Reuse the diagrams and formulas rendered by a previous run" />
+        <Control Id="CacheNote" Type="Text" X="32" Y="80" Width="318" Height="30" NoPrefix="yes"
+                 Text="A diagram already rendered is read from the cache instead of being drawn again: a document rebuilt after an edit converts in about half the time. Left empty, a setting keeps md2pdf's default." />
+
+        <Control Id="DirLabel" Type="Text" X="20" Y="122" Width="330" Height="15" NoPrefix="yes"
+                 Text="Folder of the cache (default: %LOCALAPPDATA%\\md2pdf\\cache):"
+                 DisableCondition="NOT (CACHEMENU = &quot;1&quot;)" EnableCondition="CACHEMENU = &quot;1&quot;" />
+        <Control Id="DirEdit" Type="Edit" X="20" Y="138" Width="330" Height="18"
+                 Property="CACHEDIR" Text="{255}"
+                 DisableCondition="NOT (CACHEMENU = &quot;1&quot;)" EnableCondition="CACHEMENU = &quot;1&quot;" />
+
+        <Control Id="AgeLabel" Type="Text" X="20" Y="166" Width="330" Height="15" NoPrefix="yes"
+                 Text="Delete an entry left unused for (default: 8h):"
+                 DisableCondition="NOT (CACHEMENU = &quot;1&quot;)" EnableCondition="CACHEMENU = &quot;1&quot;" />
+        <Control Id="AgeEdit" Type="Edit" X="20" Y="182" Width="80" Height="18"
+                 Property="CACHEAGE" Text="{255}"
+                 DisableCondition="NOT (CACHEMENU = &quot;1&quot;)" EnableCondition="CACHEMENU = &quot;1&quot;" />
+        <Control Id="AgeNote" Type="Text" X="108" Y="184" Width="242" Height="30" NoPrefix="yes"
+                 Text="8h, 45m, 7d or a number of seconds; 0 keeps the entries for ever."
+                 DisableCondition="NOT (CACHEMENU = &quot;1&quot;)" EnableCondition="CACHEMENU = &quot;1&quot;" />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" />

@@ -17,6 +17,12 @@ description: |-
   first use, and plantuml blocks with a PlantUML jar downloaded on first
   use. WeasyPrint 67.0 is installed on first use in a per-user venv
   under ~/.local/share/md2pdf.
+  .
+  Diagrams and formulas are cached in ~/.local/share/md2pdf/cache and reused
+  by the next conversion; an entry unused for 8h is swept. MD2PDF_CACHE=0
+  turns the cache off, MD2PDF_CACHE_DIR names another directory and
+  MD2PDF_CACHE_MAX_AGE sets how long an entry lasts (e.g. 7d). --no-cache,
+  --cache-dir and --cache-max-age do the same for one run.
 
 contents:
   - src: src/md2pdf/cli.py

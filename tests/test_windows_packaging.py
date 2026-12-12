@@ -61,7 +61,7 @@ def test_wix_source_invariants():
     assert "MajorUpgrade" in wxs
     assert "CustomAction" not in wxs
     # user PATH and system PATH, then the Explorer menu's options, per scope
-    assert wxs.count("<Environment") == 4
+    assert wxs.count("<Environment") == 12  # PATH, menu options, cache, per scope
     assert wxs.count('Name="PATH"') == 2
     assert "python.exe" not in wxs                 # files are harvested, none named
 
@@ -106,11 +106,43 @@ def test_wix_explorer_menu():
     # Chosen in the dialog or on the command line, kept by an upgrade.
     for name in ("EXPLORERMENU", "EXPLOREROPTIONS", "EXPLORERMENUDLG"):
         assert f'<Property Id="{name}" Secure="yes" />' in wxs, name
-    assert wxs.count("<RegistrySearch") == 4
-    assert wxs.count("<SetProperty") == 3          # property assignments, no code
+    assert wxs.count("<RegistrySearch") == 12   # 4 for the menu, 8 for the cache
+    assert wxs.count("<SetProperty") == 10      # property assignments, no code
     assert 'Name="MD2PDF_EXPLORER_OPTIONS" Value="[EXPLOREROPTIONS]"' in wxs
     assert '<Dialog Id="ExplorerMenuDlg"' in wxs
     assert 'Property="EXPLORERMENU" CheckBoxValue="1"' in wxs
+
+
+def test_wix_render_cache():
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    # The three settings the installer writes, in both scopes, and the two
+    # that switch it off.
+    for name in ("MD2PDF_CACHE_DIR", "MD2PDF_CACHE_MAX_AGE"):
+        # Two RegistrySearch (user and machine) and two Environment entries.
+        assert wxs.count(f'Name="{name}"') == 4, name
+    # MD2PDF_CACHE reads 1 when the cache is chosen, 0 when declined.
+    assert wxs.count('Name="MD2PDF_CACHE"') == 6
+    assert wxs.count('Name="MD2PDF_CACHE" Value="1"') == 2
+    assert wxs.count('Name="MD2PDF_CACHE" Value="0"') == 2
+    # Chosen in the dialog or on the command line, kept by an upgrade.
+    for name in ("CACHEMENU", "CACHEDIR", "CACHEAGE", "CACHEDIALOG", "CACHECONFIRMED"):
+        assert f'<Property Id="{name}" Secure="yes" />' in wxs, name
+    assert '<Dialog Id="CacheDlg"' in wxs
+    assert 'Property="CACHEMENU" CheckBoxValue="1"' in wxs
+    assert wxs.count('DisabledCondition') == 0                 # WiX 5 spelling below
+    assert wxs.count('DisableCondition="NOT (CACHEMENU = &quot;1&quot;)"') == 5
+    # The dialog sits between the menu and the confirmation, and comes back.
+    assert 'Control="Next" Event="NewDialog" Value="CacheDlg"' in wxs
+    assert 'Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3"' in wxs
+    assert 'Control="Back" Event="NewDialog" Value="CacheDlg"' in wxs
+
+
+def test_smoke_test_names_the_cache_as_the_wix_source_does():
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    smoke = (ROOT / "packaging/windows/smoke-test.ps1").read_text(encoding="utf-8")
+    for needle in ("MD2PDF_CACHE_MAX_AGE", "MD2PDF_CACHE_DIR", "CACHEMENU",
+                   "CACHEDIR", "CACHEAGE", "CACHECONFIRMED"):
+        assert needle in wxs and needle in smoke, needle
 
 
 def test_smoke_test_names_the_menu_as_the_wix_source_does():

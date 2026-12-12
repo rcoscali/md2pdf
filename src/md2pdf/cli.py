@@ -104,6 +104,17 @@ A text block (untagged, or tagged text, txt, plain, ascii or art) with lines
 too long for the page is set in a smaller type rather than folded, when the
 type stays at 6 pt or more or when the block is a drawing.
 
+Diagrams and formulas are cached on disk: the image drawn for a block is read
+back by the next conversion of a document that holds the same block, which
+roughly halves the time a rebuild takes. The cache lives in
+${XDG_DATA_HOME:-~/.local/share}/md2pdf/cache/ (%LOCALAPPDATA%\\md2pdf\\cache\\
+on Windows), one sub-directory per kind, and an entry is swept once it has not
+been written for 8 hours, by a sweep that runs in the background at the start
+of a conversion. MD2PDF_CACHE=0 turns the cache off, MD2PDF_CACHE_DIR moves it,
+MD2PDF_CACHE_MAX_AGE sets how long an entry lasts (900, 90s, 45m, 8h, 7d; 0
+keeps them for ever); --no-cache, --cache-dir and --cache-max-age do the same
+for one run, and the environment wins over them.
+
 --verbose lists on stderr what was tried for each block, best first, and each
 step of the conversion.
 
@@ -1010,6 +1021,261 @@ def dot_available():
     return shutil.which(bundle_tool("dot")) is not None
 
 
+# --- Rendering cache ----------------------------------------------------------
+#
+# Diagrams and formulas are the expensive part of a conversion, and the same
+# ones come back: a document rebuilt after a prose edit has the same diagrams
+# in it. Each rendered image is kept on disk, keyed by everything that can
+# change what the renderer draws -- the source, the options, and the version of
+# the renderer -- so a stale entry can never be read as a fresh one.
+#
+# On disk rather than in memory: a conversion is one short-lived process, so
+# only a cache that outlives it is worth writing.
+
+CACHE_ENV = "MD2PDF_CACHE"
+CACHE_DIR_ENV = "MD2PDF_CACHE_DIR"
+CACHE_AGE_ENV = "MD2PDF_CACHE_MAX_AGE"
+DOT_VERSION_TIMEOUT = 10
+# Bumped when _mathjax_img changes what it emits: a cached snippet is
+# only reusable while the HTML around it is the same.
+MATHJAX_SVG_VERSION = "1"
+# An entry nobody reused for this long is swept: a cache is a convenience, not
+# an archive, and 8 h covers a working day of rebuilding the same document.
+CACHE_MAX_AGE = 8 * 3600
+_OFF = ("0", "off", "no", "false", "none", "disabled")
+_cache_ok: list = []  # [True/False, the setting that decided it]
+_cache_age: list = []  # [float], the useful life of an entry, in seconds
+_cache_swept: list = []  # [True], the sweep runs once per process
+
+
+def _cache_setting() -> str:
+    """The value MD2PDF_CACHE holds, lowercased, or '' when it holds nothing."""
+    return os.environ.get(CACHE_ENV, "").strip().lower()
+
+
+def cache_enabled() -> bool:
+    """False when MD2PDF_CACHE is 0/off/no/false, true otherwise."""
+    if not _cache_ok:
+        value = _cache_setting()
+        _cache_ok.append(value not in _OFF)
+    return _cache_ok[0]
+
+
+def cache_forced() -> bool:
+    """True when the environment said what to do, rather than leaving it to us.
+
+    --cache and --no-cache must not override a MD2PDF_CACHE that the user, or
+    the installer of a package, set on purpose: they fill in the default.
+    """
+    return _cache_setting() != ""
+
+
+def parse_age(text: str, what: str = "a cache age") -> float:
+    """Seconds in a duration written as 900, 90s, 45m, 8h or 7d.
+
+    A bare number is a number of seconds, the unit every other md2pdf option
+    uses (--dpi, --toc-depth). 0 means "no limit": nothing is ever swept.
+    """
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhdw]?)\s*", text or "", re.IGNORECASE)
+    if not match:
+        raise ValueError(f"not {what}: {text!r} (use 900, 90s, 45m, 8h or 7d)")
+    number, unit = float(match.group(1)), match.group(2).lower()
+    return number * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+
+
+def cache_max_age() -> float:
+    """How long an entry stays useful, in seconds (0: for ever).
+
+    An empty MD2PDF_CACHE_MAX_AGE is unset, not a mistake: an installer that
+    has nothing to say about the age leaves the variable empty.
+    """
+    if not _cache_age:
+        value = os.environ.get(CACHE_AGE_ENV, "").strip()
+        if not value:
+            _cache_age.append(float(CACHE_MAX_AGE))
+            return _cache_age[0]
+        try:
+            _cache_age.append(parse_age(value))
+        except ValueError as exc:
+            # A typo in an environment variable must not fail a conversion.
+            print(f"Warning: {CACHE_AGE_ENV}: {exc}; using "
+                  f"{format_age(CACHE_MAX_AGE)}.", file=sys.stderr)
+            _cache_age.append(float(CACHE_MAX_AGE))
+    return _cache_age[0]
+
+
+def format_age(seconds: float) -> str:
+    """A duration the way the environment variable was written, when it can be."""
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds and seconds % size == 0:
+            return f"{int(seconds // size)}{unit}"
+    return f"{int(seconds)}s"
+
+
+def cache_dir() -> str:
+    return os.environ.get(CACHE_DIR_ENV) or os.path.join(data_home(), "md2pdf", "cache")
+
+
+def cache_key(kind: str, parts: list) -> str:
+    """A file name that changes whenever anything that affects a render does."""
+    digest = hashlib.sha256()
+    for part in [kind, *parts]:
+        digest.update(str(part).encode("utf-8", "replace"))
+        digest.update(b"\0")  # no argument can bleed into the next one
+    return digest.hexdigest()
+
+
+# --- Lazy sweep ---------------------------------------------------------------
+#
+# The cache is swept in the background, once per process, while the conversion
+# it belongs to goes on: a run that hits the cache misses nothing by also
+# deleting what it will not read again. It has to be cheap, so it walks the
+# directories and stats the files it finds -- no index file to keep in step.
+
+def _sweep_cache(directory: str, limit: float) -> int:
+    """Delete the entries of *directory* older than *limit* seconds."""
+    removed = 0
+    now = time.time()
+    try:
+        kinds = os.listdir(directory)
+    except OSError:
+        return 0  # nothing cached, or no right to read it
+    for kind in kinds:
+        kind_dir = os.path.join(directory, kind)
+        try:
+            names = os.listdir(kind_dir)
+        except OSError:
+            continue  # not a directory, or it vanished under us
+        for name in names:
+            path = os.path.join(kind_dir, name)
+            try:
+                # The mtime of an entry is when it was last written -- that is,
+                # when it was last rendered. Reuse does not touch it: an entry
+                # read again today is already useful today.
+                if now - os.stat(path).st_mtime > limit:
+                    os.unlink(path)
+                    removed += 1
+            except OSError:
+                continue
+    return removed
+
+
+def cache_sweep_start() -> "concurrent.futures.Future | None":
+    """Sweep the cache in the background, once per process.
+
+    Returns the future, so a caller may wait for it (the tests do); a
+    conversion never does, the sweep is finished by then anyway, and a failed
+    or partial sweep is not an error: the next run tries again.
+    """
+    if not cache_enabled() or _cache_swept:
+        return None
+    _cache_swept.append(True)
+    limit = cache_max_age()
+    if limit <= 0:
+        return None  # 0 asks for entries that never expire
+    directory = cache_dir()
+    try:
+        return concurrent.futures.ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="md2pdf-cache-sweep",
+        ).submit(_sweep_cache, directory, limit)
+    except RuntimeError:
+        return None  # no thread to spare: the entries stay one more run
+
+
+def cache_get(kind: str, parts: list) -> bytes | None:
+    if not cache_enabled():
+        return None
+    path = os.path.join(cache_dir(), kind, cache_key(kind, parts))
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def cache_put(kind: str, parts: list, payload: bytes) -> None:
+    if not cache_enabled():
+        return
+    directory = os.path.join(cache_dir(), kind)
+    path = os.path.join(directory, cache_key(kind, parts))
+    tmp = None
+    try:
+        os.makedirs(directory, exist_ok=True)
+        # Written aside then renamed: a concurrent run must never read a
+        # half-written file.
+        with tempfile.NamedTemporaryFile("wb", dir=directory, delete=False) as f:
+            tmp = f.name
+            f.write(payload)
+        os.replace(tmp, path)
+    except OSError:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def cache_stats_reset() -> None:
+    """Forget what this process recorded about hits and misses (see -v)."""
+    _cache_stats.clear()
+
+
+_cache_stats: dict[str, list] = {}  # kind -> [hits, misses]
+
+
+def _cache_count(kind: str, hit: bool) -> None:
+    counts = _cache_stats.setdefault(kind, [0, 0])
+    counts[0 if hit else 1] += 1
+
+
+def cache_report() -> str:
+    """One line per kind that went through the cache, for --verbose."""
+    if not _cache_stats:
+        return ""
+    parts = []
+    for kind in sorted(_cache_stats):
+        hits, misses = _cache_stats[kind]
+        if hits:
+            parts.append(f"{kind} {hits} reused/{misses} rendered")
+    return ", ".join(parts)
+
+
+def cache_settings() -> str:
+    """Where the cache is and how long it keeps an entry, for --verbose."""
+    if not cache_enabled():
+        return "off"
+    age = cache_max_age()
+    return f"{cache_dir()} ({'no expiry' if age <= 0 else format_age(age)})"
+
+
+def cached_png(kind: str, parts: list, render) -> bytes | None:
+    """Return the cached image, or render it, cache it and return it."""
+    cached = cache_get(kind, parts)
+    if cached is not None:
+        _cache_count(kind, True)
+        return cached
+    payload = render()
+    if payload:
+        _cache_count(kind, False)
+        cache_put(kind, parts, payload)
+    return payload
+
+
+def cached_text(kind: str, parts: list, render) -> str | None:
+    """Same, for a rendering kept as text (PlantUML's SVG)."""
+    cached = cache_get(kind, parts)
+    if cached is not None:
+        _cache_count(kind, True)
+        return cached.decode("utf-8", "replace")
+    payload = render()
+    if payload:
+        _cache_count(kind, False)
+        cache_put(kind, parts, payload.encode("utf-8"))
+    return payload
+
+
+
+
 # A4 with `@page { margin: 2cm }` leaves 170 x 257 mm; WeasyPrint shows one
 # PNG pixel as one CSS pixel (1/96 in), before `max-width: 100%` shrinks it.
 PAGE_CONTENT_PX = (170 / 25.4 * 96, 257 / 25.4 * 96)
@@ -1050,8 +1316,35 @@ def on_page(block_html: str, page: str | None) -> str:
     return f'<div class="md2pdf-landscape">\n\n{block_html}\n\n</div>'
 
 
+_dot_version: list = []  # [str], read once per process
+
+
+def dot_version() -> str:
+    """The layout engine's version, part of the cache key: it draws differently."""
+    if not _dot_version:
+        try:
+            out = subprocess.run([bundle_tool("dot"), "-V"], capture_output=True,
+                                 text=True, timeout=DOT_VERSION_TIMEOUT)
+            found = re.search(r"version\s+(\S+)", (out.stdout or "") + (out.stderr or ""))
+            _dot_version.append(found[1] if found else "unknown")
+        except (OSError, subprocess.SubprocessError):
+            _dot_version.append("unknown")
+    return _dot_version[0]
+
+
 def render_dot_png(dot_source: str, dpi: int = 150, engine: str = "dot") -> bytes | None:
     """Render a DOT diagram to PNG bytes with the given layout engine."""
+    if not cache_enabled():
+        return _render_dot_png_uncached(dot_source, dpi, engine)
+    # dot_version() is another process, so it is only asked when the answer
+    # is going to be used.
+    return cached_png(
+        "dot", [dot_version(), engine, dpi, dot_source],
+        lambda: _render_dot_png_uncached(dot_source, dpi, engine),
+    )
+
+
+def _render_dot_png_uncached(dot_source: str, dpi: int, engine: str) -> bytes | None:
     try:
         result = subprocess.run(
             [bundle_tool("dot"), f"-K{engine}", f"-Gdpi={dpi}", "-Tpng"],
@@ -2041,6 +2334,8 @@ MERMAID_THEMES = ("default", "forest", "dark", "neutral")
 MERMAID_BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 MERMAID_RENDER_TIMEOUT = 60
 MERMAID_INSTALL_TIMEOUT = 600
+# Each diagram starts its own Chromium: a few at a time, as PlantUML does.
+MERMAID_MAX_PARALLEL = 3
 MERMAID_NODE_MIN = (18, 19)
 
 
@@ -2246,31 +2541,70 @@ def get_mmdc() -> str:
 def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
                               cli_theme: str | None = None) -> str:
     """Replace ```mermaid ... ``` blocks with rendered images or a fallback code block."""
-    if not use_mermaid or not MERMAID_BLOCK_RE.search(text):
+    blocks = list(MERMAID_BLOCK_RE.finditer(text)) if use_mermaid else []
+    if not blocks:
         return text
-    warned = False
 
-    def replace(m: re.Match) -> str:
-        nonlocal warned
-        info, source = m.group(1), m.group(2)
-        theme = parse_mermaid_block_options(info) or cli_theme
+    jobs = []
+    for m in blocks:
+        # parse_* returns None for an unknown or malformed theme, as before.
+        theme = parse_mermaid_block_options(m.group(1)) or cli_theme
+        jobs.append((m.group(2), theme))
+
+    # Resolved before the pool: get_mmdc installs on first use, and workers
+    # would otherwise race on the same npm install. Its failure is kept rather
+    # than raised, as it was when every block was rendered in place: the blocks
+    # stay as code and the reason is reported once.
+    mmdc: str | MermaidError
+    try:
+        mmdc = get_mmdc()
+    except MermaidError as exc:
+        mmdc = exc
+
+    def render(job):
+        source, theme = job
         try:
-            png = render_mermaid_png(get_mmdc(), source, dpi, theme)
+            if isinstance(mmdc, MermaidError):
+                raise mmdc
+            # Chromium per diagram: by far the costliest step of a conversion.
+            return cached_png(
+                "mermaid", [MERMAID_CLI_VERSION, theme, dpi, source],
+                lambda: render_mermaid_png(mmdc, source, dpi, theme)), None
+        except MermaidError as exc:
+            return None, exc
+
+    # One Chromium per diagram, a few at a time: starting it is most of the
+    # cost, which is why a document with several diagrams is dominated by it.
+    workers = max(1, min(MERMAID_MAX_PARALLEL, len(jobs), os.cpu_count() or 1))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(render, jobs))
+
+    # One warning per reason, as PlantUML does: an install failure fails every
+    # diagram alike and must not print once per block.
+    warned: dict[str, int] = {}
+    for png, exc in results:
+        if exc is not None:
+            warned[str(exc)] = warned.get(str(exc), 0) + 1
+    for reason in warned:
+        print(f"Warning: mermaid diagram left as code: {reason}", file=sys.stderr)
+
+    replacements = []
+    for (source, theme), (png, exc) in zip(jobs, results):
+        if exc is not None:
+            replacements.append(f"```mermaid\n{source}\n```")
+            continue
+        if VERBOSE:
             size = png_size(png)
-            if VERBOSE and size:
-                _verbose(f"Mermaid diagram rendered by {get_mmdc()}"
+            if size:
+                _verbose(f"Mermaid diagram rendered by {mmdc}"
                          + (f", theme {theme}" if theme else "")
                          + f": {size[0]}x{size[1]} px, shown at "
                          f"{display_scale(*size) * 100:.0f}%")
-        except MermaidError as exc:
-            if not warned:
-                print(f"Warning: mermaid diagram left as code: {exc}", file=sys.stderr)
-                warned = True
-            return f"```mermaid\n{source}\n```"
-        return (f'<div class="dot-diagram mermaid-diagram">'
-                f'<img src="{png_datauri(png)}" alt="Mermaid diagram"/></div>')
+        replacements.append(f'<div class="dot-diagram mermaid-diagram">'
+                            f'<img src="{png_datauri(png)}" alt="Mermaid diagram"/></div>')
 
-    return MERMAID_BLOCK_RE.sub(replace, text)
+    remaining = iter(replacements)
+    return MERMAID_BLOCK_RE.sub(lambda m: next(remaining), text)
 
 
 # --- PlantUML diagrams --------------------------------------------------------
@@ -2464,6 +2798,17 @@ def _plantuml_reason(stderr: str, added_lines: int = 0) -> str:
 
 def render_plantuml_svg(java: str, jar: str, source: str, theme: str | None = None) -> str:
     """Render one diagram to SVG; raise PlantumlError on failure."""
+    # A JVM start per diagram is the cost this cache removes.
+    cached = cached_text(
+        "plantuml", [PLANTUML_VERSION, jar, theme, source],
+        lambda: _render_plantuml_svg_uncached(java, jar, source, theme))
+    if cached is None:
+        raise PlantumlError("PlantUML produced nothing")
+    return cached
+
+
+def _render_plantuml_svg_uncached(java: str, jar: str, source: str,
+                                  theme: str | None) -> str:
     document, added = plantuml_document(source)
     # A short-lived JVM: the quick compiler and the simple collector halve its
     # CPU time, which matters with several diagrams rendered at once.
@@ -3195,7 +3540,11 @@ def render_mathjax(items: list[MathItem]) -> dict[MathItem, str | None]:
     for (tex, display), answer in zip(items, answers):
         answer = answer if isinstance(answer, dict) else {}
         svg = answer.get("svg")
-        snippet = _mathjax_img(svg, tex, display) if isinstance(svg, str) else None
+        # A hit is remembered with its snippet; an image, not the SVG, is what
+        # the document carries, so that is what goes to disk.
+        def build(_svg=svg, _tex=tex, _display=display):
+            return _mathjax_img(_svg, _tex, _display) if isinstance(_svg, str) else None
+        snippet = cached_text("mathjax", [MATHJAX_SVG_VERSION, tex, display], build)
         if snippet is None:
             _warn_bad_formula(tex, answer.get("error") or "no SVG from MathJax")
         rendered[(tex, display)] = snippet
@@ -3579,7 +3928,13 @@ def weasyprint_venv_dir() -> str:
 
 
 def weasyprint_version(exe: str) -> str | None:
-    """Return the version *exe* reports ("WeasyPrint version 67.0"), or None."""
+    """Return the version *exe* reports ("WeasyPrint version 67.0"), or None.
+
+    LAUNCHES THE PROGRAM. Under Windows the bundle's weasyprint.exe is a
+    PyInstaller onefile, which unpacks ~28 MiB into %TEMP% before it can
+    answer: measured at 0.9 s on Linux and several seconds there. Call
+    cached_weasyprint_version instead, which pays this only once.
+    """
     if not os.access(exe, os.X_OK):
         return None
     try:
@@ -3590,6 +3945,93 @@ def weasyprint_version(exe: str) -> str | None:
     return m.group(1) if out.returncode == 0 and m else None
 
 
+def bundle_declared_versions() -> dict[str, str]:
+    """The components of the bundle and their versions, from its VERSIONS.txt.
+
+    Why this file rather than `weasyprint --version`: the Windows package
+    ships weasyprint.exe as a PyInstaller onefile, so every launch unpacks it
+    into a temporary directory. The build has already run the program, and
+    failed if it did not report WEASYPRINT_VERSION, so what it wrote here is
+    the answer we would get back -- for free.
+
+    A missing or unreadable VERSIONS.txt gives {}: the caller then falls back
+    to asking the program.
+    """
+    bundle = bundle_dir()
+    if bundle is None:
+        return {}
+    path = os.path.join(bundle, "VERSIONS.txt")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return {}
+    declared: dict[str, str] = {}
+    # One component per line, as `name  version  url` (see build.ps1).
+    for line in lines:
+        parts = line.split()
+        if len(parts) >= 2:
+            declared.setdefault(parts[0], parts[1])
+    return declared
+
+
+def _version_cache_path(exe: str) -> str:
+    return os.path.join(data_home(), "md2pdf", "versions", _version_cache_key(exe) + ".ver")
+
+
+def _version_cache_key(exe: str) -> str:
+    # The path names the entry: two weasyprints must not share a version.
+    return hashlib.sha256(os.path.abspath(exe).encode("utf-8", "replace")).hexdigest()[:32]
+
+
+def _version_from_cache(exe: str, stat: os.stat_result) -> str | None:
+    """The version remembered for *exe*, if it is still the same file."""
+    try:
+        with open(_version_cache_path(exe), encoding="utf-8") as f:
+            stamp, key, version = f.read().split("\t", 2)
+    except (OSError, ValueError):
+        return None
+    # A rebuilt or replaced executable must be asked again.
+    if stamp != f"{stat.st_size}:{stat.st_mtime_ns}" or key != exe:
+        return None
+    return version
+
+
+def _version_to_cache(exe: str, stat: os.stat_result, version: str) -> None:
+    path = _version_cache_path(exe)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"{stat.st_size}:{stat.st_mtime_ns}\t{exe}\t{version}")
+    except OSError:
+        pass  # a cache we cannot write is only a cache we will not have
+
+
+def cached_weasyprint_version(exe: str) -> str | None:
+    """The version of *exe*, without launching it when that can be avoided.
+
+    Three sources, cheapest first: the bundle's VERSIONS.txt (the build ran
+    the check), a sidecar file whose stamp still matches the executable, and
+    finally the program itself, whose answer is then remembered.
+    """
+    declared = bundle_declared_versions()
+    bundled = bundled_weasyprint()
+    if bundled is not None and os.path.abspath(exe) == os.path.abspath(bundled):
+        if "weasyprint" in declared:
+            return declared["weasyprint"]
+    try:
+        stat = os.stat(exe)
+    except OSError:
+        return None  # missing or unreadable: the caller reports it
+    remembered = _version_from_cache(exe, stat)
+    if remembered is not None:
+        return remembered
+    version = weasyprint_version(exe)
+    if version is not None:
+        _version_to_cache(exe, stat, version)
+    return version
+
+
 def pinned_weasyprint() -> str:
     """Return the path of the pinned weasyprint, building its venv if needed.
 
@@ -3598,7 +4040,8 @@ def pinned_weasyprint() -> str:
     """
     bundled = bundled_weasyprint()
     if bundled is not None:
-        found = weasyprint_version(bundled)
+        # Never ran here: VERSIONS.txt carries the version build.ps1 checked.
+        found = cached_weasyprint_version(bundled)
         if found != WEASYPRINT_VERSION:
             name = os.path.basename(bundled)
             problem = (f"{name} is missing" if not os.path.isfile(bundled) else
@@ -3610,7 +4053,9 @@ def pinned_weasyprint() -> str:
         return bundled
     venv = weasyprint_venv_dir()
     exe = _venv_script(venv, "weasyprint")
-    if weasyprint_version(exe) == WEASYPRINT_VERSION:
+    # Cached: the venv's weasyprint is a Python script, whose startup cost is
+    # paid again for every run otherwise.
+    if cached_weasyprint_version(exe) == WEASYPRINT_VERSION:
         return exe
 
     os.makedirs(os.path.dirname(venv), exist_ok=True)
@@ -3619,7 +4064,7 @@ def pinned_weasyprint() -> str:
     # finds the venv the first one built.
     with open(venv + ".lock", "w") as lock:
         _lock_file(lock)
-        if weasyprint_version(exe) == WEASYPRINT_VERSION:
+        if cached_weasyprint_version(exe) == WEASYPRINT_VERSION:
             return exe
         print(
             f"md2pdf: installing weasyprint {WEASYPRINT_VERSION} in {venv} (once) …",
@@ -3686,6 +4131,8 @@ def convert(
         source = f.read()
 
     started = time.monotonic()
+    cache_stats_reset()
+    cache_sweep_start()
     if VERBOSE:
         fences = sum(1 for _i, kind in _fence_scan(source.split("\n")) if kind == "open")
         _verbose(f"Source: {len(source.splitlines())} lines, {fences} fenced block(s). "
@@ -3845,6 +4292,9 @@ def convert(
         if VERBOSE and os.path.isfile(output_path):
             _verbose(f"pandoc and the PDF engine took {time.monotonic() - pandoc_started:.1f} s; "
                      f"{output_path} is {os.path.getsize(output_path) // 1024} KiB")
+            _verbose(f"Render cache {cache_settings()}")
+            if cache_report():
+                _verbose(f"Render cache reused: {cache_report()}")
         if result.stderr.strip():
             # pandoc prints non-fatal warnings (e.g. missing title) to stderr
             print(result.stderr.strip(), file=sys.stderr)
@@ -4262,6 +4712,31 @@ def build_parser() -> argparse.ArgumentParser:
              "unflatten) and keep the one shown largest",
     )
     parser.add_argument(
+        "--cache", dest="cache", action="store_true", default=None,
+        help="Keep the diagrams and formulas rendered by this run in a cache "
+             f"on disk and reuse them next time (default, in {cache_dir()}; "
+             f"entries unused for {format_age(CACHE_MAX_AGE)} are swept). "
+             f"MD2PDF_CACHE=0 turns the cache off, MD2PDF_CACHE_DIR moves it, "
+             f"MD2PDF_CACHE_MAX_AGE sets how long an entry lasts (e.g. 8h)",
+    )
+    parser.add_argument(
+        "--no-cache", dest="cache", action="store_false",
+        help="Render every diagram and formula again, without reading or "
+             "writing the cache (also MD2PDF_CACHE=0)",
+    )
+    parser.add_argument(
+        "--cache-dir", metavar="DIR",
+        help=f"Directory of the cache (default: {cache_dir()}; "
+             f"MD2PDF_CACHE_DIR sets it from the environment)",
+    )
+    parser.add_argument(
+        "--cache-max-age", metavar="AGE",
+        help=f"How long a cached entry stays useful, as 900, 90s, 45m, "
+             f"{format_age(CACHE_MAX_AGE)} or 7d; 0 keeps them for ever "
+             f"(default: {format_age(CACHE_MAX_AGE)}; "
+             f"MD2PDF_CACHE_MAX_AGE sets it from the environment)",
+    )
+    parser.add_argument(
         "-v", "--verbose", action="store_true",
         help="List on stderr the layouts tried for each diagram, tree and "
              "ASCII drawing, best first, and the one applied",
@@ -4365,6 +4840,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def apply_cache_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Turn --cache/--cache-dir/--cache-max-age into the environment.
+
+    The cache is configured by MD2PDF_CACHE, MD2PDF_CACHE_DIR and
+    MD2PDF_CACHE_MAX_AGE wherever it is read, and the options only fill them
+    in: one way of configuring it, whether it comes from a command line, a
+    shell profile or the Windows installer. A MD2PDF_CACHE set on purpose is
+    left alone, --cache and --no-cache included.
+    """
+    if args.cache is not None and not cache_forced():
+        os.environ[CACHE_ENV] = "1" if args.cache else "0"
+    if args.cache_dir:
+        os.environ[CACHE_DIR_ENV] = os.path.abspath(args.cache_dir)
+    if args.cache_max_age is not None:
+        try:
+            parse_age(args.cache_max_age)
+        except ValueError as exc:
+            parser.error(f"--cache-max-age: {exc}")
+        os.environ[CACHE_AGE_ENV] = args.cache_max_age
+    # Decided once, here, and never again: the values are now final.
+    _cache_ok.clear()
+    _cache_age.clear()
+    _cache_swept.clear()
+
+
 def main():
     global VERBOSE
     # A console in a legacy code page cannot print the arrows and box-drawing
@@ -4376,6 +4876,7 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
     VERBOSE = args.verbose
+    apply_cache_args(parser, args)
 
     if args.gen_completion:
         if args.paths:

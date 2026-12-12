@@ -170,6 +170,16 @@ As a single file in `~/.local/bin` (checksum verified):
 curl -fsSL https://raw.githubusercontent.com/rcoscali/md2pdf/main/install.sh | bash
 # options: --version vX.Y.Z  --prefix DIR
 curl -fsSL https://raw.githubusercontent.com/rcoscali/md2pdf/main/install.sh | bash -s -- --version v1.0.1
+# and the render cache: --no-cache  --cache-dir DIR  --cache-age AGE
+```
+
+`install.sh` writes no configuration file: md2pdf's settings are environment
+variables. Given a cache option, it prints the `export` lines to add to a
+shell profile, and installs nothing else:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rcoscali/md2pdf/main/install.sh \
+  | bash -s -- --no-cache
 ```
 
 By hand: download `md2pdf` and `SHA256SUMS` from the
@@ -219,7 +229,8 @@ Download `md2pdf-X.Y.Z-windows-x64.msi` from the
 described in [Verify the download](#verify-the-download), and double-click it.
 The installer shows the licence, asks whether to install for the current
 user (preselected) or for all users, asks about the
-[Explorer menu](#the-explorer-menu), then installs. Choosing "all users"
+[Explorer menu](#the-explorer-menu) and about the
+[render cache](#the-render-cache), then installs. Choosing "all users"
 requires administrator rights; Windows asks for them.
 
 For a silent installation, as a deployment tool runs it, use `msiexec`. For
@@ -315,6 +326,32 @@ Limits of the installer:
   registered. Uninstall first.
 - An MSI of an older version than the installed one is refused with the
   message "A newer version of md2pdf is already installed."
+
+#### The render cache
+
+The last dialog of the installer is the [render cache](#the-render-cache): a
+tick box, and, when it is ticked, the folder of the cache and how long an
+entry lasts. Both fields may be left empty, which keeps md2pdf's defaults
+(`%LOCALAPPDATA%\md2pdf\cache`, and 8 hours).
+
+What the installer writes are the three environment variables md2pdf reads —
+`MD2PDF_CACHE` (`1`, or `0` when the box is unticked), `MD2PDF_CACHE_DIR` and
+`MD2PDF_CACHE_MAX_AGE` — in the environment of the user, or of the machine in
+an all-users installation. They can be changed afterwards in Windows'
+settings, or overridden per run with `--no-cache`, `--cache-dir` and
+`--cache-max-age`. A silent installation takes the same three as public
+properties:
+
+```powershell
+msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn CACHEMENU=1 CACHEDIR="D:\cache" CACHEAGE=7d
+msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn CACHEMENU=0
+```
+
+`CACHEMENU=0` writes `MD2PDF_CACHE=0`: the cache then stays off however
+md2pdf is run, until it is switched back on in Windows' settings or in
+another installation. An upgrade keeps whatever the previous installation
+chose; leaving the three properties out of a silent installation writes
+nothing at all, and md2pdf's defaults hold.
 
 ### Portable zip
 
@@ -703,8 +740,9 @@ Under 6 pt a note says so and gives the size a landscape page would allow.
 from a comment, the size of every diagram and the fraction it is shown at, the
 layouts tried by the auto layout and the renderings of each tree (both ranked,
 the one applied marked), the type size of each drawing, the language guessed
-for untagged code, the formulas rendered, and the pandoc command with its
-duration.
+for untagged code, the formulas rendered, the pandoc command with its
+duration, and what the [render cache](#the-render-cache) was set to and what
+it reused.
 
 ### Layout control
 
@@ -1069,6 +1107,61 @@ the table of contents into real PDF destinations and supports the CSS
 `@page` margin boxes used for page numbers. wkhtmltopdf turns internal links
 into `file://` URIs to a deleted temporary file and has no page numbers;
 `--pdf-engine=wkhtmltopdf` still works, with a warning.
+
+## The render cache
+
+Diagrams and formulas are the slow part of a conversion: Graphviz, Mermaid,
+PlantUML and MathJax each start a program, and Mermaid starts a browser. The
+same ones come back, too — a document rebuilt after a prose edit has the same
+diagrams in it. md2pdf therefore keeps every image it renders in a cache on
+disk and reads it back the next time, which roughly halves the time a rebuild
+takes.
+
+| What | Where |
+|---|---|
+| Linux, macOS | `${XDG_DATA_HOME:-~/.local/share}/md2pdf/cache/` |
+| Windows | `%LOCALAPPDATA%\md2pdf\cache\` |
+
+The directory holds one sub-directory per kind of image (`dot`, `mermaid`,
+`plantuml`, `mathjax`), and its files are named after everything that can
+change what is drawn: the source of the block, the options it is rendered
+with, and the version of the renderer. A newer Graphviz or a different DPI
+therefore never reads an image drawn by the old one, and nothing needs
+clearing by hand after an upgrade.
+
+An entry is swept once it has not been written for 8 hours: rebuilding the
+same document on the next working day draws its diagrams again, once, and
+the cache of a machine that no longer converts anything does not grow for
+ever. The sweep runs in the background, at the start of a conversion, so it
+costs no time; it never delays the conversion, and it only ever deletes what
+that conversion will not read again.
+
+Three environment variables configure it. The options of the same name do the
+same thing for one run, and the environment wins over them: a value the
+installer or a shell profile set is not overridden by an option that was not
+given.
+
+| Variable | What it does |
+|---|---|
+| `MD2PDF_CACHE` | `0`, `off`, `no`, `false`, `none` or `disabled` turns the cache off; anything else leaves it on |
+| `MD2PDF_CACHE_DIR` | The directory of the cache, instead of the default above |
+| `MD2PDF_CACHE_MAX_AGE` | How long an entry stays useful: `900`, `90s`, `45m`, `8h`, `7d`; `0` keeps entries for ever |
+
+```sh
+md2pdf --no-cache report.md          # draw everything again, write nothing
+md2pdf --cache-dir /tmp/c report.md  # a cache of its own, e.g. on a tmpfs
+MD2PDF_CACHE_MAX_AGE=7d md2pdf report.md
+```
+
+The cache is only ever a copy of something md2pdf can draw again: deleting
+the directory by hand, or emptying it, costs one slower conversion and
+nothing else. `--verbose` prints where the cache is, how long it keeps an
+entry, and what was reused:
+
+```
+md2pdf: render cache /home/me/.local/share/md2pdf/cache (8h)
+md2pdf: render cache reused: dot 4 reused/0 rendered, mermaid 1 reused/0 rendered
+```
 
 ## Tables
 

@@ -50,8 +50,46 @@ def test_missing_bundle_dir_is_an_error(tmp_path, monkeypatch):
 
 
 def test_bundled_weasyprint_is_used(bundle, monkeypatch):
-    monkeypatch.setattr(cli, "weasyprint_version", lambda exe: "67.0")
+    # The bundle names the versions it carries; build.ps1 ran the check.
+    (bundle / "VERSIONS.txt").write_text(
+        "md2pdf       1.8.2   https://github.com/rcoscali/md2pdf\n"
+        f"weasyprint   {cli.WEASYPRINT_VERSION}   https://github.com/Kozea/WeasyPrint\n",
+        encoding="utf-8")
+    monkeypatch.setattr(cli, "weasyprint_version",
+                        lambda exe: pytest.fail("must not launch weasyprint"))
     assert cli.pinned_weasyprint() == cli.bundled_weasyprint()
+
+
+def test_bundle_without_versions_txt_falls_back_to_asking(bundle, monkeypatch):
+    # No VERSIONS.txt (an old package): the program is asked, as it used to be.
+    make_tool(bundle / "weasyprint", "weasyprint")
+    asked = []
+    monkeypatch.setattr(cli, "weasyprint_version",
+                        lambda exe: asked.append(exe) or cli.WEASYPRINT_VERSION)
+    assert cli.pinned_weasyprint() == cli.bundled_weasyprint()
+    assert asked == [cli.bundled_weasyprint()]
+
+
+def test_a_declared_version_is_believed_without_asking(bundle, monkeypatch):
+    # The whole point: the onefile executable is never unpacked to ask.
+    make_tool(bundle / "weasyprint", "weasyprint")
+    (bundle / "VERSIONS.txt").write_text(
+        f"weasyprint   {cli.WEASYPRINT_VERSION}   https://example.invalid/w\n",
+        encoding="utf-8")
+    monkeypatch.setattr(cli, "weasyprint_version",
+                        lambda exe: pytest.fail("must not launch weasyprint"))
+    assert cli.pinned_weasyprint() == cli.bundled_weasyprint()
+
+
+def test_bundle_declaring_another_version_is_damaged(bundle, monkeypatch):
+    make_tool(bundle / "weasyprint", "weasyprint")
+    (bundle / "VERSIONS.txt").write_text(
+        "weasyprint   66.0   https://example.invalid/w\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "weasyprint_version",
+                        lambda exe: pytest.fail("must not launch weasyprint"))
+    with pytest.raises(SystemExit) as exc:
+        cli.pinned_weasyprint()
+    assert "reports version 66.0 instead of" in str(exc.value)
 
 
 def test_damaged_bundle_is_an_error(bundle, monkeypatch):
