@@ -556,6 +556,34 @@ nav#TOC > p, nav[role="doc-toc"] > p { font-weight: bold; margin-top: 0; }
 nav#TOC ul, nav[role="doc-toc"] ul { list-style: none; padding-left: 1.2em; }
 nav#TOC a, nav[role="doc-toc"] a { text-decoration: none; color: #1a5fb4; }
 a { color: #1a5fb4; }
+/* Task lists (`- [ ]` / `- [x]`): pandoc emits a real `<input type="checkbox">`,
+   and the pandoc stylesheet that rules such a box is dropped with the rest of
+   $styles.html()$ (see HTML_TEMPLATE). WeasyPrint's UA sheet then paints a
+   checked box as a black square with no tick, and forces the input to
+   display:block, which pushes the label onto the next line. Draw both states
+   from the same box so they stay a pair, hang it in the marker gutter (as
+   pandoc's own stylesheet does) and keep it on the text line. */
+ul.task-list, ul.contains-task-list { list-style: none; }
+ul.task-list input[type="checkbox"], ul.contains-task-list input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none;
+  display: inline-block; box-sizing: border-box;
+  width: 0.85em; height: 0.85em; margin: 0 0.5em 0 -1.35em;
+  border: 1px solid #555; border-radius: 2px; background: #fff;
+  vertical-align: -0.12em; position: relative;
+}
+/* Cancel the UA sheet's `[checked]::before { background: black }`. */
+ul.task-list input[type="checkbox"][checked]::before,
+ul.contains-task-list input[type="checkbox"][checked]::before {
+  content: none; display: none; background: none; height: auto;
+}
+/* The tick: one rotated corner drawn with two borders. */
+ul.task-list input[type="checkbox"][checked]::after,
+ul.contains-task-list input[type="checkbox"][checked]::after {
+  content: ""; position: absolute;
+  left: 0.26em; top: 0.07em; width: 0.17em; height: 0.36em;
+  border: solid #111; border-width: 0 0.13em 0.13em 0;
+  transform: rotate(45deg);
+}
 @page { margin: 2cm; }
 @page md2pdf-landscape { size: A4 landscape; }
 """

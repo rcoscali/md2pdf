@@ -72,6 +72,20 @@ lacinia odio sem nec elit.
 2. Deuxième point, avec du `code en ligne` et une *emphase*.
 3. Troisième point, avec un [lien](https://example.org).
 
+### Une liste de tâches
+
+Les cases cochées doivent se distinguer des cases vides, à l'écran comme à
+l'impression : une case vide reste un carré vide, une case cochée porte une
+coche visible.
+
+- [ ] Tâche non cochée.
+- [x] Tâche cochée.
+- [X] Tâche cochée, écrite avec un X majuscule.
+- [ ] Autre tâche non cochée, avec une phrase assez longue pour montrer que
+  le texte revient bien à la ligne sous la case, et non sous la puce.
+- [x] Autre tâche cochée, elle aussi sur plusieurs lignes pour vérifier que
+  l'alignement de la deuxième ligne reste correct.
+
 # Code de plusieurs sortes
 
 ## Python

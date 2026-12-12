@@ -37,6 +37,8 @@ highlighting.
   guessed (`--highlight-style`, `--no-highlight`).
 - Math formulas (`$…$`, `$$…$$`) rendered as vector images with MathJax or
   LaTeX (`--math`).
+- Task lists (`- [ ]` / `- [x]`): a checked box carries a visible tick, and
+  the label stays on the box's line, aligned with a plain bullet's text.
 - Several inputs into one output directory; missing directories are created.
 - Lone `---` rules are no longer read by pandoc as YAML metadata.
 - A warning for images wider than the page (with Pillow installed).

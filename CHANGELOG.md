@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Task lists (`- [ ]` / `- [x]`) now show a tick in a checked box. pandoc
+  emits a real `<input type="checkbox">` and relies on its own stylesheet to
+  draw it; md2pdf drops that stylesheet with the rest of pandoc's default CSS
+  (see HTML_TEMPLATE), so WeasyPrint's UA style painted a checked box as a
+  plain black square, indistinguishable from an unchecked one at small sizes.
+  The box, its tick and the marker-gutter alignment are now md2pdf's own CSS.
+
 ## [1.8.1] - 2026-12-10
 
 ### Added
