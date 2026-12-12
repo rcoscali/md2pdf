@@ -6,6 +6,46 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A render cache: the image drawn for a diagram or a formula is kept on disk
+  and read back by the next conversion of a document holding the same block,
+  which roughly halves the time a rebuild takes (`example/example.md` goes
+  from 7.8 s to 3.8 s). Entries are keyed by the source of the block, the
+  options it is rendered with and the version of the renderer, so an upgrade
+  of Graphviz, Mermaid, PlantUML or MathJax never reads an image it did not
+  draw. The cache is in `${XDG_DATA_HOME:-~/.local/share}/md2pdf/cache/`
+  (`%LOCALAPPDATA%\md2pdf\cache\` on Windows), one sub-directory per kind.
+- An entry is swept once it has not been written for 8 hours, by a sweep that
+  runs in the background at the start of a conversion: it costs no time and
+  never deletes what the conversion still needs. `MD2PDF_CACHE_MAX_AGE`
+  (or `--cache-max-age`) sets that age — `900`, `90s`, `45m`, `8h`, `7d`, or
+  `0` to keep entries for ever.
+- `MD2PDF_CACHE=0` (or `--no-cache`) turns the cache off, `MD2PDF_CACHE_DIR`
+  (or `--cache-dir`) moves it. The environment wins over the options, so a
+  value set by an installer or a shell profile is never overridden by an
+  option that was not given. `--verbose` prints the settings and what the
+  cache reused.
+- The Windows installer asks about the cache in a dialog of its own (a tick
+  box, the folder and the age) and writes `MD2PDF_CACHE`, `MD2PDF_CACHE_DIR`
+  and `MD2PDF_CACHE_MAX_AGE` in the user's environment, or the machine's in an
+  all-users installation. A silent installation takes the same three as
+  public properties (`CACHEMENU`, `CACHEDIR`, `CACHEAGE`); an upgrade keeps
+  what the previous installation chose. `install.sh` gained `--no-cache`,
+  `--cache-dir` and `--cache-age`, and prints the `export` lines to add to a
+  shell profile.
+
+### Changed
+
+- WeasyPrint's version is no longer asked by running the program when the
+  answer is already known: the Windows package declares it in `VERSIONS.txt`
+  (written by `build.ps1`, which checks it), and every installation remembers
+  it beside the executable. Its `weasyprint.exe` is a PyInstaller one-file
+  program, so the old probe unpacked 28 MiB on every run; a trivial document
+  converts in 1.2 s instead of 2.5 s.
+- Mermaid diagrams are rendered in parallel, up to three at a time, as
+  PlantUML diagrams already were: four diagrams take 7.2 s instead of 11.2 s.
+
 ## [1.8.2] - 2026-12-12
 
 ### Fixed

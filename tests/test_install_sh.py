@@ -22,9 +22,9 @@ def _release(tmp_path, tamper=False):
     return rel
 
 
-def _run(tmp_path, rel, path="/usr/bin:/bin"):
+def _run(tmp_path, rel, path="/usr/bin:/bin", args=()):
     return subprocess.run(
-        ["bash", str(ROOT / "install.sh"), "--prefix", str(tmp_path / "pfx")],
+        ["bash", str(ROOT / "install.sh"), "--prefix", str(tmp_path / "pfx"), *args],
         capture_output=True, text=True,
         env={"PATH": path, "HOME": str(tmp_path),
              "MD2PDF_RELEASE_BASE": rel.as_uri()})
@@ -36,6 +36,34 @@ def test_installs_and_runs(tmp_path):
     exe = tmp_path / "pfx" / "bin" / "md2pdf"
     out = subprocess.run([str(exe), "--version"], capture_output=True, text=True)
     assert out.stdout.startswith("md2pdf ")
+
+
+def test_prints_the_cache_settings_it_was_given(tmp_path):
+    res = _run(tmp_path, _release(tmp_path),
+               args=("--cache-dir", "/tmp/md2pdf-cache", "--cache-age", "45m"))
+    assert res.returncode == 0, res.stderr
+    # Nothing is written: the settings are printed for the caller's profile.
+    assert "export MD2PDF_CACHE_DIR='/tmp/md2pdf-cache'" in res.stdout
+    assert "export MD2PDF_CACHE_MAX_AGE='45m'" in res.stdout
+    assert "MD2PDF_CACHE=0" not in res.stdout
+
+
+def test_no_cache_prints_the_switch_off(tmp_path):
+    res = _run(tmp_path, _release(tmp_path), args=("--no-cache",))
+    assert res.returncode == 0, res.stderr
+    assert "export MD2PDF_CACHE=0" in res.stdout
+
+
+def test_no_cache_option_says_nothing_without_cache_options(tmp_path):
+    res = _run(tmp_path, _release(tmp_path))
+    assert res.returncode == 0, res.stderr
+    assert "MD2PDF_CACHE" not in res.stdout
+
+
+def test_cache_age_is_a_shorthand_for_cache_age(tmp_path):
+    res = _run(tmp_path, _release(tmp_path), args=("--cache", "8h"))
+    assert res.returncode == 0, res.stderr
+    assert "export MD2PDF_CACHE_MAX_AGE='8h'" in res.stdout
 
 
 def test_refuses_a_bad_checksum(tmp_path):

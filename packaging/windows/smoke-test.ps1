@@ -129,6 +129,11 @@ $MenuVerbKeys = 'Software\Classes\SystemFileAssociations\.md\shell\md2pdf',
 $MenuTitle = 'Convert to PDF with md2pdf'
 $MenuMarkerKey = 'Software\md2pdf'
 $MenuOptionsVariable = 'MD2PDF_EXPLORER_OPTIONS'
+# The render cache: the three variables the installer writes when the cache
+# is chosen (CACHECONFIRMED), and the marker of a declined one.
+$CacheDirVariable = 'MD2PDF_CACHE_DIR'
+$CacheAgeVariable = 'MD2PDF_CACHE_MAX_AGE'
+$CacheVariable = 'MD2PDF_CACHE'
 $script:Failures = 0
 $script:WorkCount = 0
 
@@ -408,6 +413,35 @@ function Test-MenuSettings([string] $Label, [string] $Target, [string] $Options,
     }
 }
 
+function Test-CacheSettings([string] $Label, [string] $Target, [string] $Dir, [string] $Age, [bool] $Off) {
+    # $Target 'None': no cache variable anywhere, the conversion uses md2pdf's
+    # defaults. 'User' or 'Machine': the variables in that environment and in
+    # no other. $Off: MD2PDF_CACHE is "0" and the declined-cache marker is
+    # there; otherwise it is "1" with $Dir and $Age beside it.
+    foreach ($hive in 'User', 'Machine') {
+        $on = [Environment]::GetEnvironmentVariable($CacheVariable, $hive)
+        $dir = [Environment]::GetEnvironmentVariable($CacheDirVariable, $hive)
+        $age = [Environment]::GetEnvironmentVariable($CacheAgeVariable, $hive)
+        $marker = Get-RegistryString $hive $MenuMarkerKey 'Cache'
+        if ($hive -eq $Target) {
+            if ($Off) {
+                Check "${Label}: $CacheVariable is '0' in the $hive environment" ($on -ceq '0') "found: $on"
+                Check "${Label}: declined cache remembered in the $hive hive" ($marker -eq '0') "found: $marker"
+            } else {
+                Check "${Label}: $CacheVariable is '1' in the $hive environment" ($on -ceq '1') "found: $on"
+                Check "${Label}: $CacheDirVariable is '$Dir' in the $hive environment" ($dir -ceq $Dir) "found: $dir"
+                Check "${Label}: $CacheAgeVariable is '$Age' in the $hive environment" ($age -ceq $Age) "found: $age"
+                Check "${Label}: no declined-cache marker in the $hive hive" ($null -eq $marker) "found: $marker"
+            }
+        } else {
+            Check "${Label}: no $CacheVariable in the $hive environment" (-not $on) "found: $on"
+            Check "${Label}: no $CacheDirVariable in the $hive environment" (-not $dir) "found: $dir"
+            Check "${Label}: no $CacheAgeVariable in the $hive environment" (-not $age) "found: $age"
+            Check "${Label}: no declined-cache marker in the $hive hive" ($null -eq $marker) "found: $marker"
+        }
+    }
+}
+
 function Invoke-MenuCommand([string] $Target, [string] $File, [string] $Options) {
     # Runs the menu command registered for .md in the hive of $Target on
     # $File, as Explorer does: %1 replaced by the path, then the program
@@ -649,6 +683,7 @@ function Test-Uninstalled([string] $Label, [string] $Dir, [string] $Target) {
     Check "${Label}: $Dir no longer in the $Target PATH" (@(Get-PathEntriesFor $Target $Dir).Count -eq 0)
     Test-ExplorerMenu $Label 'None' $Dir
     Test-MenuSettings $Label 'None' '' $false
+    Test-CacheSettings $Label 'None' '' '' $false
 }
 
 function Invoke-Scenario([string] $Name, [scriptblock] $Body) {
@@ -823,6 +858,8 @@ Invoke-Scenario '2. MSI, per-user (default)' {
     # The menu is there by default, with no option of its own.
     Test-ExplorerMenu '2' 'User' $UserInstallDir
     Test-MenuSettings '2' 'User' '' $false
+    # Nothing given about the cache: no variable written, md2pdf's defaults hold.
+    Test-CacheSettings '2' 'None' '' '' $false
     Test-MenuConversion '2' 'User' $UserInstallDir ''
 
     $codes = Remove-Md2pdfProducts 'uninstall-per-user'
@@ -834,8 +871,10 @@ Invoke-Scenario '2. MSI, per-user (default)' {
 
 Invoke-Scenario '3. MSI, per-machine (ALLUSERS=1)' {
     # EXPLOREROPTIONS: the options of the Explorer menu, here md2pdf's -v.
-    $code = Invoke-Msiexec "/i `"$Msi`" ALLUSERS=1 EXPLOREROPTIONS=-v" 'install-per-machine'
-    Check '3: msiexec /i /qn ALLUSERS=1 EXPLOREROPTIONS=-v succeeds' ($code -in 0, 3010) "exit code $code"
+    # CACHEMENU/CACHEDIR/CACHEAGE: what the cache dialog would have answered.
+    $cacheDir = Join-Path $MachineInstallDir 'cache'
+    $code = Invoke-Msiexec "/i `"$Msi`" ALLUSERS=1 EXPLOREROPTIONS=-v CACHEMENU=1 CACHEDIR=`"$cacheDir`" CACHEAGE=45m" 'install-per-machine'
+    Check '3: msiexec /i /qn ALLUSERS=1 with the cache settings succeeds' ($code -in 0, 3010) "exit code $code"
     $products = @(Get-Md2pdfProducts)
     Check '3: one per-machine md2pdf product installed' ($products.Count -eq 1 -and $products[0].PerMachine) `
         "$($products.Count) product(s)"
@@ -852,6 +891,7 @@ Invoke-Scenario '3. MSI, per-machine (ALLUSERS=1)' {
     }
     Test-ExplorerMenu '3' 'Machine' $MachineInstallDir
     Test-MenuSettings '3' 'Machine' '-v' $false
+    Test-CacheSettings '3' 'Machine' $cacheDir '45m' $false
     Test-MenuConversion '3' 'Machine' $MachineInstallDir '-v'
 
     $codes = Remove-Md2pdfProducts 'uninstall-per-machine'
