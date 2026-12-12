@@ -107,10 +107,30 @@ def test_wix_explorer_menu():
     for name in ("EXPLORERMENU", "EXPLOREROPTIONS", "EXPLORERMENUDLG"):
         assert f'<Property Id="{name}" Secure="yes" />' in wxs, name
     assert wxs.count("<RegistrySearch") == 12   # 4 for the menu, 8 for the cache
-    assert wxs.count("<SetProperty") == 10      # property assignments, no code
+    assert wxs.count("<SetProperty") == 11      # property assignments, no code
     assert 'Name="MD2PDF_EXPLORER_OPTIONS" Value="[EXPLOREROPTIONS]"' in wxs
     assert '<Dialog Id="ExplorerMenuDlg"' in wxs
     assert 'Property="EXPLORERMENU" CheckBoxValue="1"' in wxs
+
+
+def test_wix_decides_the_cache_was_answered_before_defaulting_it():
+    """An installation that says nothing must write no MD2PDF_CACHE.
+
+    The 1.8.2 build made CacheDlg's default (CACHEMENU=1) and then asked
+    whether CACHEMENU was set to decide the cache had been answered, so a
+    silent install with no cache options wrote MD2PDF_CACHE=1 behind the
+    user's back. The command-line test has to come first, and see only what
+    msiexec supplied.
+    """
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    given = wxs.index('Action="CacheGivenOnCommandLine"')
+    # Everything that fills a value in, and would otherwise look like an
+    # answer: the read-back, the default, and the two fields.
+    for later in ("CacheMenuFromOff", "CacheMenuDefault",
+                  "CacheDirFromUser", "CacheAgeFromMachine"):
+        assert given < wxs.index(f'Action="{later}"'), later
+    # The read-back confirmation, by contrast, comes after the restore.
+    assert wxs.index('Action="CacheKeptFromPrevious"') > wxs.index('Action="CacheAgeFromMachine"')
 
 
 def test_wix_render_cache():

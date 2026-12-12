@@ -183,8 +183,25 @@
          was switched off, which the tick box must show as unticked. A cache
          declined before writes no environment variable at all, hence the
          marker key under Software\md2pdf, as for the menu. -->
-    <SetProperty Action="CacheMenuFromOff" Id="CACHEMENU" Value="0"
+    <!-- Whether this installation answered anything about the cache. Only
+         then are the environment variables written: an installation that
+         answered nothing leaves the cache to md2pdf's own defaults, and
+         writing MD2PDF_CACHE=1 there would turn it on behind the user's
+         back. Two ways to have answered: given to msiexec (CACHEMENU=0
+         CACHEDIR=... CACHEAGE=8h in a silent installation, which has no
+         dialog), or read back from a previous installation, which must then
+         be written again or the major upgrade would drop it.
+
+         The command-line one comes first, and before every action below
+         that fills a value in: it must see only what msiexec supplied, a
+         defaulted value would make an installation that answered nothing
+         look answered. The read-back one comes after those actions, since
+         what was read back is what they restore. -->
+    <SetProperty Action="CacheGivenOnCommandLine" Id="CACHECONFIRMED" Value="1"
                  After="ExplorerMenuDefault" Sequence="first"
+                 Condition="NOT CACHEDIALOG AND (CACHEMENU OR CACHEDIR OR CACHEAGE)" />
+    <SetProperty Action="CacheMenuFromOff" Id="CACHEMENU" Value="0"
+                 After="CacheGivenOnCommandLine" Sequence="first"
                  Condition="NOT CACHEMENU AND (CACHEMENUOFFUSER OR CACHEMENUOFFMACHINE OR CACHEOFFUSER = &quot;0&quot; OR CACHEOFFMACHINE = &quot;0&quot;)" />
     <SetProperty Action="CacheMenuDefault" Id="CACHEMENU" Value="1"
                  After="CacheMenuFromOff" Sequence="first"
@@ -201,14 +218,12 @@
     <SetProperty Action="CacheAgeFromMachine" Id="CACHEAGE" Value="[CACHEAGEMACHINE]"
                  After="CacheAgeFromUser" Sequence="first"
                  Condition="NOT CACHEAGE AND CACHEAGEMACHINE AND NOT CACHEDIALOG" />
-    <!-- A silent installation has no dialog to confirm anything: the settings
-         given to msiexec (CACHEMENU=0 CACHEDIR=... CACHEAGE=8h) are taken as
-         the answer. Nothing given and no dialog means nothing to write: the
-         cache then keeps md2pdf's own defaults. -->
-    <SetProperty Action="CacheGivenOnCommandLine" Id="CACHECONFIRMED" Value="1"
+    <!-- A previous installation had settings of its own: they were restored
+         just above and must be written again, or the major upgrade would
+         drop them with the components of the version it replaces. -->
+    <SetProperty Action="CacheKeptFromPrevious" Id="CACHECONFIRMED" Value="1"
                  After="CacheAgeFromMachine" Sequence="first"
-                 Condition="NOT CACHEDIALOG AND (CACHEMENU OR CACHEDIR OR CACHEAGE)" />
-
+                 Condition="NOT CACHEDIALOG AND (CACHEMENUOFFUSER OR CACHEMENUOFFMACHINE OR CACHEDIRUSER OR CACHEDIRMACHINE OR CACHEAGEUSER OR CACHEAGEMACHINE OR CACHEOFFUSER OR CACHEOFFMACHINE)" />
     <!-- The directory id is mixed case, that is a private property: it is
          resolved again by the execution sequence once the scope is final,
          never carried over from the dialogs. -->
