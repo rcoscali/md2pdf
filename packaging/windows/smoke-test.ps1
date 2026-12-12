@@ -899,6 +899,23 @@ Invoke-Scenario '3. MSI, per-machine (ALLUSERS=1)' {
     Test-Uninstalled '3' $MachineInstallDir 'Machine'
 }
 
+# --- 3b. Cache declined ------------------------------------------------------
+
+# The path that regressed in 1.8.2: an installation that says nothing about
+# the cache must write nothing (scenario 2 covers that), and one that
+# declines it must write MD2PDF_CACHE=0 and the marker an upgrade reads.
+Invoke-Scenario '3b. MSI, cache declined' {
+    $code = Invoke-Msiexec "/i `"$Msi`" CACHEMENU=0" 'install-cache-declined'
+    Check '3b: msiexec /i /qn CACHEMENU=0 succeeds' ($code -in 0, 3010) "exit code $code"
+    # CACHEMENU=0 is a value, so it counts as answered: the cache is written
+    # off, in the user's environment, with the marker an upgrade reads.
+    Test-CacheSettings '3b' 'User' '' '' $true
+
+    $codes = Remove-Md2pdfProducts 'uninstall-cache-declined'
+    Check '3b: msiexec /x /qn succeeds' ($codes.Count -eq 1 -and $codes[0] -in 0, 3010) "exit codes $($codes -join ', ')"
+    Test-Uninstalled '3b' $UserInstallDir 'User'
+}
+
 # --- 4. Upgrade --------------------------------------------------------------
 
 Invoke-Scenario '4. Upgrade (per-user)' {
@@ -950,6 +967,11 @@ Invoke-Scenario '4. Upgrade (per-user)' {
         Test-ExplorerMenu '4' 'User' $UserInstallDir
         Test-MenuSettings '4' 'User' '' $false
     }
+    # The newer MSI was given nothing about the cache either. Over a version
+    # that had the cache dialog, nothing was ever answered, so nothing may be
+    # written; over one that never asked (the older MSI has no CacheDlg), the
+    # same holds. Either way no MD2PDF_CACHE may appear.
+    Test-CacheSettings '4' 'None' '' '' $false
 
     # Downgrades are refused: the older MSI fails and changes nothing.
     $code = Invoke-Msiexec "/i `"$older`"" 'downgrade'
