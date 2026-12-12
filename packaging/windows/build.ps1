@@ -426,8 +426,12 @@ sys.exit(main() or 0)
     Write-Host "    $Copied native libraries copied from the pinned MSYS2 packages"
 
     # --- Move the bundle into the package tree ------------------------------
+    # The children of the built directory, enumerated rather than copied with
+    # a wildcard: -LiteralPath does not glob, so "<dir>\*" would be looked up
+    # as a file name.
     New-CleanDirectory $Destination
-    Copy-Item -LiteralPath (Join-Path $Built '*') -Destination $Destination -Recurse -Force
+    Get-ChildItem -LiteralPath $Built -Force |
+        Copy-Item -Destination $Destination -Recurse -Force
     $BundleExe = Join-Path $Destination 'weasyprint.exe'
     Assert-File $BundleExe
     $Bytes = (Get-ChildItem -LiteralPath $Destination -Recurse -File | Measure-Object -Property Length -Sum).Sum
