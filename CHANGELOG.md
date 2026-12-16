@@ -14,6 +14,15 @@ uses [Semantic Versioning](https://semver.org/).
   `packaging/repo/build-repo.sh`, whose third argument is optional so that a
   site built without a manual links none rather than a missing file. The
   README links it beside the wiki, which carries the same pages.
+- WinGet manifests are generated from the MSI rather than submitted blind:
+  `packaging/winget/make-manifests.py` writes the three files from the MSI's
+  own Property table (msitools on Linux, `msi.dll` on Windows), taking the
+  ProductCode, the UpgradeCode, the version, the publisher and the SHA-256
+  from it, so a version needs no hand edit and the manifests can be read in a
+  pull request. The `winget-validate` workflow regenerates them from the
+  published release asset, checks the MSI against `SHA256SUMS`, then runs
+  `winget validate --manifest` and `winget install --manifest` on a Windows
+  runner, asserts the installed `md2pdf --version`, and uninstalls.
 
 ### Changed
 
