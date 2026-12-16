@@ -18,6 +18,10 @@ highlighting.
 - Markdown to PDF through pandoc, with a linked table of contents
   (`--toc-depth`, `--no-toc`), a title block (`--no-title`), working internal links, a "page N / total"
   footer and a running head (`--no-page-numbers`).
+- Report layout, for deliverables: numbered headings (`--number-sections`), a
+  table of contents with dotted leaders and page numbers (`--toc-leaders`) on
+  pages of its own (`--toc-page`), and a project stylesheet overriding the page
+  setup, header and footer (`--css`, repeatable). All off by default.
 - Tables stay inside the page: a path, URL or identifier too long for its
   column is cut after its separators.
 - WeasyPrint pinned to 67.0 in a dedicated venv, built on first use
@@ -621,6 +625,10 @@ others, and the exit status is 1 if any failed.
 | `--no-page-numbers` | off | Drop the "page N / total" footer and the running head |
 | `--toc-depth N` | 3 | Depth of the table of contents; 0 leaves it out |
 | `--no-toc` | off | No table of contents (same as `--toc-depth 0`) |
+| `--toc-leaders` | off | Dotted leaders and a right-aligned page number on each table-of-contents entry (see [Report documents](#report-documents)) |
+| `--toc-page` | off | Give the table of contents pages of its own (see [Report documents](#report-documents)) |
+| `--number-sections` | off | Number the headings, `1`, `1.1`, … (see [Report documents](#report-documents)) |
+| `--css FILE` | | Stylesheet applied after the built-in one; repeatable (see [Report documents](#report-documents)) |
 | `--no-title` | off | Do not print the title block at the top of the document; the PDF properties keep the title |
 | `-v`, `--verbose` | off | List on stderr what was tried for each block, and each step |
 | `--version` | | Print the version and exit |
@@ -1187,6 +1195,62 @@ from their content; give the columns different numbers of dashes
 The estimate assumes a portrait page. With more columns than a page can hold
 (pieces would be under about three characters wide), the table may still overflow:
 put it in a landscape section or split it.
+
+## Report documents
+
+A specification, a design note or a test report has a shape of its own: a
+cover, a header and footer of its own, numbered headings, and a table of
+contents whose entries lead the eye to a page number. Four options cover that
+without giving up md2pdf's diagram and syntax-highlighting pipeline.
+
+```sh
+md2pdf spec.md spec.pdf --no-title --number-sections \
+  --toc-leaders --toc-page --css house-style.css
+```
+
+`--css FILE` adds a stylesheet after the built-in one, so its rules win at
+equal specificity. Repeat it to stack several sheets; the last one named wins.
+The path is resolved from where you run md2pdf, not from the document's
+directory, and a missing file prints `Warning: stylesheet not found: ...,
+ignored.` rather than failing the conversion.
+
+`--number-sections` makes pandoc number the headings in the body and in the
+table of contents. Do not combine it with a document whose headings already
+carry a number in their text, or the number appears twice.
+
+`--toc-leaders` draws the table of contents as a printed report does: each
+entry is followed by a dotted leader running to a right-aligned page number.
+The numbers come from `target-counter`, so they are right without a second
+pass over the document. `--toc-page` puts the table of contents on pages of
+its own, so the body starts on a fresh page.
+
+### A house style
+
+`--css` is where a project states its page setup. Every margin box of the
+built-in sheet can be overridden, including the running head and the folio:
+
+```css
+@page {
+  size: A4;
+  margin: 25mm 20mm 20mm;
+  @top-left   { content: "ACME — Technical Specification"; font-size: 8pt; color: #555; }
+  @bottom-right { content: "Page " counter(page) "/" counter(pages); font-size: 8pt; }
+}
+```
+
+Setting `content: none` on `@top-left` or `@bottom-right` removes the built-in
+running head and folio. A full-bleed cover is a named page:
+
+```css
+@page cover { margin: 0; @top-left { content: none; } @bottom-right { content: none; } }
+.cover { page: cover; width: 210mm; height: 297mm; break-after: page; }
+```
+
+with the cover written as HTML in the document, unindented — pandoc escapes an
+indented `<div>` and prints it as text.
+
+All four options are off by default: an existing document converts exactly as
+it did before.
 
 ## Horizontal rules
 

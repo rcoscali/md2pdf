@@ -129,6 +129,10 @@ anchors into real PDF named destinations (/Dest), so internal navigation and the
 generated table of contents (--toc) actually work when opened in a PDF viewer.
 --no-toc, or --toc-depth 0, leaves the table of contents out; --no-title
 leaves out the title printed above it (the PDF properties keep it).
+For a deliverable, --toc-leaders draws the table of contents with dotted leaders
+and a page number per entry, --toc-page gives it pages of its own, and
+--number-sections numbers the headings; --css FILE adds a project stylesheet
+after the built-in one (repeatable). All four are off by default.
 wkhtmltopdf, by contrast, turns those same links into external file:// URIs
 pointing at a temporary HTML file that no longer exists once conversion is done
 -- broken as soon as the PDF is opened. Pass --pdf-engine=wkhtmltopdf to opt into
@@ -564,8 +568,12 @@ nav#TOC, nav[role="doc-toc"] {
   margin-bottom: 24px;
 }
 nav#TOC > p, nav[role="doc-toc"] > p { font-weight: bold; margin-top: 0; }
-nav#TOC ul, nav[role="doc-toc"] ul { list-style: none; padding-left: 1.2em; }
+nav#TOC ul, nav[role="doc-toc"] ul { list-style: none; padding-left: 0; margin: 0.1em 0; }
+nav#TOC ul ul, nav[role="doc-toc"] ul ul { padding-left: 1.2em; }
 nav#TOC a, nav[role="doc-toc"] a { text-decoration: none; color: #1a5fb4; }
+/* The number --number-sections puts in front of each entry is inline text
+   followed by a space, so it needs no rule; only its weight is set apart. */
+span.header-section-number, span.toc-section-number { font-weight: bold; }
 a { color: #1a5fb4; }
 /* Task lists (`- [ ]` / `- [x]`): pandoc emits a real `<input type="checkbox">`,
    and the pandoc stylesheet that rules such a box is dropped with the rest of
@@ -629,6 +637,42 @@ h1 { string-set: doctitle content(); }
   @top-left { content: none; }
   @bottom-right { content: none; }
 }
+"""
+
+# The table of contents md2pdf prints from --toc is a flat list of coloured
+# links: it says what the document holds but not where, so the reader still has
+# to page through to find a section. This constant turns it into the table of
+# contents of a printed report -- a dotted leader running to a right-aligned
+# page number. The two rules that matter:
+#
+#   * `display: block` on the link, so the leader reaches the right edge of the
+#     entry's box instead of stopping after the text;
+#   * `target-counter(attr(href), page)`, which WeasyPrint resolves against the
+#     heading the link points at, so the number is right without a second pass.
+#
+# Kept out of CSS_TEMPLATE so --toc-leaders off (the default) leaves the output
+# of every existing document byte-for-byte unchanged.
+TOC_LEADERS_CSS = """\
+
+/* --- table of contents: leaders and page numbers ------------------------- */
+nav#TOC ul, nav[role="doc-toc"] ul { padding-left: 0; margin: 0.1em 0; }
+nav#TOC ul ul, nav[role="doc-toc"] ul ul { padding-left: 1.4em; }
+nav#TOC li, nav[role="doc-toc"] li { margin: 0.15em 0; }
+nav#TOC li > a, nav[role="doc-toc"] li > a { display: block; }
+nav#TOC a::after, nav[role="doc-toc"] a::after {
+  content: leader(".") target-counter(attr(href), page);
+}
+"""
+
+# Give the table of contents pages of its own, as a report does, so that the
+# body starts on a fresh page. `break-before` is skipped on the first element of
+# the document: WeasyPrint would otherwise emit a blank page in front of a
+# document whose table of contents is all there is.
+TOC_PAGE_CSS = """\
+
+/* --- table of contents on its own pages ---------------------------------- */
+nav#TOC, nav[role="doc-toc"] { break-before: page; break-after: page; }
+body > nav#TOC:first-child, body > nav[role="doc-toc"]:first-child { break-before: auto; }
 """
 
 # A table whose cells hold long unbreakable words (a path, a URL, an
@@ -4126,6 +4170,10 @@ def convert(
     ascii_art: str = BOX_ART_DEFAULT_MODE,
     ascii_art_font: str | None = None,
     tree: str = TREE_DEFAULT_MODE,
+    css_files: list[str] | tuple[str, ...] = (),
+    number_sections: bool = False,
+    toc_leaders: bool = False,
+    toc_page: bool = False,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -4232,6 +4280,8 @@ def convert(
         "w", suffix=".css", delete=False, encoding="utf-8"
     ) as css_tmp:
         css_tmp.write(bundle_font_css() + CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
+                      + (TOC_LEADERS_CSS if toc_leaders else "")
+                      + (TOC_PAGE_CSS if toc_page else "")
                       + highlight_rules)
         css_tmp_path = css_tmp.name
 
@@ -4246,6 +4296,21 @@ def convert(
     ) as filter_tmp:
         filter_tmp.write(TABLE_FILTER_LUA)
         filter_tmp_path = filter_tmp.name
+
+    # A stylesheet named on the command line overrides the built-in one: pandoc
+    # emits the --css links in order, and ours comes first, so an author's rule
+    # of equal specificity wins. The paths are made absolute because pandoc runs
+    # in the document's directory, not in the caller's.
+    extra_css = []
+    for css_path in css_files:
+        absolute = os.path.abspath(css_path)
+        if not os.path.isfile(absolute):
+            print(f"Warning: stylesheet not found: '{css_path}', ignored.",
+                  file=sys.stderr)
+            continue
+        # A URL, not a bare path: an absolute Windows path in a href is read as
+        # a URL of scheme "c:".
+        extra_css.append(pathlib.Path(absolute).as_uri() if WINDOWS else absolute)
 
     # pandoc — and the HTML pdf-engine it spawns — resolve relative image and
     # link paths against the PROCESS working directory, not against the input
@@ -4272,6 +4337,8 @@ def convert(
             f"--lua-filter={filter_tmp_path}",
             # An absolute Windows path in a link is read as a URL of scheme "c:".
             f"--css={pathlib.Path(css_tmp_path).as_uri() if WINDOWS else css_tmp_path}",
+            *[f"--css={path}" for path in extra_css],
+            *(["--number-sections"] if number_sections else []),
             f"--pdf-engine={pdf_engine}",
             # The title stays in the PDF metadata; --no-title only drops the
             # title block printed at the top of the first page.
@@ -4683,6 +4750,31 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: 3); 0 leaves the table of contents out",
     )
     parser.add_argument(
+        "--css", action="append", default=[], metavar="FILE", dest="css_files",
+        help="Stylesheet applied after the built-in one, so its rules win at "
+             "equal specificity (repeatable). Use it to give a project its own "
+             "page setup, header, footer and table layout",
+    )
+    parser.add_argument(
+        "--number-sections",
+        action="store_true",
+        help="Number the headings (1, 1.1, …) in the body and in the table of "
+             "contents. A document that carries its own numbers in the heading "
+             "text must not use it",
+    )
+    parser.add_argument(
+        "--toc-leaders",
+        action="store_true",
+        help="Draw the table of contents with dotted leaders and a right-aligned "
+             "page number per entry, as a printed report does",
+    )
+    parser.add_argument(
+        "--toc-page",
+        action="store_true",
+        help="Give the table of contents pages of its own, so the body starts on "
+             "a fresh page (implies nothing about --toc-leaders)",
+    )
+    parser.add_argument(
         "--no-title",
         action="store_true",
         help="Do not print the title at the top of the document (it stays in "
@@ -4982,6 +5074,10 @@ def main():
                 ascii_art=args.ascii_art,
                 ascii_art_font=args.ascii_art_font,
                 tree=args.tree,
+                css_files=args.css_files,
+                number_sections=args.number_sections,
+                toc_leaders=args.toc_leaders,
+                toc_page=args.toc_page,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)
