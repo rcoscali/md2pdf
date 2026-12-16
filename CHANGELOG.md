@@ -6,6 +6,27 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `--css FILE`: a stylesheet applied after the built-in one, so its rules win at
+  equal specificity (repeatable; the last one named wins). It lets a project
+  state its own page size, margins, running head, footer and cover without
+  forking md2pdf. The path is resolved from the caller's directory rather than
+  from the document's, since pandoc runs in the latter; a missing file is
+  reported and skipped instead of failing the conversion.
+- `--number-sections`: number the headings (`1`, `1.1`, …) in the body and in
+  the table of contents.
+- `--toc-leaders`: draw the table of contents with a dotted leader and a
+  right-aligned page number on each entry, as a printed report does. The
+  numbers come from `target-counter`, so no second pass over the document is
+  needed.
+- `--toc-page`: give the table of contents pages of its own, so the body starts
+  on a fresh page. The break is skipped when the table of contents is the first
+  element, so a document converted with `--no-title` gets no blank page 1.
+
+All four options are off by default: an existing document converts exactly as it
+did before.
+
 ## [1.9.1] - 2026-12-12
 
 ### Changed
