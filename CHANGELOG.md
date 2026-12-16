@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.10.2] - 2026-12-16
 
 ### Added
 
@@ -14,6 +14,18 @@ uses [Semantic Versioning](https://semver.org/).
   `packaging/repo/build-repo.sh`, whose third argument is optional so that a
   site built without a manual links none rather than a missing file. The
   README links it beside the wiki, which carries the same pages.
+
+### Changed
+
+- The manual and the README are under CC BY-SA 4.0, the code staying MIT.
+  The MIT grant the code carries said nothing about the prose, which is what
+  a tool like this is most often reused through: a project documenting its
+  own tooling copies a page rather than a function. The scope and the
+  canonical text are in `LICENSE-docs`, which now ships in the wheel, the
+  sdist, `/usr/share/doc/md2pdf` of the deb and the rpm, and the Windows
+  bundle; the cover of the manual states it. Reuse, commercially included, is
+  unchanged — what the licence adds is attribution and the same terms on what
+  is built from the text.
 
 ## [1.10.1] - 2026-12-16
 
