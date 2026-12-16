@@ -136,22 +136,45 @@ jobs:
           $out = & $exe --version 2>&1 | Out-String
           Write-Host $out.Trim()
           if ($out -notmatch [regex]::Escape($v)) { throw "md2pdf --version does not say $v" }
+      # `--accept-source-agreements` is needed here as much as on the install:
+      # an uninstall by id looks the package up in the sources, and the
+      # runner has never agreed to the terms of `msstore`, so without it
+      # winget exits with 0x8A150006 before it touches the MSI.
       - name: Uninstall
         timeout-minutes: 10
         run: |
-          winget uninstall --id rcoscali.md2pdf --silent --disable-interactivity
+          winget uninstall --id rcoscali.md2pdf --exact --silent `
+              --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "winget uninstall exited with code $LASTEXITCODE" }
       # winget writes its own diagnostic log beside the ones it is given on
       # Windows, under %LOCALAPPDATA%\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\
-      # LocalState\DiagOutputDir: that is where a hung install says why.
+      # LocalState\DiagOutputDir: that is where a hung install says why. Both
+      # that directory and RUNNER_TEMP are outside the workspace, and
+      # upload-artifact refuses a path that is not under the root it computes,
+      # so the logs are gathered into the workspace first. LOCALAPPDATA is
+      # read here, in the shell, rather than through `env.LOCALAPPDATA`, which
+      # the workflow context does not carry and which expanded to nothing.
+      - name: Collect the logs
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Path logs -Force | Out-Null
+          $install = Join-Path $env:RUNNER_TEMP 'winget-install.log'
+          if (Test-Path -LiteralPath $install) {
+              Copy-Item -LiteralPath $install -Destination logs
+          }
+          $diag = Join-Path $env:LOCALAPPDATA `
+              'Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir'
+          if (Test-Path -LiteralPath $diag) {
+              Copy-Item -LiteralPath $diag -Destination logs\DiagOutputDir -Recurse -Force
+          }
+          Get-ChildItem logs -Recurse -File | ForEach-Object { $_.FullName } | Out-Host
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: winget-logs
           path: |
-            ${{ runner.temp }}/winget-install.log
-            ${{ env.LOCALAPPDATA }}/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir
+            logs
             manifests
           if-no-files-found: ignore
           retention-days: 7
