@@ -108,8 +108,12 @@ def _win32_properties(msi: Path) -> dict[str, str]:
         function.restype = restype
 
     def record_string(record: int, field: int) -> str:
+        # The size query answers ERROR_MORE_DATA (234) and fills `size` with
+        # the length the value needs; only a real error is anything else.
+        more_data = 234
         size = wintypes.DWORD(0)
-        if msi_dll.MsiRecordGetStringW(record, field, None, ctypes.byref(size)) != 0:
+        result = msi_dll.MsiRecordGetStringW(record, field, None, ctypes.byref(size))
+        if result not in (0, more_data):
             return ""
         buffer = ctypes.create_unicode_buffer(size.value + 1)
         if msi_dll.MsiRecordGetStringW(record, field, buffer,
@@ -147,6 +151,8 @@ def _win32_properties(msi: Path) -> dict[str, str]:
             msi_dll.MsiCloseHandle(view)
     finally:
         msi_dll.MsiCloseHandle(database)
+    if not properties:
+        die(f"read no rows from the Property table of {msi}")
     return properties
 
 
