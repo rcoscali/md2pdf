@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.10.0] - 2026-12-16
 
 ### Added
 
@@ -26,6 +26,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 All four options are off by default: an existing document converts exactly as it
 did before.
+
+- `example/example-customlayout.md` is a worked example of the report layout,
+  with its stylesheet and its rendered PDF: a full-bleed A4 cover drawn from a
+  named page and an inline SVG, a running head that follows the current
+  section, and each element shown next to the rule that produces it. It records
+  the traps it had to work around, since they are not obvious from the CSS:
+  pandoc prints any line of a raw HTML block indented by four spaces or more as
+  a code block, and WeasyPrint implements neither `display: flex` nor
+  `object-fit`.
 
 ### Fixed
 
