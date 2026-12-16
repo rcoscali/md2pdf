@@ -106,11 +106,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "winget validate exited with code $LASTEXITCODE" }
       # The MSI is downloaded by winget again, from the URL in the manifest:
       # this checks the URL and the hash together, as a user's machine would.
+      # `--silent` is explicit rather than left to the interactivity level:
+      # an interactive MSI install shows msiexec's window and waits on it for
+      # the job's whole timeout (actions/runner-images#13688 is the same hang
+      # on winget installs). The step is bounded so a hang costs minutes, not
+      # the job.
       - name: winget install --manifest
+        timeout-minutes: 12
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'winget-install.log'
-          winget install --manifest manifests --accept-package-agreements `
-              --accept-source-agreements --disable-interactivity --log $log
+          winget install --manifest manifests --silent `
+              --accept-package-agreements --accept-source-agreements `
+              --disable-interactivity --log $log
           if ($LASTEXITCODE -ne 0) {
               Get-Content $log -ErrorAction SilentlyContinue | Write-Host
               throw "winget install exited with code $LASTEXITCODE"
@@ -130,9 +137,13 @@ jobs:
           Write-Host $out.Trim()
           if ($out -notmatch [regex]::Escape($v)) { throw "md2pdf --version does not say $v" }
       - name: Uninstall
+        timeout-minutes: 10
         run: |
-          winget uninstall --id rcoscali.md2pdf --disable-interactivity
+          winget uninstall --id rcoscali.md2pdf --silent --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "winget uninstall exited with code $LASTEXITCODE" }
+      # winget writes its own diagnostic log beside the ones it is given on
+      # Windows, under %LOCALAPPDATA%\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\
+      # LocalState\DiagOutputDir: that is where a hung install says why.
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v7
@@ -140,6 +151,7 @@ jobs:
           name: winget-logs
           path: |
             ${{ runner.temp }}/winget-install.log
+            ${{ env.LOCALAPPDATA }}/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir
             manifests
           if-no-files-found: ignore
           retention-days: 7
