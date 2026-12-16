@@ -130,22 +130,41 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\md2pdf'
           $exe = Join-Path $dir 'md2pdf.cmd'
           if (-not (Test-Path -LiteralPath $exe)) { throw "no $exe after the install" }
-          # winget's own view of what it installed, which is the version the
-          # catalogue entry claims.
-          winget list --id rcoscali.md2pdf --exact --disable-interactivity | Out-Host
+          # winget's own view of what it installed. The package is in no
+          # configured source, so winget cannot always correlate the ARP entry
+          # with the identifier: this is shown for the log and its exit code is
+          # deliberately not asserted, the version being checked below from
+          # the installed program itself.
+          winget list --id rcoscali.md2pdf --exact `
+              --accept-source-agreements --disable-interactivity | Out-Host
           $out = & $exe --version 2>&1 | Out-String
           Write-Host $out.Trim()
           if ($out -notmatch [regex]::Escape($v)) { throw "md2pdf --version does not say $v" }
+      # The uninstall goes through the manifest, as the install did, not
+      # through the identifier: `winget uninstall --id rcoscali.md2pdf` exits
+      # with 0x8A150014, "No installed package found matching input criteria",
+      # because a package installed from a local manifest belongs to no
+      # configured source and winget has nothing to correlate the entry in
+      # Programs and Features with. From the manifest it matches on the
+      # ProductCode the installer file carries.
+      #
       # `--accept-source-agreements` is needed here as much as on the install:
-      # an uninstall by id looks the package up in the sources, and the
-      # runner has never agreed to the terms of `msstore`, so without it
-      # winget exits with 0x8A150006 before it touches the MSI.
+      # winget opens the sources whatever the package came from, and the
+      # runner has never agreed to the terms of `msstore`, so without it the
+      # command stops on 0x8A150006 before it touches the MSI.
       - name: Uninstall
         timeout-minutes: 10
         run: |
-          winget uninstall --id rcoscali.md2pdf --exact --silent `
+          winget uninstall --manifest manifests --silent `
               --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "winget uninstall exited with code $LASTEXITCODE" }
+          # The uninstall is only believed once the files are gone: winget
+          # reports the MSI's own exit code, and an MSI can report success
+          # while leaving the directory behind.
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\md2pdf'
+          if (Test-Path -LiteralPath $dir) {
+              throw "$dir is still there after the uninstall"
+          }
       # winget writes its own diagnostic log beside the ones it is given on
       # Windows, under %LOCALAPPDATA%\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\
       # LocalState\DiagOutputDir: that is where a hung install says why. Both
