@@ -4574,8 +4574,10 @@ _COMPLETION_PROG = "md2pdf"
 # --ascii-art-font is included even though a only-files filter would be tidier:
 # the point is to reach the .ttf quickly, and a shell filters by extension far
 # better than a completer guessing which font folders to search.
+# --css is listed for the same reason: the reader is reaching for the one
+# stylesheet the document documents, not browsing the tree.
 COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine", "--ascii-art-font", "--plantuml-jar",
-                                     "--syntax-definition"})
+                                     "--syntax-definition", "--css"})
 
 
 @dataclass(frozen=True)

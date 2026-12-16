@@ -127,3 +127,44 @@ def test_unknown_style_is_refused(capsys, monkeypatch):
         cli.main()
     assert exc.value.code == 2
     assert "fish" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_path_options_complete_files(style):
+    """A path-valued option must complete files, not offer an empty slot.
+
+    This is the drift guard the option-name test cannot be: an option can be
+    present in the script and still carry no completer, which is what happened
+    to --css before it was listed in COMPLETION_PATH_OPTIONS.
+    """
+    parser = cli.build_parser()
+    script = generate(style)
+    for flag in sorted(cli.COMPLETION_PATH_OPTIONS):
+        action = next((a for a in parser._actions if flag in a.option_strings), None)
+        assert action is not None, f"{flag} is listed but not a known option"
+        if style == "zsh":
+            line = next(l for l in script.splitlines() if l.strip().startswith(f"'{flag}["))
+            assert line.endswith(":_files' \\") or line.endswith(":_files'"), line
+        elif style == "csh":
+            assert f"'n/{flag}/f/'" in script, f"csh completion does not complete files for {flag}"
+        # bash needs no branch: a word that does not start with "-" already falls
+        # through to `compgen -f`, which is exactly the file completion wanted.
+
+
+def test_every_script_option_that_is_a_path_is_listed():
+    """The reverse guard: a path-valued option that takes files should be listed.
+
+    Only options whose metavar names a file are checked, so a free-text value
+    (--dot-attr, --cache-dir) is not forced into the set.
+    """
+    parser = cli.build_parser()
+    file_metavars = {"FILE", "FONT.ttf", "PDF_ENGINE"}
+    suspects = {
+        a.option_strings[0]
+        for a in parser._actions
+        if a.option_strings and a.nargs != 0 and not a.choices
+        and str(a.metavar or "").upper() in file_metavars
+    }
+    assert suspects <= cli.COMPLETION_PATH_OPTIONS, (
+        "these options name a file but are not in COMPLETION_PATH_OPTIONS: "
+        f"{sorted(suspects - cli.COMPLETION_PATH_OPTIONS)}")
