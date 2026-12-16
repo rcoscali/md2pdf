@@ -1,0 +1,135 @@
+name: winget
+# Validates the WinGet manifests of the repository's version, and installs the
+# MSI through them, before they are submitted to microsoft/winget-pkgs.
+#
+# This is the only place the manifests can be exercised: `winget` runs on
+# Windows only (Docker runs Linux containers; a Windows container needs a
+# Windows kernel), and `winget install --manifest` reads the manifest straight
+# off disk rather than from the community catalogue, so a contribution can be
+# tested before it is merged.
+#
+# The manifests are generated from the MSI by packaging/winget/make-manifests.py;
+# this workflow regenerates them from the published release asset rather than
+# trusting the ones in the tree, so that a stale copy cannot pass validation.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version whose release asset to validate (default: __version__)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winget-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    # winget has been known to hang on a runner (actions/runner-images#13688):
+    # a job cancelled by hand keeps no log, so fail rather than wait forever.
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          # Only runs make-manifests.py, which reads the MSI's Property table
+          # through msi.dll: any 3.x does.
+          python-version: "3.12"
+      - name: Read the version
+        id: version
+        run: |
+          $v = '${{ inputs.version }}'
+          if (-not $v) {
+              $m = Select-String -LiteralPath src/md2pdf/cli.py -Pattern '^__version__ = "(.*)"$' | Select-Object -First 1
+              if (-not $m) { throw "no __version__ in src/md2pdf/cli.py" }
+              $v = $m.Matches[0].Groups[1].Value
+          }
+          "value=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "version: $v"
+      - name: Download the MSI of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.version.outputs.value }}'
+          $dir = Join-Path $env:RUNNER_TEMP 'msi'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $name = "md2pdf-$v-windows-x64.msi"
+          gh release download "v$v" --repo "$env:GITHUB_REPOSITORY" `
+              --pattern $name --dir $dir
+          $msi = Join-Path $dir $name
+          if (-not (Test-Path -LiteralPath $msi)) { throw "$name is not an asset of v$v" }
+          # SHA256SUMS is the release's own statement about that file; check
+          # it before the manifests are built from it.
+          gh release download "v$v" --repo "$env:GITHUB_REPOSITORY" `
+              --pattern SHA256SUMS --dir $dir
+          $expected = (Select-String -LiteralPath (Join-Path $dir 'SHA256SUMS') `
+              -Pattern "\*?$([regex]::Escape($name))$").Line.Split()[0]
+          $actual = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
+          if ($actual -ne $expected) {
+              throw "$name: SHA-256 $actual, SHA256SUMS says $expected"
+          }
+          "MSI=$msi" >> $env:GITHUB_ENV
+      - name: Generate the manifests
+        run: |
+          python packaging/winget/make-manifests.py $env:MSI manifests
+      - name: Show them
+        run: Get-ChildItem manifests | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName }
+      # winget ships on the Windows images; if a future image drops it, fail
+      # here rather than silently skipping the only real test of the manifests.
+      - name: winget is there
+        run: |
+          $cmd = Get-Command winget -CommandType Application -ErrorAction SilentlyContinue
+          if (-not $cmd) { throw "winget is not on this image" }
+          winget --version
+      - name: winget validate
+        run: |
+          winget validate --manifest manifests
+          if ($LASTEXITCODE -ne 0) { throw "winget validate exited with code $LASTEXITCODE" }
+      # The MSI is downloaded by winget again, from the URL in the manifest:
+      # this checks the URL and the hash together, as a user's machine would.
+      - name: winget install --manifest
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'winget-install.log'
+          winget install --manifest manifests --accept-package-agreements `
+              --accept-source-agreements --disable-interactivity --log $log
+          if ($LASTEXITCODE -ne 0) {
+              Get-Content $log -ErrorAction SilentlyContinue | Write-Host
+              throw "winget install exited with code $LASTEXITCODE"
+          }
+      - name: The installed md2pdf runs
+        run: |
+          $v = '${{ steps.version.outputs.value }}'
+          # winget installed for the user scope: the MSI's per-user directory,
+          # which the README documents and the smoke test asserts.
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\md2pdf'
+          $exe = Join-Path $dir 'md2pdf.cmd'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "no $exe after the install" }
+          # winget's own view of what it installed, which is the version the
+          # catalogue entry claims.
+          winget list --id rcoscali.md2pdf --exact --disable-interactivity | Out-Host
+          $out = & $exe --version 2>&1 | Out-String
+          Write-Host $out.Trim()
+          if ($out -notmatch [regex]::Escape($v)) { throw "md2pdf --version does not say $v" }
+      - name: Uninstall
+        run: |
+          winget uninstall --id rcoscali.md2pdf --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget uninstall exited with code $LASTEXITCODE" }
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-logs
+          path: |
+            ${{ runner.temp }}/winget-install.log
+            manifests
+          if-no-files-found: ignore
+          retention-days: 7

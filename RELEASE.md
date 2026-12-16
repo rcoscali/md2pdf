@@ -116,6 +116,24 @@ the README says so.
    install` must not need administrator rights. If `wingetcreate` offers two
    installers for the one MSI (user and machine), keep the user one only.
 
+   `packaging/winget/make-manifests.py` writes the same three manifests
+   without Windows or `wingetcreate`, taking the code, the version, the
+   publisher and the SHA-256 from the MSI itself:
+
+   ```sh
+   packaging/winget/make-manifests.py md2pdf-X.Y.Z-windows-x64.msi packaging/winget/manifests
+   ```
+
+   That is what the committed `packaging/winget/manifests/` holds, and what
+   `tests/test_winget.py` keeps from drifting away from the generator. Use it
+   when you want to read the manifests in a pull request before they reach
+   `microsoft/winget-pkgs`, or to check an MSI you have not signed yet. It
+   needs `msitools` on Linux (`apt-get install msitools`); on Windows it uses
+   Windows Installer through `msi.dll`. `.github/workflows/winget-validate.yml`
+   runs it from the release's MSI and then `winget validate --manifest` and
+   `winget install --manifest` on a Windows runner, which is what proves the
+   manifests install before they are submitted.
+
 2. When it offers to submit, authenticate to GitHub as you are asked (or set
    `WINGET_CREATE_GITHUB_TOKEN` first, as below) and let it open the pull
    request on `microsoft/winget-pkgs`. Microsoft's validation runs on that
