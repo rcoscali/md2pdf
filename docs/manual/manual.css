@@ -1,0 +1,159 @@
+/* House style of the md2pdf manual.
+ *
+ * Applied with --css after md2pdf's built-in sheet, so every rule here wins
+ * over one of equal specificity. Read alongside docs/manual/Report-documents.md,
+ * which explains each part of the recipe.
+ *
+ * The cover is the title block md2pdf emits from the YAML frontmatter of the
+ * generated document: a real page, in the PDF's page tree, rather than an HTML
+ * div sitting at the top of page one. It keeps the table of contents.
+ */
+
+/* --- the cover ----------------------------------------------------------- */
+
+/* A page with no margins: the coloured plate reaches all four edges. The
+ * running head and the folio are removed here rather than with
+ * --no-page-numbers, which would remove them from the whole document. */
+@page cover {
+  margin: 0;
+  @top-left { content: none; }
+  @bottom-right { content: none; }
+}
+
+#title-block-header {
+  page: cover;
+  box-sizing: border-box;
+  width: 210mm;
+  height: 297mm;
+  margin: 0;
+  padding: 55mm 24mm 30mm;
+  background-color: #10263f;
+  color: #ffffff;
+  break-after: page;
+  page-break-after: always;
+}
+
+/* The colour has to be set here. The built-in sheet sets a colour on h1, and a
+ * rule on the heading itself beats one inherited from the container. */
+#title-block-header h1.title {
+  color: #ffffff;
+  font-size: 34pt;
+  font-weight: bold;
+  line-height: 1.15;
+  letter-spacing: -0.4pt;
+  margin: 0 0 10mm;
+  border: none;
+  padding: 0;
+}
+
+#title-block-header p.subtitle {
+  color: #9fc4e8;
+  font-size: 15pt;
+  line-height: 1.35;
+  margin: 0 0 26mm;
+}
+
+#title-block-header p.author {
+  color: #7fa8cd;
+  font-size: 10pt;
+  letter-spacing: 0.6pt;
+  text-transform: uppercase;
+  margin: 0 0 2mm;
+}
+
+#title-block-header p.date {
+  color: #4d7396;
+  font-size: 10pt;
+  margin: 0;
+}
+
+/* --- the table of contents ---------------------------------------------- */
+
+/* md2pdf gives the contents a bordered box at the top of the document, which
+ * reads as a callout. For a manual it is a front-matter section of its own. */
+nav#TOC, nav[role="doc-toc"] {
+  border: none;
+  background: none;
+  padding: 0;
+  margin: 0 0 12mm;
+}
+
+nav#TOC a, nav[role="doc-toc"] a { color: #10263f; }
+nav#TOC li > a, nav[role="doc-toc"] li > a { font-size: 10.5pt; }
+nav#TOC ul ul a, nav[role="doc-toc"] ul ul a { color: #3d5a75; font-size: 9.5pt; }
+
+/* --- the body ------------------------------------------------------------ */
+
+/* The chapter heading of a page. A rule above it, under the running head, is
+ * what tells the eye where the chapter starts. */
+h1 {
+  color: #10263f;
+  font-size: 22pt;
+  border-top: 3pt solid #10263f;
+  border-bottom: none;
+  padding-top: 6pt;
+  margin-top: 0;
+  break-before: page;
+  break-after: avoid;
+}
+
+h2 {
+  color: #10263f;
+  font-size: 14pt;
+  border-bottom: 1px solid #c8d6e4;
+  padding-bottom: 3pt;
+  margin-top: 1.6em;
+  break-after: avoid;
+}
+
+h3 { color: #2c4a68; font-size: 11.5pt; margin-top: 1.3em; break-after: avoid; }
+
+/* --- tables and code ---------------------------------------------------- */
+
+/* A tighter table, so the wider ones of this manual fit. The long-word
+ * cutting md2pdf does still applies: it works on the cell words. */
+th, td { padding: 3pt 6pt; font-size: 9.5pt; }
+th { background: #eef3f8; color: #10263f; text-align: left; }
+table { margin: 0.8em 0 1.2em; }
+
+pre { background: #f6f8fa; border: 1px solid #e2e8ee; border-radius: 2px; }
+pre code { font-size: 8.5pt; }
+code { background: #eef2f6; }
+
+/* A long block may span two pages — a manual is full of them — but never with
+ * only a line or two stranded: a split keeps at least four lines on each
+ * side. WeasyPrint honours orphans/widows on the block. */
+pre, div.sourceCode { orphans: 4; widows: 4; }
+
+/* --- the page furniture ------------------------------------------------- */
+
+/* Set to a dash and to "page N / M" by md2pdf's own sheet; only the colours
+ * and the size are changed here, so --no-page-numbers still removes them. */
+@page {
+  @top-left {
+    color: #8a9bac;
+    font-size: 7.5pt;
+    letter-spacing: 0.3pt;
+  }
+  @bottom-right {
+    color: #8a9bac;
+    font-size: 8pt;
+  }
+}
+
+/* No furniture on the cover, and none on the contents' first page either: the
+ * contents has a heading of its own. */
+@page :first {
+  @top-left { content: none; }
+  @bottom-right { content: none; }
+}
+
+blockquote {
+  border-left: 3pt solid #c8d6e4;
+  color: #44586c;
+  background: #f8fafc;
+  padding: 6pt 12pt;
+  margin: 1em 0;
+}
+
+a { color: #1a5fb4; }

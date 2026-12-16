@@ -1,0 +1,105 @@
+name: docs
+# Publishes the manual twice: the pages of docs/manual/ are mirrored to the
+# wiki, and the same pages are concatenated and rendered as one PDF, attached
+# to the run so a reviewer can open what the wiki will say.
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/manual/**
+      - .github/workflows/docs.yml
+  pull_request:
+    paths:
+      - docs/manual/**
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manual:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          # poppler-utils is pdfinfo and pdftotext, used by the two checks below.
+          sudo apt-get install -y pandoc graphviz poppler-utils libpango-1.0-0 libpangoft2-1.0-0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/md2pdf
+          key: manual-${{ hashFiles('src/md2pdf/cli.py') }}-${{ runner.os }}
+      # uv sync installs the project into .venv, which is where
+      # build-manual.py looks for the CLI it renders with.
+      - name: Build the manual PDF
+        run: |
+          uv sync
+          .venv/bin/python docs/manual/build-manual.py
+      - name: The PDF is a valid A4 document
+        run: |
+          pdfinfo docs/manual/md2pdf-manual.pdf | grep -q 'A4'
+          pages=$(pdfinfo docs/manual/md2pdf-manual.pdf | sed -n 's/^Pages: *//p')
+          echo "the manual is $pages pages"
+          # A rendering that lost most of its content still produces a valid
+          # PDF, so the length is what is checked here.
+          test "$pages" -ge 30
+      # A fenced block holding another fenced block used to be rendered by
+      # mistake, pasting a whole base64 image into the document as text
+      # (https://github.com/rcoscali/md2pdf/issues/12). The pages nest fences
+      # on several pages, so a regression shows up here.
+      - name: No block was rendered instead of kept as code
+        run: |
+          if pdftotext docs/manual/md2pdf-manual.pdf - | grep -q 'base64'; then
+            echo "a data URI ended up in the text: a nested block was rendered"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: md2pdf-manual
+          path: docs/manual/md2pdf-manual.pdf
+          if-no-files-found: error
+
+  wiki:
+    # The wiki repository is a separate git repository, and GITHUB_TOKEN
+    # cannot write to it: no workflow can, whatever its permissions. The job
+    # therefore runs only where a token with wiki write access is configured,
+    # and says so rather than failing when it is not.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: manual
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish to the wiki
+        env:
+          TOKEN: ${{ secrets.WIKI_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::notice::WIKI_TOKEN is not set; the wiki was not updated."
+            echo "See docs/manual/Publishing.md for how to add it."
+            exit 0
+          fi
+          # Not --depth 1: GitHub refuses a push from a shallow clone
+          # ("shallow update not allowed"), and the wiki history is small.
+          git clone \
+            "https://x-access-token:$TOKEN@github.com/${GITHUB_REPOSITORY}.wiki.git" \
+            wiki
+          # Every page is copied; a page deleted from docs/manual/ has to be
+          # deleted from the wiki by hand, since a deletion here cannot be
+          # told from a page written directly in the wiki.
+          cp docs/manual/*.md wiki/
+          cd wiki
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "the wiki is up to date"
+            exit 0
+          fi
+          git commit -m "Sync the manual from docs/manual of ${GITHUB_REPOSITORY}@${GITHUB_SHA:0:7}"
+          git push

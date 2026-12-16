@@ -6,3 +6,7 @@ build/
 *.egg-info/
 .pytest_cache/
 uv.lock
+
+# Built by docs/manual/build-manual.py and by the docs workflow: it carries
+# the build date, so committing it would change on every rebuild.
+docs/manual/md2pdf-manual.pdf
