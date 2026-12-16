@@ -8,11 +8,11 @@ before pandoc runs, and the document pandoc sees already holds the image.
 
 Fenced blocks tagged `dot` are rendered with graphviz:
 
-`````markdown
-````dot
+````markdown
+```dot
 digraph G { A -> B; }
+```
 ````
-`````
 
 The block is passed to `dot` as written, so any graphviz attribute works.
 `--dot-engine` picks another layout engine (`neato`, `fdp`, `sfdp`, `circo`,
@@ -33,15 +33,15 @@ An untagged fenced block holding an ASCII tree becomes a diagram. A line with
 `├──` or `└──` marks it as a tree; a `│` alone does not count, so a code
 block that happens to contain box-drawing characters is left alone.
 
-`````markdown
-````
+````markdown
+```
 project/
 ├── src/
 │   ├── main.c
 │   └── utils.c
 └── Makefile
+```
 ````
-`````
 
 On a tree line, what follows the name after two spaces or a `#` is a comment:
 it is drawn under the name in smaller type. Lines holding only `│` are
@@ -108,13 +108,13 @@ box-drawing character, printable ASCII, and one advance width.
 Words after the language tag choose how that one block is rendered. A block
 without a tag needs one first (`text`):
 
-`````markdown
-````text tree=text
+````markdown
+```text tree=text
 project/
 ├── src/
 └── Makefile
+```
 ````
-`````
 
 The recognised words are `tree=`, `ascii-art=`, `theme=`, `page=` and the
 `dot-` ones. `page=landscape` puts that block on a landscape page, which is
@@ -138,12 +138,12 @@ out as code and the reason is not obvious.
 
 Fenced blocks tagged `mermaid` are rendered to PNG:
 
-`````markdown
-````mermaid
+````markdown
+```mermaid
 graph TD
   Start --> Done
+```
 ````
-`````
 
 The first document with a Mermaid block installs mermaid-cli 11.17.1 with npm
 in `${XDG_DATA_HOME:-~/.local/share}/md2pdf/mermaid-cli-11.17.1/` — about
@@ -167,12 +167,12 @@ Fenced blocks tagged `plantuml` or `puml` are rendered as vector images, so
 the text of a diagram stays sharp at any zoom and can be searched and copied
 in the PDF.
 
-`````markdown
-````plantuml
+````markdown
+```plantuml
 Alice -> Bob: request
 Bob --> Alice: answer
+```
 ````
-`````
 
 `@startuml` and `@enduml` are added when the block holds the body alone. A
 block that starts with its own `@start…` line (`@startmindmap`,

@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A fenced block written inside another one, as a manual does to show an
+  example (````markdown ... ````), was treated as a block of its own. An inner
+  ```dot, ```mermaid or ```plantuml was rendered for real: graphviz or mmdc ran,
+  and an image data URI was pasted inside the example instead of the code the
+  example was meant to show. Blocks are now recognised by the fence that really
+  opened them, as CommonMark counts them (a closing fence is at least as long
+  as the opening one), so the content of an example stays code. Pages of one
+  manual went from 50 to 36 once the spurious images were gone.
+
 ## [1.10.0] - 2026-12-16
 
 ### Added

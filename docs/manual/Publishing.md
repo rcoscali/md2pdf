@@ -35,6 +35,22 @@ A page added to `docs/manual/` is not part of the PDF until it is named in
 `ORDER`, at the top of `docs/manual/build-manual.py`, which is also where the
 reading order lives.
 
+### Showing a block without triggering it
+
+A page that shows how a block is written puts it inside a longer fence, and the
+inner fence stays text:
+
+````markdown
+```dot
+digraph G { A -> B; }
+```
+````
+
+This works because md2pdf follows CommonMark here: a closing fence is at least
+as long as the one that opened it, so the inner ``` never opens a block of its
+own. An outer fence one backtick longer than the inner one is enough; it does
+not have to be much longer.
+
 ### Diagrams have to render twice
 
 A block the PDF renders is not necessarily a block the wiki renders. GitHub

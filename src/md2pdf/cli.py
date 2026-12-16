@@ -415,6 +415,42 @@ def _fence_scan(lines: list[str]):
             yield i, "code"
 
 
+def _top_level_openers(text: str) -> set[int]:
+    """Character offsets of the lines that open a block.
+
+    A block opened inside another block is content, not a block: CommonMark
+    says a closing fence is at least as long as the one that opened it, so the
+    lines between the two fences of a ````markdown example are text even when
+    they look like a fence of their own. The `FENCED_*_RE` patterns below
+    cannot see that, since they match from any opening fence, so every match
+    is checked against these offsets before it is treated as a block.
+    """
+    lines = text.split("\n")
+    offsets: set[int] = set()
+    position = 0
+    for i, kind in _fence_scan(lines):
+        if kind == "open":
+            offsets.add(position)
+        position += len(lines[i]) + 1
+    return offsets
+
+
+def _top_level_matches(pattern: re.Pattern, text: str) -> list[re.Match]:
+    """Matches of *pattern* whose opening fence is not inside another block."""
+    openers = _top_level_openers(text)
+    return [m for m in pattern.finditer(text) if m.start() in openers]
+
+
+def _sub_top_level(pattern: re.Pattern, repl, text: str) -> str:
+    """`pattern.sub(repl, text)`, applied only to blocks and never to content.
+
+    *repl* is called once per block that really opens one, in document order,
+    so a caller that pairs it with a queue of replacements stays in step.
+    """
+    openers = _top_level_openers(text)
+    return pattern.sub(lambda m: repl(m) if m.start() in openers else m.group(0), text)
+
+
 def apply_block_directives(text: str) -> str:
     """Move `<!-- md2pdf: KEY=VALUE ... -->` onto the fenced block that follows.
 
@@ -1516,7 +1552,7 @@ def preprocess_dot_blocks(text: str, use_dot: bool, dpi: int,
         # Fallback: keep as a fenced code block (block options dropped)
         return f"```dot\n{dot_src}\n```"
 
-    return DOT_BLOCK_RE.sub(replace, text)
+    return _sub_top_level(DOT_BLOCK_RE, replace, text)
 
 
 # --- Text that must not be folded ----------------------------------------------
@@ -1786,7 +1822,7 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
             f'<img src="{png_datauri(png)}" alt="Directory tree diagram"/>'
             "</div>", page)
 
-    return FENCED_INFO_RE.sub(replace, text)
+    return _sub_top_level(FENCED_INFO_RE, replace, text)
 
 
 # --- ASCII box art -------------------------------------------------------------
@@ -2138,7 +2174,7 @@ def preprocess_box_art(text: str, mode: str = BOX_ART_DEFAULT_MODE,
         return on_page(
             fitted_pre(drawn, size, "box-art", f"line-height:{_BOX_ART_LINE_HEIGHT}"), page)
 
-    return FENCED_INFO_RE.sub(replace, text)
+    return _sub_top_level(FENCED_INFO_RE, replace, text)
 
 
 # --- Any other text block with lines too long ---------------------------------
@@ -2204,7 +2240,7 @@ def preprocess_wide_text(text: str, guess_code: bool = True) -> str:
                        "scale=none leaves the lines to fold")
         return on_page(fitted_pre(content, size, "fitted-text"), page)
 
-    return FENCED_INFO_RE.sub(replace, text)
+    return _sub_top_level(FENCED_INFO_RE, replace, text)
 
 
 # --- Which installed fonts can draw the art ----------------------------------
@@ -2585,7 +2621,7 @@ def get_mmdc() -> str:
 def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
                               cli_theme: str | None = None) -> str:
     """Replace ```mermaid ... ``` blocks with rendered images or a fallback code block."""
-    blocks = list(MERMAID_BLOCK_RE.finditer(text)) if use_mermaid else []
+    blocks = _top_level_matches(MERMAID_BLOCK_RE, text) if use_mermaid else []
     if not blocks:
         return text
 
@@ -2648,7 +2684,7 @@ def preprocess_mermaid_blocks(text: str, use_mermaid: bool, dpi: int,
                             f'<img src="{png_datauri(png)}" alt="Mermaid diagram"/></div>')
 
     remaining = iter(replacements)
-    return MERMAID_BLOCK_RE.sub(lambda m: next(remaining), text)
+    return _sub_top_level(MERMAID_BLOCK_RE, lambda m: next(remaining), text)
 
 
 # --- PlantUML diagrams --------------------------------------------------------
@@ -3108,7 +3144,7 @@ def preprocess_plantuml_blocks(text: str, use_plantuml: bool = True,
     With *server*, the diagrams are rendered by that PlantUML server instead
     of the local jar.
     """
-    blocks = list(PLANTUML_BLOCK_RE.finditer(text)) if use_plantuml else []
+    blocks = _top_level_matches(PLANTUML_BLOCK_RE, text) if use_plantuml else []
     if not blocks:
         return text
     java = jar_path = header = None
@@ -3119,7 +3155,8 @@ def preprocess_plantuml_blocks(text: str, use_plantuml: bool = True,
             java, jar_path = get_plantuml(jar)
     except PlantumlError as exc:
         print(f"Warning: PlantUML diagrams left as code: {exc}", file=sys.stderr)
-        return PLANTUML_BLOCK_RE.sub(lambda m: f"```plantuml\n{m.group(2)}\n```", text)
+        return _sub_top_level(PLANTUML_BLOCK_RE,
+                              lambda m: f"```plantuml\n{m.group(2)}\n```", text)
     if server:
         _verbose(f"PlantUML: the source of {len(blocks)} diagram(s) is sent to {server}"
                  + (f", with the header of {PLANTUML_SERVER_HEADER_ENV}" if header else ""))
@@ -3175,7 +3212,7 @@ def preprocess_plantuml_blocks(text: str, use_plantuml: bool = True,
         replacements.append(
             plantuml_img_html(outcome, options.get("scale", "fit"), options.get("page")))
     remaining = iter(replacements)
-    return PLANTUML_BLOCK_RE.sub(lambda m: next(remaining), text)
+    return _sub_top_level(PLANTUML_BLOCK_RE, lambda m: next(remaining), text)
 
 
 # --- Syntax highlighting -------------------------------------------------------

@@ -3,6 +3,7 @@ import os
 
 import pytest
 
+from md2pdf import cli
 from md2pdf.cli import (
     _BOX_ART_ASCII,
     BOX_ART_GLYPHS,
@@ -21,6 +22,7 @@ from md2pdf.cli import (
     preprocess_box_art,
     preprocess_dot_blocks,
     preprocess_tree_blocks,
+    preprocess_wide_text,
 )
 
 TREE = "project/\n├── src/\n│   ├── main.c\n│   └── utils.c\n└── Makefile\n"
@@ -211,3 +213,88 @@ def test_box_art_svg_outlines_come_from_the_given_font(tmp_path):
     assert width == pytest.approx(8 * 1233 / 2048, rel=1e-2)
     assert height == pytest.approx(5 * 1.15, rel=1e-2)
     assert box_art_font_advance(font) == pytest.approx(1233 / 2048, rel=1e-3)
+
+
+# --- A block written inside another block is content, not a block ------------
+#
+# A document that shows a fenced block as an example, ````markdown ... ````,
+# holds that example's own fences as text. CommonMark says a closing fence is
+# at least as long as the one that opened it, so a nested ``` is not a block.
+# The preprocessors used to match from any opening fence, so an example was
+# rendered for real: graphviz ran and a base64 image landed in the output.
+
+NESTED_DOT = (
+    "How a diagram is written:\n"
+    "\n"
+    "````markdown\n"
+    "```dot\n"
+    "digraph G { a -> b; }\n"
+    "```\n"
+    "````\n"
+)
+
+
+@pytest.fixture
+def layouts(monkeypatch):
+    """Record every graphviz layout the preprocessors ask for."""
+    calls = []
+
+    def layout(src, opts, dpi):
+        calls.append(src)
+        return b"\x89PNG\r\n\x1a\n"
+
+    monkeypatch.setattr(cli, "layout_dot", layout)
+    return calls
+
+
+def test_nested_dot_block_is_left_as_code(layouts):
+    assert preprocess_dot_blocks(NESTED_DOT, True, 150) == NESTED_DOT
+    assert layouts == []
+
+
+def test_nested_block_is_left_as_code_whatever_the_fence_character(layouts):
+    for fence in ("````", "~~~~"):
+        text = ("x\n\n" + fence + "markdown\n```dot\ndigraph G { a -> b; }\n```\n"
+                + fence + "\n")
+        assert preprocess_dot_blocks(text, True, 150) == text
+    assert layouts == []
+
+
+def test_an_inner_fence_shorter_than_the_outer_one_does_not_close_it(layouts):
+    # Three backticks inside a four-backtick fence is content: the block only
+    # ends at the four-backtick fence, so the example is not a dot block.
+    text = "````markdown\n```dot\ndigraph G {}\n```\n````\n\nAfter.\n"
+    assert preprocess_dot_blocks(text, True, 150) == text
+    assert layouts == []
+
+
+def test_a_real_dot_block_after_a_nested_one_is_still_rendered(layouts):
+    text = NESTED_DOT + "\n```dot\ndigraph Real { a -> b; }\n```\n"
+    out = preprocess_dot_blocks(text, True, 150)
+    assert layouts == ["digraph Real { a -> b; }"]
+    assert "dot-diagram" in out
+    # The example above it is untouched: only the real block was replaced.
+    assert out.startswith(NESTED_DOT)
+
+
+def test_a_block_at_the_top_level_is_still_rendered(layouts):
+    # The guard must not swallow the ordinary case.
+    text = "```dot\ndigraph G { a -> b; }\n```\n"
+    assert "dot-diagram" in preprocess_dot_blocks(text, True, 150)
+    assert layouts == ["digraph G { a -> b; }"]
+
+
+def test_nested_tree_block_is_left_as_code(layouts):
+    text = "````markdown\n```\n" + TREE + "```\n````\n"
+    assert preprocess_tree_blocks(text, True, 150) == text
+    assert layouts == []
+
+
+def test_nested_box_art_block_is_left_as_code():
+    text = "````markdown\n```text\n" + BOX_ART + "```\n````\n"
+    assert preprocess_box_art(text) == text
+
+
+def test_nested_wide_text_block_is_left_as_code():
+    text = "````markdown\n```text\n" + BOX_ART + "```\n````\n"
+    assert preprocess_wide_text(text) == text

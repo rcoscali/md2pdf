@@ -24,11 +24,11 @@ uncorrectable.
 
 Tag a block to force its language, or tag it `text` to keep it plain:
 
-`````markdown
-````text
+````markdown
+```text
 This is left alone, even though it looks like a shell session.
+```
 ````
-`````
 
 `--highlight-style` selects one of pandoc's styles. The dark ones —
 `espresso`, `zenburn`, `breezedark` — also darken the background of the

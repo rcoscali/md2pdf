@@ -72,7 +72,7 @@ left a diagram as code is still visible in a build log.
 
 Create `demo.md`:
 
-`````markdown
+````markdown
 ---
 title: "A first document"
 author: "Your name"
@@ -89,10 +89,10 @@ Some prose, a list and a table.
 
 # A diagram
 
-````dot
+```dot
 digraph G { A -> B; }
+```
 ````
-`````
 
 Then:
 

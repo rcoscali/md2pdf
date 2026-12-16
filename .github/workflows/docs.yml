@@ -49,12 +49,14 @@ jobs:
           # PDF, so the length is what is checked here.
           test "$pages" -ge 30
       # A fenced block holding another fenced block used to be rendered by
-      # mistake, pasting a whole base64 image into the document as text
+      # mistake, pasting a whole data URI into the document as text
       # (https://github.com/rcoscali/md2pdf/issues/12). The pages nest fences
-      # on several pages, so a regression shows up here.
+      # on several pages, so a regression shows up here. What leaks is the
+      # `data:image/...;base64,` prefix, so that is what is searched for: the
+      # bare word appears legitimately in this manual's own prose.
       - name: No block was rendered instead of kept as code
         run: |
-          if pdftotext docs/manual/md2pdf-manual.pdf - | grep -q 'base64'; then
+          if pdftotext docs/manual/md2pdf-manual.pdf - | grep -q 'data:image/'; then
             echo "a data URI ended up in the text: a nested block was rendered"
             exit 1
           fi
