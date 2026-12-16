@@ -27,6 +27,18 @@ uses [Semantic Versioning](https://semver.org/).
 All four options are off by default: an existing document converts exactly as it
 did before.
 
+### Fixed
+
+- The PDF title came from the first `# ` heading even when the document declared
+  a `title:` in its YAML frontmatter. A document titled `md2pdf — document
+  d'exemple` but whose first section was "Introduction" got `/Title:
+  Introduction` in the properties and "Introduction" in the printed title
+  block, which contradicted `--no-title`: that option drops the block on the
+  promise that "the PDF properties keep the title", and the title it kept was
+  the wrong one. The frontmatter now wins, since it is the declaration pandoc
+  itself reads; a document without one still falls back to its first `# `
+  heading, then to the file name. Pagination is unaffected.
+
 ## [1.9.1] - 2026-12-12
 
 ### Changed

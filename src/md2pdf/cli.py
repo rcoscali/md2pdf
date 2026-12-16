@@ -3941,8 +3941,51 @@ def warn_oversized_images(text: str, md_dir: str, page_width_px: int = 643) -> N
             )
 
 
+def frontmatter_title(md_text: str) -> str | None:
+    """Return the `title:` of a leading YAML frontmatter, or None.
+
+    Read without a YAML parser on purpose: md2pdf has no YAML dependency, and
+    the only key it needs is a scalar at the top level. A value is taken to the
+    end of the line, with matching surrounding quotes removed; pandoc handles
+    the rest of the block.
+
+    Only a frontmatter that starts on line 1 counts, which is the same rule
+    `preprocess_horizontal_rules` applies: a `---` further down is a rule, and
+    a setext underline, never metadata.
+    """
+    lines = md_text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        stripped = line.strip()
+        if stripped in ("---", "..."):
+            break
+        m = re.match(r"^title\s*:\s*(.*)$", stripped)
+        if not m:
+            continue
+        value = m.group(1).strip()
+        # A YAML comment is not part of the value; a `#` inside quotes is.
+        if value[:1] in ("'", '"'):
+            quote = value[0]
+            end = value.find(quote, 1)
+            if end > 0:
+                return value[1:end].strip() or None
+        value = re.sub(r"\s+#.*$", "", value).strip()
+        return value or None
+    return None
+
+
 def extract_title(md_text: str, fallback: str) -> str:
-    """Return the text of the first level-1 heading, or *fallback* if none is found."""
+    """Return the document title: the YAML frontmatter's, else the first `# ` heading.
+
+    The frontmatter wins over a heading because it is the declaration pandoc
+    itself would read, and because `--no-title` promises the PDF properties
+    keep the title: deriving it from a heading would overwrite a correct title
+    with the name of the first section.
+    """
+    declared = frontmatter_title(md_text)
+    if declared:
+        return re.sub(r"[`*_]", "", declared).strip()
     m = re.search(r"^#\s+(.+?)\s*$", md_text, re.MULTILINE)
     if m:
         # Strip inline markdown emphasis/code markers for a clean --metadata title

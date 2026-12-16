@@ -1,0 +1,199 @@
+/* House style for example/example-customlayout.md.
+ *
+ * The point of this file is the cover: md2pdf prints a title block by default,
+ * and a report sometimes needs a full-bleed page instead. The recipe is a named
+ * `@page cover` with no margin, a `.cover` block bound to it by `page: cover`,
+ * and the cover written as raw HTML in the document so pandoc does not turn it
+ * into a paragraph.
+ *
+ * The table of contents is deliberately left off (`--toc-depth 0`): this
+ * example is about the cover and the page setup, and a document that shows its
+ * own list of sections spends a page saying nothing about either.
+ *
+ * Everything above the fold belongs to md2pdf (running head, folio). This sheet
+ * only overrides what the report has to decide: the cover, the page margins,
+ * and the look of the headings.
+ */
+
+/* --- the report's page setup ---------------------------------------------
+ * Wider bottom margin than md2pdf's 2 cm: the folio sits in the margin box and
+ * a footnote has room above it.
+ */
+@page {
+  size: A4;
+  margin: 22mm 20mm 24mm;
+  @top-left {
+    content: "md2pdf — custom layout";
+    font-family: "Liberation Sans", Arial, sans-serif;
+    font-size: 8pt;
+    color: #7a7a7a;
+  }
+  @top-right {
+    content: string(section);
+    font-family: "Liberation Sans", Arial, sans-serif;
+    font-size: 8pt;
+    color: #7a7a7a;
+  }
+  @bottom-right {
+    content: "page " counter(page) " / " counter(pages);
+    font-family: "Liberation Sans", Arial, sans-serif;
+    font-size: 8.5pt;
+    color: #7a7a7a;
+  }
+}
+
+/* The running head of the right margin box repeats the current section. */
+h1 { string-set: section content(); }
+
+/* --- the cover -----------------------------------------------------------
+ * A named page with no margin at all, so the artwork reaches the paper edge.
+ * Both margin boxes of the built-in sheet are silenced: a cover carries no
+ * running head and no folio. `break-after: page` is what sends the body to the
+ * next page; without it the first heading would follow on the cover.
+ */
+@page cover {
+  margin: 0;
+  @top-left   { content: none; }
+  @top-right  { content: none; }
+  @bottom-right { content: none; }
+}
+
+.cover {
+  page: cover;
+  width: 210mm;
+  height: 297mm;
+  break-after: page;
+  position: relative;
+  overflow: hidden;
+  background: #0e2338;
+}
+
+/* The artwork fills the page behind the text. `object-fit` is not in
+ * WeasyPrint, so the image is stretched by its own box instead: the SVG carries
+ * a viewBox and is authored at the 210x297 ratio. */
+.cover img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 210mm;
+  height: 297mm;
+  object-fit: cover;
+}
+
+.cover .plate {
+  position: absolute;
+  top: 40mm;
+  left: 20mm;
+  right: 20mm;
+  color: #ffffff;
+}
+
+.cover .kicker {
+  margin: 0 0 7mm;
+  font-family: "Liberation Sans", Arial, sans-serif;
+  font-size: 9.5pt;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #e8b04b;
+}
+
+/* The colour is stated here and not only on `.plate`: md2pdf's own sheet sets
+ * `h1 { color }` through the template, and a heading that keeps it disappears
+ * into a dark cover. Never rely on inheritance for text on a dark background. */
+.cover h1 {
+  margin: 0;
+  font-family: "Liberation Sans", Arial, sans-serif;
+  font-size: 40pt;
+  line-height: 1.08;
+  font-weight: bold;
+  color: #ffffff;
+  border: none;
+  padding: 0;
+  string-set: none;
+}
+
+.cover .subtitle {
+  margin: 8mm 0 0;
+  font-family: "Liberation Sans", Arial, sans-serif;
+  font-size: 13pt;
+  line-height: 1.4;
+  color: #cddaea;
+  max-width: 118mm;
+}
+
+/* Three columns of credits, laid out without flexbox: WeasyPrint does not
+ * implement `display: flex`, so a flex row would collapse the three spans into
+ * one another. A fixed-width floated column is dull and always works. */
+.cover .meta {
+  position: absolute;
+  left: 20mm;
+  right: 20mm;
+  bottom: 26mm;
+  font-family: "Liberation Sans", Arial, sans-serif;
+  font-size: 8.5pt;
+  line-height: 1.5;
+  color: #9fb1c6;
+  border-top: 0.6pt solid #e8b04b;
+  padding-top: 4mm;
+}
+
+.cover .meta span {
+  display: block;
+  float: left;
+  width: 33%;
+  padding-right: 6mm;
+  box-sizing: border-box;
+}
+
+.cover .meta span:last-child { float: none; width: auto; }
+.cover .meta b { color: #ffffff; font-weight: bold; }
+
+/* The float is cleared by the page break that follows, but an explicit clear
+ * keeps the box from growing if a fourth credit is ever added. */
+.cover .meta::after { content: ""; display: block; clear: both; }
+
+/* --- headings ------------------------------------------------------------
+ * md2pdf draws a rule under h1 and colours the TOC links; a report usually
+ * wants neither. The reset also keeps the heading from inheriting the built-in
+ * border, which would double with the one below.
+ */
+h1, h2, h3 {
+  font-family: "Liberation Sans", Arial, sans-serif;
+  border: none;
+  padding: 0;
+  color: #0e2338;
+}
+h1 { font-size: 20pt; margin: 0 0 6mm; page-break-before: always; }
+h1:first-of-type { page-break-before: auto; }
+h2 { font-size: 14pt; margin: 8mm 0 3mm; }
+h3 { font-size: 11.5pt; margin: 6mm 0 2mm; }
+
+body {
+  font-family: "Liberation Serif", Georgia, serif;
+  font-size: 10.5pt;
+  line-height: 1.45;
+  color: #1a1a1a;
+}
+
+p { margin: 0 0 3mm; text-align: justify; }
+
+/* md2pdf decorates inline code with a grey box; a serif body sets it apart by
+ * its face alone. */
+code {
+  font-family: "DejaVu Sans Mono", monospace;
+  font-size: 88%;
+  background: none;
+  padding: 0;
+  border-radius: 0;
+  color: #7a3e00;
+}
+
+/* --- a callout used by the document ------------------------------------- */
+.note {
+  margin: 6mm 0;
+  padding: 4mm 5mm;
+  border-left: 3pt solid #e8b04b;
+  background: #f7f4ee;
+  font-size: 9.5pt;
+}
+.note p:last-child { margin-bottom: 0; }
