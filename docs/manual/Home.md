@@ -35,25 +35,22 @@ maintainer's procedure.
 
 ## The shape of the tool
 
-```dot rankdir=TB nodesep=0.15 ranksep=0.22
-digraph pipeline {
-  node [shape=box, style="rounded,filled", fillcolor="#eef3f8",
-        color="#10263f", fontname="DejaVu Sans", fontsize=9];
-  edge [color="#10263f", fontname="DejaVu Sans", fontsize=8];
-
-  source    [label="Markdown", fillcolor="#10263f", fontcolor="#ffffff"];
-  md2pdf    [label="md2pdf"];
-  pandoc    [label="pandoc"];
-  html      [label="HTML"];
-  weasy     [label="WeasyPrint 67.0"];
-  pdf       [label="PDF", fillcolor="#10263f", fontcolor="#ffffff"];
-  renderers [label="graphviz · mermaid-cli · PlantUML · MathJax",
-             style="rounded,dashed"];
-
-  source -> md2pdf -> pandoc -> html -> weasy -> pdf;
-  md2pdf -> renderers [style=dashed, label=" for the blocks\n that need an image"];
-  renderers -> html [style=dashed, label=" images"];
-}
+```mermaid
+%%{init: {"theme":"base","themeVariables":{"edgeLabelBackground":"#ffffff","fontSize":"18px","lineColor":"#10263f"},"flowchart":{"nodeSpacing":22,"rankSpacing":34,"curve":"basis"}}}%%
+graph TB
+  source["Markdown"] --> md2pdf["md2pdf"]
+  md2pdf --> pandoc["pandoc"]
+  pandoc --> html["HTML"]
+  html --> weasy["WeasyPrint 67.0"]
+  weasy --> pdf["PDF"]
+  md2pdf -.->|"blocks needing<br/>an image"| renderers["graphviz · mermaid-cli<br/>PlantUML · MathJax"]
+  renderers -.->|"images"| html
+  classDef plain fill:#eef3f8,stroke:#10263f,stroke-width:1px,color:#10263f
+  classDef dark fill:#10263f,stroke:#10263f,color:#ffffff
+  classDef dashed fill:#eef3f8,stroke:#10263f,stroke-width:1px,stroke-dasharray:4 3,color:#10263f
+  class source,pdf dark
+  class renderers dashed
+  class md2pdf,pandoc,html,weasy plain
 ```
 
 pandoc owns the Markdown, the syntax highlighting, the table of contents and

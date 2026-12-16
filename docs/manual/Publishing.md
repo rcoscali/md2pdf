@@ -35,6 +35,17 @@ A page added to `docs/manual/` is not part of the PDF until it is named in
 `ORDER`, at the top of `docs/manual/build-manual.py`, which is also where the
 reading order lives.
 
+### Diagrams have to render twice
+
+A block the PDF renders is not necessarily a block the wiki renders. GitHub
+renders `mermaid` and nothing else: a `dot`, `plantuml` or `text tree=`
+block stays code on the wiki, however well it renders in the PDF. A diagram
+on these pages is therefore written as `mermaid`, the one language both
+renderers understand. `Home.md` is the only page with one, and it is the
+reference for the styling: the `%%{init}%%` directive withholds the grey
+label background mermaid draws by default, which looks like a rendering
+artifact in print.
+
 ## Building the PDF locally
 
 ```sh

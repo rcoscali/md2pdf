@@ -125,6 +125,14 @@ code { background: #eef2f6; }
  * side. WeasyPrint honours orphans/widows on the block. */
 pre, div.sourceCode { orphans: 4; widows: 4; }
 
+/* --- diagrams ------------------------------------------------------------ */
+
+/* md2pdf's own sheet allows a diagram 257mm of height, which is nearly the
+ * whole page once the margins and the running head are taken: the mermaid
+ * diagram of the introduction would then sit alone on a page. At 170mm it
+ * keeps a paragraph of the surrounding text, and the caption below it. */
+.dot-diagram img { max-height: 170mm; }
+
 /* --- the page furniture ------------------------------------------------- */
 
 /* Set to a dash and to "page N / M" by md2pdf's own sheet; only the colours
