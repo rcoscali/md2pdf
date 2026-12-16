@@ -38,6 +38,12 @@ did before.
   the wrong one. The frontmatter now wins, since it is the declaration pandoc
   itself reads; a document without one still falls back to its first `# `
   heading, then to the file name. Pagination is unaffected.
+- `--css` was not offered file completion: the shell offered an empty slot where
+  it should have listed the stylesheet the reader is reaching for. It is now
+  listed with the other path-valued options, so `--gen-completion` completes a
+  path for it in every style. The completion tests now check that a path-valued
+  option carries a completer, not merely that its name appears in the script —
+  the check that would have caught it.
 
 ## [1.9.1] - 2026-12-12
 
