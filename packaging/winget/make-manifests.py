@@ -185,9 +185,10 @@ def schema_header(kind: str) -> str:
 
     The `yaml-language-server` one is not decoration: `winget validate` runs
     a full validation, which reports a manifest without it as a schema-header
-    warning, and it fails on warnings. `kind` is the kind of the URL, not the
-    ManifestType it sits beside - the default locale file says `defaultLocale`
-    but points at `…-manifest.defaultlocale.…`.
+    warning, and it fails on warnings. `kind` is the kind the schema URL names,
+    which is the ManifestType spelled exactly: `defaultLocale`, not
+    `defaultlocale`, or `winget validate` stops on "Unsupported
+    ManifestType: defaultlocale".
     """
     url = f"https://aka.ms/winget-manifest.{kind}.{MANIFEST_VERSION}.schema.json"
     return (
@@ -221,7 +222,7 @@ def locale_manifest(identifier: str, version: str, properties: dict[str, str]) -
         "beyond the standard library."
     )
     return (
-        f"{schema_header('defaultlocale')}"
+        f"{schema_header('defaultLocale')}"
         f"PackageIdentifier: {identifier}\n"
         f"PackageVersion: {version}\n"
         f"PackageLocale: {LOCALE}\n"
