@@ -629,7 +629,7 @@ others, and the exit status is 1 if any failed.
 | `--toc-page` | off | Give the table of contents pages of its own (see [Report documents](#report-documents)) |
 | `--number-sections` | off | Number the headings, `1`, `1.1`, … (see [Report documents](#report-documents)) |
 | `--css FILE` | | Stylesheet applied after the built-in one; repeatable (see [Report documents](#report-documents)) |
-| `--no-title` | off | Do not print the title block at the top of the document; the PDF properties keep the title |
+| `--no-title` | off | Do not print the title block at the top of the document; the PDF properties keep the title declared in the YAML frontmatter (falling back to the first `# ` heading, then the file name) |
 | `-v`, `--verbose` | off | List on stderr what was tried for each block, and each step |
 | `--version` | | Print the version and exit |
 
@@ -1246,8 +1246,17 @@ running head and folio. A full-bleed cover is a named page:
 .cover { page: cover; width: 210mm; height: 297mm; break-after: page; }
 ```
 
-with the cover written as HTML in the document, unindented — pandoc escapes an
-indented `<div>` and prints it as text.
+with the cover written as HTML in the document, starting every line in column
+one — pandoc escapes any line indented by four spaces or more and prints it as
+text. [`example/example-customlayout.md`](example/example-customlayout.md) is a
+worked example of the whole recipe, with its stylesheet
+([`example/example-customlayout.css`](example/example-customlayout.css)) and its
+raw HTML cover commented element by element:
+
+```sh
+md2pdf example/example-customlayout.md example/example-customlayout.pdf \
+  --no-title --toc-depth 0 --css example/example-customlayout.css
+```
 
 All four options are off by default: an existing document converts exactly as
 it did before.
@@ -1304,6 +1313,10 @@ one. `pygments-svg-font.pdf` repeats the SVG form with
 `--ascii-art-font .../Hack-Regular.ttf`, whose glyphs are vector outlines: its
 ASCII art is no longer selectable text, it depends on no installed font, and it
 draws the strokes of a different typeface.
+
+[`example/example-customlayout.pdf`](example/example-customlayout.pdf) is
+a second, shorter document: the report layout built with `--no-title --css`
+rather than the default one. See [A house style](#a-house-style).
 
 Regenerate them all with:
 

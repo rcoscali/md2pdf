@@ -50,6 +50,27 @@ def test_extract_title_fallback():
     assert extract_title("## only h2\n", "fallback") == "fallback"
 
 
+def test_extract_title_prefers_the_frontmatter():
+    # --no-title promises the PDF properties keep the title: taking the first
+    # heading instead would name the document after its first section.
+    doc = '---\ntitle: "The real title"\n---\n\n# First section\n'
+    assert extract_title(doc, "fb") == "The real title"
+
+
+def test_extract_title_frontmatter_unquoted_and_with_a_comment():
+    assert extract_title("---\ntitle: A title  # not part of it\n---\n", "fb") == "A title"
+    assert extract_title("---\ntitle: 'Quoted # kept'\n---\n", "fb") == "Quoted # kept"
+
+
+def test_extract_title_ignores_a_rule_that_is_not_a_frontmatter():
+    # A `---` that is not on line 1 is a horizontal rule, never metadata.
+    assert extract_title("intro\n\n---\ntitle: not metadata\n---\n\n# Section\n", "fb") == "Section"
+
+
+def test_extract_title_frontmatter_without_a_title_falls_back_to_the_heading():
+    assert extract_title("---\nauthor: someone\n---\n\n# Section\n", "fb") == "Section"
+
+
 def test_blocks_without_dot():
     # The dot block stays the code it was; the tree is set as fitted text,
     # so that its long lines are not folded the way a code block folds them.
