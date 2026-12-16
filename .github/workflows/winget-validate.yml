@@ -90,6 +90,16 @@ jobs:
           $cmd = Get-Command winget -CommandType Application -ErrorAction SilentlyContinue
           if (-not $cmd) { throw "winget is not on this image" }
           winget --version
+      # `winget install --manifest` is a local-manifest feature that ships
+      # disabled: without this, winget prints "This feature needs to be
+      # enabled by administrators" and exits. The runner's user is an
+      # administrator, so it enables the setting itself.
+      - name: Enable local manifest files
+        run: |
+          winget settings --enable LocalManifestFiles
+          if ($LASTEXITCODE -ne 0) {
+              throw "winget settings --enable LocalManifestFiles exited with code $LASTEXITCODE"
+          }
       - name: winget validate
         run: |
           winget validate --manifest manifests
