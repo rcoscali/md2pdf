@@ -9,11 +9,12 @@ DOT, Mermaid, PlantUML and ASCII-tree diagrams, highlighted code and math formul
 whole tool is a single Python file with no runtime dependency beyond the
 standard library.
 
-## Features
+- [Screenshots](https://packages.cohenscali.net/images/screenshots.html) of what md2pdf renders,
+  including the auto-layout of ASCII art and the syntax highlighting.
+- [Manual](https://github.com/rcoscali/md2pdf/wiki) — as a wiki, and as a
+  [PDF](https://packages.cohenscali.net/md2pdf-manual.pdf).
 
-[Screenshots](https://packages.cohenscali.net/images/screenshots.html) of the
-rendered output, including the auto-layout of ASCII art and the syntax
-highlighting.
+## Features
 
 - Markdown to PDF through pandoc, with a linked table of contents
   (`--toc-depth`, `--no-toc`), a title block (`--no-title`), working internal links, a "page N / total"
@@ -1365,4 +1366,7 @@ The release procedure is described in [RELEASE.md](RELEASE.md).
 
 ## License
 
-[MIT](LICENSE) © Rémi Cohen-Scali
+The software is [MIT](LICENSE) © Rémi Cohen-Scali.
+
+The documentation — this README and everything under `docs/` — is
+[CC BY-SA 4.0](LICENSE-docs), the same author and year.

@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The manual is published as a PDF on the package site, next to the
+  packages: <https://packages.cohenscali.net/md2pdf-manual.pdf>. `repo.yml`
+  builds it from `docs/manual/` and hands it to
+  `packaging/repo/build-repo.sh`, whose third argument is optional so that a
+  site built without a manual links none rather than a missing file. The
+  README links it beside the wiki, which carries the same pages.
+
 ## [1.10.1] - 2026-12-16
 
 ### Fixed

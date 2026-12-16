@@ -18,8 +18,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
       - name: System dependencies
-        run: sudo apt-get update && sudo apt-get install -y apt-utils createrepo-c rpm
+        # pandoc, graphviz and pango for the manual; createrepo-c, rpm and
+        # apt-utils for the repositories.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils createrepo-c rpm \
+            pandoc graphviz libpango-1.0-0 libpangoft2-1.0-0
+      # Mermaid blocks are rendered with a Chromium that needs the sandbox.
+      - name: Allow Chrome's sandbox (Mermaid rendering)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/md2pdf
+          key: manual-${{ hashFiles('src/md2pdf/cli.py') }}-${{ runner.os }}
+      # The manual is built first: the repositories are built into `site`, and
+      # the manual is then handed to build-repo.sh so that it is published on
+      # the same host as the packages.
+      - name: Build the manual PDF
+        run: |
+          uv sync
+          .venv/bin/python docs/manual/build-manual.py
       - name: Import the signing key
         env:
           SIGNING_KEY: ${{ secrets.MD2PDF_REPO_SIGNING_KEY }}
@@ -40,7 +62,7 @@ jobs:
       - name: Build the repositories
         env:
           MD2PDF_REPO_URL: ${{ vars.MD2PDF_REPO_URL || 'https://rcoscali.github.io/md2pdf' }}
-        run: packaging/repo/build-repo.sh pkgs site
+        run: packaging/repo/build-repo.sh pkgs site docs/manual/md2pdf-manual.pdf
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

@@ -17,8 +17,10 @@ not sign the MSI, and `SHA256SUMS`
 the apt and dnf repositories from all releases, signs them with the
 repository key (secret `MD2PDF_REPO_SIGNING_KEY`) and deploys them to GitHub
 Pages. The same run publishes the screenshots in `images/` at
-`/images/screenshots.html`. Rebuild them by hand with
-`gh workflow run repo.yml`.
+`/images/screenshots.html`, and the manual as `/md2pdf-manual.pdf`: it builds
+it from `docs/manual/` with `build-manual.py`, then `build-repo.sh` copies the
+file into the site and adds its link to `/index.html`. Rebuild the site by hand
+with `gh workflow run repo.yml`.
 One-time setup: create the secret, then enable Pages with GitHub Actions as
 its source (`gh api -X POST repos/OWNER/md2pdf/pages -f build_type=workflow`).
 

@@ -22,7 +22,8 @@ an old version does not disappear when a new one is published.
 
 The apt repository also serves the
 [screenshots](https://packages.cohenscali.net/images/screenshots.html) of the
-rendered output and the `md2pdf.asc` key.
+rendered output, the `md2pdf.asc` key, and this manual as
+[md2pdf-manual.pdf](https://packages.cohenscali.net/md2pdf-manual.pdf).
 
 ## The apt index is flat
 

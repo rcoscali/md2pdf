@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the signed apt and yum repositories published on GitHub Pages.
-#   build-repo.sh PKG_DIR OUT_DIR
+#   build-repo.sh PKG_DIR OUT_DIR [MANUAL_PDF]
 # Environment:
 #   MD2PDF_REPO_KEY  signing key (fingerprint); its secret part must be in the
 #                    keyring ($GNUPGHOME or ~/.gnupg), without passphrase
@@ -9,7 +9,11 @@ set -euo pipefail
 
 die() { echo "build-repo.sh: $*" >&2; exit 1; }
 
-[ $# -eq 2 ] || { echo "usage: build-repo.sh PKG_DIR OUT_DIR" >&2; exit 2; }
+[ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: build-repo.sh PKG_DIR OUT_DIR [MANUAL_PDF]" >&2; exit 2; }
+# The manual is optional: a repository built without it lists no manual, which
+# is better than a link to a file that is not there.
+manual="${3:-}"
+[ -z "$manual" ] || [ -f "$manual" ] || die "$manual is not a file"
 here="$(cd "$(dirname "$0")" && pwd)"
 [ -d "$1" ] || die "$1 is not a directory"
 pkg_dir="$(cd "$1" && pwd)"
@@ -38,9 +42,20 @@ out="$(cd "$out" && pwd)"
 sign=(gpg --batch --yes --pinentry-mode loopback --local-user "$fpr")
 
 gpg --batch --armor --export "$fpr" > "$out/md2pdf.asc"
-render() { sed -e "s|@BASE_URL@|$base|g" -e "s|@KEY_FPR@|$fpr|g" "$1" > "$2"; }
+if [ -n "$manual" ]; then
+  manual_link=" The manual, as a PDF: <a href=\"$base/md2pdf-manual.pdf\">md2pdf-manual.pdf</a>."
+else
+  manual_link=""
+fi
+render() {
+  sed -e "s|@BASE_URL@|$base|g" -e "s|@KEY_FPR@|$fpr|g" \
+      -e "s|@MANUAL@|$manual_link|" "$1" > "$2"
+}
 render "$here/index.html.in" "$out/index.html"
 render "$here/md2pdf.repo.in" "$out/rpm/md2pdf.repo"
+if [ -n "$manual" ]; then
+  install -m 0644 "$manual" "$out/md2pdf-manual.pdf"
+fi
 
 # apt: flat repository; Release is generated outside apt/ so it does not list itself
 cp "${debs[@]}" "$out/apt/"
