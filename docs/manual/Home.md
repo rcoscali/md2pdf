@@ -62,3 +62,15 @@ That division is why the pinned WeasyPrint matters. Two versions lay the same
 table out differently, and a deliverable cannot change shape because a
 workstation upgraded a library. [[Cache-and-engine]] explains what md2pdf
 pins and where it keeps it.
+
+## Licence
+
+The manual's text and diagrams are © Rémi Cohen-Scali, licensed
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/): reuse them,
+including commercially, as long as you credit the source and license what you
+build from them under the same terms. The full text is in
+[LICENSE-docs](https://github.com/rcoscali/md2pdf/blob/main/LICENSE-docs).
+
+The software is separate: `md2pdf` itself is [MIT
+licensed](https://github.com/rcoscali/md2pdf/blob/main/LICENSE), as are the
+packages built from it.

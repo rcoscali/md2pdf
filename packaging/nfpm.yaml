@@ -7,7 +7,7 @@ version: ${MD2PDF_VERSION}
 release: 1
 section: text
 maintainer: Rémi Cohen-Scali <remi@cohenscali.net>
-license: MIT
+license: MIT and CC-BY-SA-4.0
 homepage: https://github.com/rcoscali/md2pdf
 description: |-
   Markdown to PDF through pandoc and a pinned WeasyPrint.
@@ -39,6 +39,10 @@ contents:
       mode: 0644
   - src: LICENSE
     dst: /usr/share/doc/md2pdf/LICENSE
+    file_info:
+      mode: 0644
+  - src: LICENSE-docs
+    dst: /usr/share/doc/md2pdf/LICENSE-docs
     file_info:
       mode: 0644
 

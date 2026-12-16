@@ -67,6 +67,23 @@
   margin: 0;
 }
 
+/* The licence of the text, which the frontmatter passes as `abstract` since
+ * the title block has no field of its own for it. It reads as one more cover
+ * line, not as an abstract section: no box, no "Abstract" label. */
+#title-block-header .abstract-title { display: none; }
+#title-block-header div.abstract {
+  margin: 20mm 0 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
+#title-block-header div.abstract p {
+  color: #4d7396;
+  font-size: 8.5pt;
+  line-height: 1.4;
+  margin: 0;
+}
+
 /* --- the table of contents ---------------------------------------------- */
 
 /* md2pdf gives the contents a bordered box at the top of the document, which

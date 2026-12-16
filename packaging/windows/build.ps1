@@ -515,7 +515,7 @@ Copy-File $CliPath (Join-Path $Bundle 'md2pdf.py')
 if ((Get-Sha256 $CliPath) -ne (Get-Sha256 (Join-Path $Bundle 'md2pdf.py'))) {
     throw 'md2pdf.py differs from src/md2pdf/cli.py'
 }
-foreach ($doc in 'README.md', 'CHANGELOG.md', 'LICENSE') {
+foreach ($doc in 'README.md', 'CHANGELOG.md', 'LICENSE', 'LICENSE-docs') {
     Copy-File (Join-Path $RepoRoot $doc) (Join-Path $Bundle $doc)
 }
 

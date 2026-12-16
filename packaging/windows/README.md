@@ -26,7 +26,7 @@ md2pdf\
   md2pdf.cmd         launcher
   explorer\          convert.cmd, the command of the Explorer menu
   md2pdf.py          a copy of the checked-out src\md2pdf\cli.py, which build.ps1 verifies by hash
-  README.md  CHANGELOG.md  LICENSE
+  README.md  CHANGELOG.md  LICENSE  LICENSE-docs
   VERSIONS.txt       name, version and download address of md2pdf and of each component
   python\            python.org embeddable distribution; fontTools and Pillow unpacked in Lib\site-packages
   weasyprint\        weasyprint.exe and _internal\, its DLLs and its Python packages
@@ -41,7 +41,8 @@ file, so `build.ps1` inserts the line `Lib\site-packages` after the `.` line of
 that file; this is how `fontTools` and `PIL` are found.
 
 The text files of the package (`md2pdf.py`, `README.md`, `CHANGELOG.md`,
-`LICENSE`, the licence texts) are copied from the checkout as they are. For
+`LICENSE`, `LICENSE-docs`, the licence texts) are copied from the checkout as
+they are. For
 them to equal the repository's files, build from a checkout made with
 `core.autocrlf=false`: Git for Windows defaults to `true`, which checks them
 out with CRLF line endings. Both CI jobs that build the package run

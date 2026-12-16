@@ -142,6 +142,13 @@ def frontmatter() -> str:
         f'author: "md2pdf {project_version()}"\n'
         f'date: "{today.day} {today.strftime("%B %Y")}"\n'
         "lang: en\n"
+        # The cover carries the licence of the text: the code is MIT, the prose
+        # is not. It is the `abstract` because the title block template has no
+        # field of its own for it; manual.css styles it as a cover line.
+        "abstract: "
+        '"Text and diagrams © Rémi Cohen-Scali, '
+        '[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). '
+        'The software is MIT."\n'
         "---\n\n"
     )
 
