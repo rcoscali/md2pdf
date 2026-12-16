@@ -75,7 +75,7 @@ jobs:
               -Pattern "\*?$([regex]::Escape($name))$").Line.Split()[0]
           $actual = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
           if ($actual -ne $expected) {
-              throw "$name: SHA-256 $actual, SHA256SUMS says $expected"
+              throw "${name}: SHA-256 $actual, SHA256SUMS says $expected"
           }
           "MSI=$msi" >> $env:GITHUB_ENV
       - name: Generate the manifests
