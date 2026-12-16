@@ -115,9 +115,13 @@ def _win32_properties(msi: Path) -> dict[str, str]:
         result = msi_dll.MsiRecordGetStringW(record, field, None, ctypes.byref(size))
         if result not in (0, more_data):
             return ""
-        buffer = ctypes.create_unicode_buffer(size.value + 1)
+        # On input pcchValueBuf is the buffer's capacity in characters, the
+        # terminator included: passing the length alone asks for one character
+        # too few and every value comes back ERROR_MORE_DATA.
+        capacity = wintypes.DWORD(size.value + 1)
+        buffer = ctypes.create_unicode_buffer(capacity.value)
         if msi_dll.MsiRecordGetStringW(record, field, buffer,
-                                       ctypes.byref(size)) != 0:
+                                       ctypes.byref(capacity)) != 0:
             return ""
         return buffer.value
 
@@ -314,7 +318,10 @@ def main() -> None:
     for required in ("ProductCode", "UpgradeCode", "ProductVersion",
                      "ProductName", "Manufacturer"):
         if required not in properties:
-            die(f"{msi} has no {required} property")
+            # Name what was read: an empty Property table and a table whose
+            # names differ are both "missing ProductCode" otherwise.
+            die(f"{msi} has no {required} property "
+                f"(read: {', '.join(sorted(properties)) or 'nothing'})")
     version = properties["ProductVersion"]
     if msi.name != f"md2pdf-{version}-windows-x64.msi":
         die(f"{msi.name} does not name the version of its Property table ({version})")
