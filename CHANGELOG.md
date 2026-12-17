@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Diagrams, trees and ASCII art inside a list item or a block quote are
+  rendered. A fenced block was recognised only when its fence started a line,
+  so a `dot`, Mermaid or PlantUML block, an ASCII tree or a box drawing under
+  a list item or after a `> ` was left as plain code, without a warning. Each
+  such block now goes through the same passes as any other, and the result is
+  put back behind the prefix of its item or quote, however deeply they nest
+  (#13).
+
 ## [1.10.2] - 2026-12-16
 
 ### Added

@@ -128,6 +128,29 @@ destroys the alignment that made it worth drawing. Under 6 pt md2pdf prints a
 note giving the size `page=landscape` would allow, and leaves the choice to
 you.
 
+## In lists and block quotes
+
+A block under a list item or after a `> ` is rendered like any other, at any
+depth. The image takes the place of the block, indented with its item or
+quote:
+
+````markdown
+1. Visualise the pipeline:
+
+   ```dot
+   digraph { rankdir=LR; md -> pandoc -> pdf; }
+   ```
+
+> ```mermaid
+> flowchart LR
+>     A --> B --> C
+> ```
+````
+
+This holds for every kind of block above — `dot`, Mermaid, PlantUML, trees
+and box art — and for the block options. A fence inside a longer fence stays
+as it is written, whatever the container.
+
 ## Seeing what was tried
 
 `--verbose` prints, for every block, which rendering was attempted and why one

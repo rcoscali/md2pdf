@@ -27,7 +27,8 @@ standard library.
   column is cut after its separators.
 - WeasyPrint pinned to 67.0 in a dedicated venv, built on first use
   (`MD2PDF_VENV` to relocate it); `--pdf-engine` selects another engine.
-- ` ```dot ` blocks and ASCII trees rendered as images with graphviz
+- ` ```dot ` blocks and ASCII trees rendered as images with graphviz,
+  also inside list items and block quotes
   (`--dpi`, `--no-dot`, layout options); diagrams taller than the page are
   scaled down instead of clipped.
 - ASCII box art (a drawing made of `+`, `-` and `|`) redrawn in place with
@@ -657,6 +658,25 @@ Each diagram is rendered to PNG and embedded in the document before pandoc
 runs. Diagrams wider or taller than the page are scaled down to fit it.
 Without graphviz, or with `--no-dot`, `dot` blocks stay as code and trees are
 kept as text (see [Trees](#trees)).
+
+### In lists and block quotes
+
+A block under a list item or after a `> ` is rendered like any other, at any
+depth: a diagram, a tree or box art, a table, a highlighted block. The image
+takes the place of the block, indented with its item or quote:
+
+    1. Visualise the pipeline:
+
+       ```dot
+       digraph { rankdir=LR; md -> pandoc -> pdf; }
+       ```
+
+    > ```mermaid
+    > flowchart LR
+    >     A --> B --> C
+    > ```
+
+A fence inside a longer fence stays as it is written, whatever the container.
 
 ### Trees
 

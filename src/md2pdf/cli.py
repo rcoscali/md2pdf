@@ -451,6 +451,102 @@ def _sub_top_level(pattern: re.Pattern, repl, text: str) -> str:
     return pattern.sub(lambda m: repl(m) if m.start() in openers else m.group(0), text)
 
 
+_QUOTE_MARK = r"[ ]{0,3}>[ ]?"
+_NESTED_OPEN_RE = re.compile(
+    rf"^(?P<quote>(?:{_QUOTE_MARK})*)(?P<indent>[ ]*)(?P<fence>`{{3,}}|~{{3,}})(?P<info>.*)$")
+_LIST_ITEM_RE = re.compile(r"[ ]*(?:[-*+]|\d{1,9}[.)])[ \t]")
+
+
+def _in_list_item(lines: list[str], index: int, quote: str, indent: int) -> bool:
+    """Whether the line at *index*, indented by *indent*, belongs to a list item.
+
+    It does when the closest earlier line that is less indented, in the same
+    quote, is a list item: an indented fence under a paragraph is part of an
+    indented code block, not a block of its own.
+    """
+    for j in range(index - 1, -1, -1):
+        line = lines[j]
+        if not line.strip():
+            continue
+        if quote:
+            m = re.match(rf"^(?:{_QUOTE_MARK}){{{quote.count('>')}}}", line)
+            if not m:
+                return False
+            line = line[m.end():]
+            if not line.strip():
+                continue
+        if len(line) - len(line.lstrip(" ")) < indent:
+            return bool(_LIST_ITEM_RE.match(line))
+    return False
+
+
+def preprocess_nested_blocks(text: str, render) -> str:
+    """Render the fenced blocks inside list items and block quotes.
+
+    The passes that turn a block into an image look for a fence at the start
+    of a line. A block in a list item or after a `> ` has its fence indented
+    or prefixed, so it was never seen. Each such block is taken out of its
+    container, given to *render* as a block of its own, and the result is put
+    back behind the container's prefix. *render* maps the text of a block to
+    the text that replaces it; a block it returns unchanged is left as it was.
+    """
+    lines = text.split("\n")
+    kinds = dict(_fence_scan(lines))
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        m = _NESTED_OPEN_RE.match(lines[i]) if kinds[i] == "text" else None
+        prefix = (m.group("quote") + m.group("indent")) if m else ""
+        if not m or not prefix or (
+                not m.group("quote") and not _in_list_item(lines, i, "", len(prefix))):
+            out.append(lines[i])
+            i += 1
+            continue
+        if m.group("quote") and m.group("indent") and not _in_list_item(
+                lines, i, m.group("quote"), len(m.group("indent"))):
+            out.append(lines[i])
+            i += 1
+            continue
+        quote, indent, fence = m.group("quote"), m.group("indent"), m.group("fence")
+        if fence[0] == "`" and "`" in m.group("info"):      # inline code, not a fence
+            out.append(lines[i])
+            i += 1
+            continue
+        depth = quote.count(">")
+        quote_re = re.compile(rf"^(?:{_QUOTE_MARK}){{{depth}}}") if depth else None
+        body: list[str] = []
+        end = None
+        for j in range(i + 1, len(lines)):
+            line = lines[j]
+            if quote_re:
+                qm = quote_re.match(line)
+                if not qm:
+                    break
+                line = line[qm.end():]
+            elif not line.strip():
+                body.append("")
+                continue
+            stripped = line[len(indent):] if line.startswith(indent) else line.lstrip(" ")
+            close = re.match(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*$", stripped)
+            if close and close.group(1)[0] == fence[0] and len(close.group(1)) >= len(fence):
+                end = j
+                break
+            body.append(stripped)
+        if end is None:
+            out.append(lines[i])
+            i += 1
+            continue
+        block = "\n".join([fence + m.group("info")] + body + [fence])
+        rendered = render(block)
+        if rendered == block:
+            out.extend(lines[i:end + 1])
+        else:
+            for row in rendered.rstrip("\n").split("\n"):
+                out.append((prefix + row) if row.strip() else prefix.rstrip())
+        i = end + 1
+    return "\n".join(out)
+
+
 def apply_block_directives(text: str) -> str:
     """Move `<!-- md2pdf: KEY=VALUE ... -->` onto the fenced block that follows.
 
@@ -4279,24 +4375,30 @@ def convert(
 
     # Pre-process DOT and Mermaid blocks and ASCII trees before pandoc sees them (pandoc has
     # no notion of either; they must become images in the markdown source).
-    preprocessed = apply_block_directives(source)
-    preprocessed = preprocess_dot_blocks(preprocessed, use_dot, dpi, dot_options)
-    preprocessed = preprocess_mermaid_blocks(preprocessed, use_mermaid, dpi, mermaid_theme)
-    preprocessed = preprocess_plantuml_blocks(
-        preprocessed, use_plantuml, plantuml_theme, plantuml_jar, plantuml_server)
-    preprocessed = preprocess_tree_blocks(
-        preprocessed, use_dot, dpi, dot_options, mode=tree,
-        font_path=ascii_art_font, pdf_engine=pdf_engine)
-    # Always run: with `none` only the blocks carrying art= are drawn.
-    preprocessed = preprocess_box_art(
-        preprocessed, mode=ascii_art, font_path=ascii_art_font,
-        pdf_engine=pdf_engine)
-    preprocessed = preprocess_wide_text(preprocessed)
-    preprocessed = strip_block_options(preprocessed)
-    # Untagged blocks left after the diagram passes get a guessed language so
-    # pandoc highlights them too.
-    if use_highlight:
-        preprocessed = preprocess_code_languages(preprocessed)
+    def render_blocks(text: str) -> str:
+        text = preprocess_dot_blocks(text, use_dot, dpi, dot_options)
+        text = preprocess_mermaid_blocks(text, use_mermaid, dpi, mermaid_theme)
+        text = preprocess_plantuml_blocks(
+            text, use_plantuml, plantuml_theme, plantuml_jar, plantuml_server)
+        text = preprocess_tree_blocks(
+            text, use_dot, dpi, dot_options, mode=tree,
+            font_path=ascii_art_font, pdf_engine=pdf_engine)
+        # Always run: with `none` only the blocks carrying art= are drawn.
+        text = preprocess_box_art(
+            text, mode=ascii_art, font_path=ascii_art_font,
+            pdf_engine=pdf_engine)
+        text = preprocess_wide_text(text)
+        text = strip_block_options(text)
+        # Untagged blocks left after the diagram passes get a guessed language so
+        # pandoc highlights them too.
+        if use_highlight:
+            text = preprocess_code_languages(text)
+        return text
+
+    # The blocks of list items and block quotes go through the same passes as
+    # the others, one by one, and are put back where they were.
+    preprocessed = preprocess_nested_blocks(apply_block_directives(source), render_blocks)
+    preprocessed = render_blocks(preprocessed)
     # BEFORE pandoc, without touching the document: see
     # `preprocess_horizontal_rules` for the defect (a lone `---` read as a
     # YAML metadata block, which fails the conversion or silently SWALLOWS
