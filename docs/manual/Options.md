@@ -37,6 +37,38 @@ document's directory, because pandoc runs in the latter. A missing file
 prints `Warning: stylesheet not found: …, ignored.` and the conversion
 continues.
 
+## Bookmarks
+
+| Option | Default | Effect |
+|:---------------------|:----------------|:---------------------------------------------------------|
+| `--bookmarks-depth N` | `6` | Deepest heading level bookmarked in the PDF outline; `0` writes none |
+| `--check-bookmarks` | off | Fail if the outline of the PDF is not the headings of the document |
+
+The outline has one entry per heading, whatever `--toc-depth` is, the title
+once, and an entry for the table of contents. [[Bookmarks-and-history]] says
+what the check compares.
+
+## History
+
+Off by default. [[Bookmarks-and-history]] describes what an amendment is and
+where each cell comes from.
+
+| Option | Default | Effect |
+|:---------------------|:----------------|:---------------------------------------------------------|
+| `--history` | off | Append the amendments of the document, read from git |
+| `--history-path PATH` | the input file | A file or directory that makes the document; repeatable |
+| `--history-unit UNIT` | `merge` | `merge`: what reached the main line in one step; `commit`: every commit |
+| `--history-tags PATTERN` | | Group the amendments by the tags matching this git pattern |
+| `--history-trailer KEY` | `Doc-Change` | Commit trailer that words an amendment for a document |
+| `--history-id ID` | path of the first source | The document id that trailers name |
+| `--history-ignore-line REGEX` | | A changed line that does not make an amendment; repeatable |
+| `--history-title TEXT` | `History` | Heading of the section |
+| `--history-extra FILE.json` | | Lines computed by another tool, printed under a version |
+| `--history-json FILE` | | Write the history as JSON (`-`: standard output) and stop |
+
+`--history-path` and `--history-extra` are resolved from the directory you
+run md2pdf in. A shallow clone is refused: its history is truncated.
+
 ## Diagrams and trees
 
 | Option | Default | Effect |

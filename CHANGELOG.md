@@ -6,6 +6,38 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `--history` appends the amendments of the document, read from git: the
+  merge requests, pull requests or main-line commits that changed its
+  source, each with its date, its wording, the sections it touched and its
+  authors. `--history-tags PATTERN` groups them by release, with the
+  unreleased ones first. The wording is the title of the request, or a
+  `Doc-Change: <document id>: <text>` commit trailer (`--history-trailer`,
+  `--history-id`). `--history-ignore-line REGEX` leaves out an amendment that
+  only moves a version stamp, `--history-path` names the sources of a
+  document made of several files, and `--history-unit commit` lists every
+  commit. `--history-json FILE` writes the data and converts nothing, and
+  `--history-extra FILE.json` prints lines computed by another tool under a
+  version. The Markdown file is never modified. A shallow clone is refused,
+  because a truncated history would read as a complete one.
+- `--bookmarks-depth N` sets the deepest heading level bookmarked in the PDF
+  outline (default 6, every heading; 0 writes no outline).
+- `--check-bookmarks` reads the outline of the PDF back and fails, with a
+  diff, when it is not the headings of the document: order, level and text,
+  section numbers included.
+- The table of contents has a bookmark, `Table of contents`, at the top of
+  the outline.
+- `docs/manual/Bookmarks-and-history.md`, a manual page for both.
+
+### Changed
+
+- The outline carries the title once. The title block and the document's
+  first heading both print the title and both were bookmarked; the title
+  block no longer is when a level-1 heading says the title. A PDF converted
+  from the same Markdown therefore has one bookmark fewer and one more for
+  the table of contents.
+
 ### Fixed
 
 - Diagrams, trees and ASCII art inside a list item or a block quote are

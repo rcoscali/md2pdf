@@ -32,6 +32,7 @@ ORDER = [
     "Diagrams",
     "Code-and-math",
     "Report-documents",
+    "Bookmarks-and-history",
     "Tables",
     "Cache-and-engine",
     "Packages",
