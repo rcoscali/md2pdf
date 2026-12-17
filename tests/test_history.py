@@ -241,6 +241,39 @@ def test_the_amendment_that_creates_the_document_says_so(repo):
     assert "new document" in row
 
 
+def test_a_changed_line_that_looks_like_a_diff_header_is_content(tmp_path):
+    """A removed "-- flag" reads "--- flag" in a diff, and an added "++ x"
+    reads "+++ x": neither is the header of a file."""
+    r = Repo(tmp_path / "dashes")
+    r.write("a.md", "# A\n\n## One\n\n-- old flag\n\n## Two\n\ntext\n")
+    r.commit("Start")
+    r.write("a.md", "# A\n\n## One\n\n++ new flag\nmore\n\n## Two\n\ntext\n")
+    r.commit("Swap the flag")
+    newest = _amendments(cli.collect_history(["a.md"], cwd=str(r.root)))[0]
+    assert newest["sections"] == ["One"]
+
+
+def test_a_line_starting_with_two_signs_does_not_shift_the_next_ones(tmp_path):
+    """The lines after it must still be counted where they are."""
+    r = Repo(tmp_path / "shift")
+    r.write("a.md", "# A\n\n## One\n\nold\n\n## Two\n\ntext\n")
+    r.commit("Start")
+    r.write("a.md", "# A\n\n## One\n\n++x\n++y\n## Inserted\nnew\n\n## Two\n\ntext\n")
+    r.commit("Insert")
+    newest = _amendments(cli.collect_history(["a.md"], cwd=str(r.root)))[0]
+    assert newest["sections"] == ["One", "Inserted"]
+
+
+def test_removing_only_lines_that_start_with_dashes_is_an_amendment(tmp_path):
+    r = Repo(tmp_path / "removal")
+    r.write("a.md", "# A\n\n## One\n\n--flag does this\n\n## Two\n\ntext\n")
+    r.commit("Start")
+    r.write("a.md", "# A\n\n## One\n\n## Two\n\ntext\n")
+    r.commit("Drop the flag")
+    titles = [a["title"] for a in _amendments(cli.collect_history(["a.md"], cwd=str(r.root)))]
+    assert titles == ["Drop the flag", "Start"]
+
+
 def test_a_long_list_of_sections_is_shortened_in_the_table_only(tmp_path):
     r = Repo(tmp_path / "long")
     body = "".join(f"## S{i}\n\ntext {i}\n\n" for i in range(1, 10))

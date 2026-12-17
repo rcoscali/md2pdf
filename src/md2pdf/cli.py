@@ -4723,7 +4723,29 @@ def _significant_changes(diff: str, ignore: list[re.Pattern]
     changes: dict[str, list[int] | None] = {}
     created: set[str] = set()
     path, line, from_nothing = None, 0, False
+    # A hunk says how many lines it removes and adds, and that count is what
+    # tells its rows from a header: a removed "-- flag" reads "--- flag" and
+    # an added "++ x" reads "+++ x", as the two lines that name a file do.
+    removed_left = added_left = 0
     for row in diff.split("\n"):
+        sign = row[:1]
+        if (sign == "-" and removed_left) or (sign == "+" and added_left):
+            if sign == "-":
+                removed_left -= 1
+            else:
+                added_left -= 1
+            body = row[1:]
+            if (path is not None and body.strip()
+                    and not any(pattern.search(body) for pattern in ignore)):
+                existing = changes.setdefault(path, [])
+                if existing is not None:
+                    existing.append(line)
+            if sign == "+":
+                line += 1
+            continue
+        if sign == "\\":
+            continue                       # "\ No newline at end of file"
+        removed_left = added_left = 0
         if row.startswith(("+++ ", "--- ")):
             # git ends a name that holds a space with a tab.
             row = row.rstrip("\t")
@@ -4743,17 +4765,11 @@ def _significant_changes(diff: str, ignore: list[re.Pattern]
             if m:
                 changes[m.group(2) if m.group(2) != "/dev/null" else m.group(1)] = None
         elif row.startswith("@@ "):
-            m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", row)
+            m = re.match(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", row)
             if m:
-                line = int(m.group(1)) or 1
-        elif path is not None and row[:1] in ("+", "-") and not row.startswith(("+++", "---")):
-            body = row[1:]
-            if body.strip() and not any(pattern.search(body) for pattern in ignore):
-                existing = changes.setdefault(path, [])
-                if existing is not None:
-                    existing.append(line)
-            if row[0] == "+":
-                line += 1
+                removed_left = int(m.group(1) or 1)
+                line = int(m.group(2)) or 1
+                added_left = int(m.group(3) or 1)
     return changes, created & set(changes)
 
 
