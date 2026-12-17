@@ -21,7 +21,13 @@ jobs:
   manual:
     runs-on: ubuntu-latest
     steps:
+      # The last chapter of the manual is its own history, which md2pdf reads
+      # from git: every commit, and the tags that name the releases. The
+      # default is the last commit alone, and md2pdf refuses to print a
+      # truncated history as if it were whole.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
@@ -60,6 +66,27 @@ jobs:
             echo "a data URI ended up in the text: a nested block was rendered"
             exit 1
           fi
+      # The build already fails when the outline is not the headings
+      # (--check-bookmarks). What it cannot fail on is a history that was
+      # never asked for, or that found no release: the chapter is looked up
+      # in the outline, with at least one version under it.
+      - name: The manual ends with its history
+        run: |
+          .venv/bin/python - <<'EOF'
+          import re
+
+          from md2pdf import cli
+
+          outline = cli.pdf_outline("docs/manual/md2pdf-manual.pdf")
+          last = max(i for i, (level, _) in enumerate(outline) if level == 1)
+          chapter, versions = outline[last][1], [
+              title for level, title in outline[last + 1:] if level == 2]
+          assert chapter.endswith("History of this manual"), chapter
+          # "14.2 1.10.2 — 2026-12-16": a release and the date of its tag.
+          released = re.compile(r" \d+\.\d+\.\d+ — \d{4}-\d{2}-\d{2}$")
+          assert any(released.search(title) for title in versions), versions
+          print(f"{len(outline)} bookmarks; {chapter}: {versions}")
+          EOF
       - uses: actions/upload-artifact@v4
         with:
           name: md2pdf-manual

@@ -78,6 +78,9 @@ conversion. The Markdown file is **not** modified, and must not carry the
 section itself: a committed history would change with every commit, the one
 that commits it included.
 
+The last chapter of this manual, in its PDF, is made this way.
+[[Publishing]] gives the command.
+
 ### What an amendment is
 
 By default an amendment is whatever reached the main line in one step:

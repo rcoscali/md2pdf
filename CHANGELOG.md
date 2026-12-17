@@ -29,6 +29,13 @@ uses [Semantic Versioning](https://semver.org/).
 - The table of contents has a bookmark, `Table of contents`, at the top of
   the outline.
 - `docs/manual/Bookmarks-and-history.md`, a manual page for both.
+- The manual is built with both. Its PDF ends with *History of this manual*,
+  the amendments of `docs/manual/` by release, and its build fails when the
+  bookmark panel is not the headings of the pages. A release, which only
+  moves the version in the install commands, is not listed as an amendment.
+  `build-manual.py --no-history` builds from a shallow clone, which cannot
+  give the chapter. The `docs` and `repo` workflows fetch the whole history
+  for it.
 
 ### Changed
 
@@ -37,6 +44,10 @@ uses [Semantic Versioning](https://semver.org/).
   block no longer is when a level-1 heading says the title. A PDF converted
   from the same Markdown therefore has one bookmark fewer and one more for
   the table of contents.
+- `docs/manual/build-manual.py` renders with the md2pdf of the tree
+  (`.venv/bin/md2pdf`, else the module of `src/`) and no longer falls back to
+  the one found on `PATH`, which may be a release older than the manual it is
+  asked to render.
 
 ### Fixed
 

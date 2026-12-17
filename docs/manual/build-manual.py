@@ -7,11 +7,16 @@ rewritten to ordinary Markdown links pointing at the heading pandoc gives each
 page. The pages are then concatenated in reading order behind a frontmatter
 that becomes the cover, and rendered with the house style of manual.css.
 
+The manual is built with what it documents: its outline is checked against
+its headings, and its last chapter is its own history, read from git.
+
     python3 docs/manual/build-manual.py                 # build the PDF
+    python3 docs/manual/build-manual.py --no-history    # from a shallow clone
     python3 docs/manual/build-manual.py --print-source  # show what pandoc gets
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -39,6 +44,20 @@ ORDER = [
     "Troubleshooting",
     "Publishing",
 ]
+
+# The history of the manual, its last chapter. Everything under docs/manual/
+# makes the manual: the pages, the stylesheet and this script. A commit words
+# its change for the manual with a trailer, `Doc-Change: manual: <text>`.
+HISTORY_TITLE = "History of this manual"
+HISTORY_ID = "manual"
+HISTORY_TAGS = "v*"
+
+# A release moves the version in the install commands and the package names
+# (`md2pdf@v1.2.3`, `md2pdf_1.2.3-1_all.deb`, `md2pdf-1.2.3-1.noarch.rpm`,
+# `Version: 1.2.3-1`). Those lines are stamps: a release that changes nothing
+# else is not an amendment of the manual. A sentence such as "needs md2pdf
+# 1.7.2 or later" is not matched, and a change to it is listed.
+VERSION_STAMP = r"(?:md2pdf[@_-]v?|Version: )\d+\.\d+\.\d+"
 
 WIKI_LINK = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -158,12 +177,49 @@ def document() -> str:
     return frontmatter() + "\n\n".join(read_page(name) for name in ORDER) + "\n"
 
 
-def pdf_command(source: Path, output: Path) -> list[str]:
-    """The renderer, the pinned CLI when the venv has one."""
+def renderer() -> list[str]:
+    """The md2pdf of this tree: a manual is rendered by the version it describes.
+
+    `uv sync` installs it as `.venv/bin/md2pdf`. Without that venv the module
+    is run from `src/`, and never the md2pdf found on PATH: an installed
+    release may be older than the options passed below.
+    """
     local = ROOT / ".venv" / "bin" / "md2pdf"
-    engine = str(local) if local.exists() else "md2pdf"
-    return [
-        engine,
+    if local.exists():
+        return [str(local)]
+    return [sys.executable, "-m", "md2pdf"]
+
+
+def renderer_env() -> dict[str, str]:
+    """The environment in which `python -m md2pdf` finds this tree first."""
+    env = dict(os.environ)
+    inherited = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(ROOT / "src")] + ([inherited] if inherited else []))
+    return env
+
+
+def shallow_clone() -> bool:
+    """Whether git holds only the end of the history of this tree.
+
+    md2pdf refuses to print a truncated history as if it were whole, and it
+    is right to. It would say so after rendering every page, though, and
+    without knowing this script: main() asks first.
+    """
+    try:
+        answer = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        ).stdout
+    except OSError:
+        return False                       # no git: md2pdf will say so
+    return answer.strip() == "true"
+
+
+def pdf_command(source: Path, output: Path, history: bool = True) -> list[str]:
+    """The conversion, run from the root of the repository."""
+    command = [
+        *renderer(),
         str(source),
         str(output),
         "--number-sections",
@@ -171,7 +227,23 @@ def pdf_command(source: Path, output: Path) -> list[str]:
         "--toc-leaders",
         "--toc-page",
         "--css", str(HERE / "manual.css"),
+        # The outline is read back from the PDF and compared with the
+        # headings: a rule of manual.css that dropped or renamed a bookmark
+        # fails the build instead of reaching a reader.
+        "--check-bookmarks",
     ]
+    if history:
+        command += [
+            "--history",
+            # The input is a concatenation written for this build and has no
+            # history of its own: the document is the directory of its pages.
+            "--history-path", HERE.relative_to(ROOT).as_posix(),
+            "--history-id", HISTORY_ID,
+            "--history-tags", HISTORY_TAGS,
+            "--history-title", HISTORY_TITLE,
+            "--history-ignore-line", VERSION_STAMP,
+        ]
+    return command
 
 
 def main() -> int:
@@ -181,6 +253,12 @@ def main() -> int:
         action="store_true",
         help="print the concatenated Markdown instead of building the PDF",
     )
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        help="leave the history chapter out; a shallow clone cannot give it, "
+             "and md2pdf refuses to print a truncated one",
+    )
     args = parser.parse_args()
 
     text = document()
@@ -188,6 +266,13 @@ def main() -> int:
         sys.stdout.write(text)
         return 0
 
+    if not args.no_history and shallow_clone():
+        raise SystemExit(
+            "this clone is shallow: the history of the manual, its last chapter, "
+            "cannot be read from it.\n"
+            "Fetch the rest with `git fetch --unshallow --tags`, or build without "
+            "the chapter: --no-history"
+        )
     output = HERE / "md2pdf-manual.pdf"
     # The temporary file lives beside the pages: pandoc resolves a document's
     # relative links from the document's own directory, and the pages link to
@@ -199,7 +284,10 @@ def main() -> int:
         source = Path(tmp.name)
     try:
         print(f"building {output.relative_to(ROOT)} …", flush=True)
-        subprocess.run(pdf_command(source, output), cwd=ROOT, check=True)
+        subprocess.run(
+            pdf_command(source, output, history=not args.no_history),
+            cwd=ROOT, env=renderer_env(), check=True,
+        )
     finally:
         source.unlink(missing_ok=True)
     print(f"wrote {output.relative_to(ROOT)}")

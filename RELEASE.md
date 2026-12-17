@@ -21,6 +21,9 @@ Pages. The same run publishes the screenshots in `images/` at
 it from `docs/manual/` with `build-manual.py`, then `build-repo.sh` copies the
 file into the site and adds its link to `/index.html`. Rebuild the site by hand
 with `gh workflow run repo.yml`.
+The last chapter of that manual is its history, read from git: the tag pushed
+at step 3 is what files the amendments since the previous release under
+`X.Y.Z`. A site rebuilt before the tag exists lists them as `Unreleased`.
 One-time setup: create the secret, then enable Pages with GitHub Actions as
 its source (`gh api -X POST repos/OWNER/md2pdf/pages -f build_type=workflow`).
 
