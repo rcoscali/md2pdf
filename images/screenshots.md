@@ -43,10 +43,12 @@ DOT, Mermaid and PlantUML blocks, as source and as rendered.
 
 ## Nested blocks
 
-A fence inside a longer fence stays literal; code, tables and sub-lists inside lists and quotes are rendered in place.
+Diagrams, trees, code and tables inside list items and block quotes are rendered in place, at any depth; a fence inside a longer fence stays literal.
 
 | | |
 |:--:|:--:|
+| [![Markdown source of the same dot block at the top level, in a list item and in a quote, and a mermaid block in a quote](nested-diagrams-source.jpg)](nested-diagrams-source.jpg) | [![PDF page showing the same dot block at the top level, in a list item and in a quote, and a mermaid block in a quote](nested-diagrams-pdf.jpg)](nested-diagrams-pdf.jpg) |
+| **Source Markdown — Diagrams in lists and quotes**<br>Markdown source: the same dot block at the top level, in a list item and in a quote, and a mermaid block in a quote | **PDF page — Diagrams in lists and quotes**<br>PDF: the same dot block at the top level, in a list item and in a quote, and a mermaid block in a quote, all rendered |
 | [![Markdown source of a diagram written inside a longer fence](nested-fences-source.jpg)](nested-fences-source.jpg) | [![PDF page showing a diagram written inside a longer fence](nested-fences-pdf.jpg)](nested-fences-pdf.jpg) |
 | **Source Markdown — Fence in a fence**<br>Markdown source: a diagram written inside a longer fence | **PDF page — Fence in a fence**<br>PDF: a diagram written inside a longer fence, kept as text, not rendered |
 | [![Markdown source of a code block, a table and a sub-list inside a numbered list, and a code block in a quote](nested-lists-source.jpg)](nested-lists-source.jpg) | [![PDF page showing a code block, a table and a sub-list inside a numbered list, and a code block in a quote](nested-lists-pdf.jpg)](nested-lists-pdf.jpg) |
