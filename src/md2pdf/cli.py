@@ -4919,6 +4919,12 @@ def collect_history(
                 headings_at[(sha, path)] = _markdown_headings(
                     _git(top, "show", f"{sha}:{path}", check=False))
             headings = headings_at[(sha, path)]
+            if path in new_files:
+                # A file the amendment adds is named by its title: every one
+                # of its headings is new, and listing them says nothing more.
+                if headings and headings[0][1] not in sections:
+                    sections.append(headings[0][1])
+                continue
             for number in sorted(set(lines)):
                 above = [text for at, text in headings if at <= number]
                 if above and above[-1] not in sections:

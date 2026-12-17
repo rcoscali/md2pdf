@@ -241,6 +241,19 @@ def test_the_amendment_that_creates_the_document_says_so(repo):
     assert "new document" in row
 
 
+def test_a_page_added_to_a_document_is_named_by_its_title(tmp_path):
+    """Every heading of a new file is new: its title says it all."""
+    r = Repo(tmp_path / "pages")
+    r.write("man/a.md", "# A\n\n## One\n\ntext\n")
+    r.commit("Start")
+    r.write("man/a.md", "# A\n\n## One\n\nwords\n")
+    r.write("man/b.md", "# B\n\n## Two\n\ntext\n\n## Three\n\nmore\n")
+    r.commit("Add page B")
+    newest = _amendments(cli.collect_history(["man"], cwd=str(r.root)))[0]
+    assert newest["created"] is False          # the document was there
+    assert newest["sections"] == ["One", "B"]
+
+
 def test_a_changed_line_that_looks_like_a_diff_header_is_content(tmp_path):
     """A removed "-- flag" reads "--- flag" in a diff, and an added "++ x"
     reads "+++ x": neither is the header of a file."""

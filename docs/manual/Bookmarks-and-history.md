@@ -124,7 +124,8 @@ change for several documents.
 
 The **Sections** cell lists the headings above the changed lines, as they
 were at that amendment. The amendment that creates the document says
-`new document`, and a list longer than six headings is shortened.
+`new document`, a file added to a document made of several is named by its
+title alone, and a list longer than six headings is shortened.
 
 The **Author** cell lists the authors of the commits that changed the
 document, through `.mailmap` when the repository has one.
