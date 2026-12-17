@@ -135,7 +135,9 @@
   side by side in an editor. The white ones are the resulting <em>PDF pages</em>,
   where ASCII-art trees are re-drawn by graphviz and code blocks are
   syntax-highlighted with pandoc's <code>tango</code> or <code>pygments</code>
-  theme. Click a thumbnail to open the screenshot at full size; press
+  theme. Each kind of block — ASCII art, DOT, Mermaid and PlantUML diagrams,
+  tables, math formulas and task lists — is shown twice, as Markdown source and
+  as the PDF page it produces. Click a thumbnail to open the screenshot at full size; press
   <kbd>Esc</kbd> or click outside the image to close it.</p>
 </header>
 
@@ -229,6 +231,118 @@
       <img src="2026-12-01_13-03.jpg" width="709" height="964" loading="lazy" alt="PDF page with a syntax-highlighted CMake block and shell steps using the pygments theme">
     </a>
     <figcaption><span class="kind">PDF page — pygments</span>PDF: highlighted CMake and shell, <code>pygments</code> theme</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="ascii-source.jpg" data-caption="Markdown source: an ASCII-art box diagram">
+      <img src="ascii-source.jpg" width="982" height="362" loading="lazy" alt="Editor capture of the Markdown source of an ASCII-art box diagram">
+    </a>
+    <figcaption><span class="kind">Source Markdown — ASCII art</span>Markdown source: an ASCII-art box diagram</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="ascii-pdf.jpg" data-caption="PDF: an ASCII-art box diagram, re-drawn with box-drawing characters">
+      <img src="ascii-pdf.jpg" width="958" height="1335" loading="lazy" alt="PDF page showing an ASCII-art box diagram">
+    </a>
+    <figcaption><span class="kind">PDF page — ASCII art</span>PDF: an ASCII-art box diagram, re-drawn with box-drawing characters</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="tree-source.jpg" data-caption="Markdown source: an ASCII-art directory tree">
+      <img src="tree-source.jpg" width="312" height="293" loading="lazy" alt="Editor capture of the Markdown source of an ASCII-art directory tree">
+    </a>
+    <figcaption><span class="kind">Source Markdown — ASCII tree</span>Markdown source: an ASCII-art directory tree</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="tree-pdf.jpg" data-caption="PDF: an ASCII-art directory tree, re-drawn by graphviz as a folder diagram">
+      <img src="tree-pdf.jpg" width="958" height="1335" loading="lazy" alt="PDF page showing an ASCII-art directory tree">
+    </a>
+    <figcaption><span class="kind">PDF page — ASCII tree</span>PDF: an ASCII-art directory tree, re-drawn by graphviz as a folder diagram</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="dot-source.jpg" data-caption="Markdown source: a dot block">
+      <img src="dot-source.jpg" width="627" height="293" loading="lazy" alt="Editor capture of the Markdown source of a dot block">
+    </a>
+    <figcaption><span class="kind">Source Markdown — DOT diagram</span>Markdown source: a <code>dot</code> block</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="dot-pdf.jpg" data-caption="PDF: a dot block, rendered by graphviz">
+      <img src="dot-pdf.jpg" width="958" height="1335" loading="lazy" alt="PDF page showing a dot block">
+    </a>
+    <figcaption><span class="kind">PDF page — DOT diagram</span>PDF: a <code>dot</code> block, rendered by graphviz</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="mermaid-source.jpg" data-caption="Markdown source: a mermaid flowchart">
+      <img src="mermaid-source.jpg" width="463" height="339" loading="lazy" alt="Editor capture of the Markdown source of a mermaid flowchart">
+    </a>
+    <figcaption><span class="kind">Source Markdown — Mermaid diagram</span>Markdown source: a <code>mermaid</code> flowchart</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="mermaid-pdf.jpg" data-caption="PDF: a mermaid flowchart, rendered by mermaid-cli">
+      <img src="mermaid-pdf.jpg" width="958" height="1335" loading="lazy" alt="PDF page showing a mermaid flowchart">
+    </a>
+    <figcaption><span class="kind">PDF page — Mermaid diagram</span>PDF: a <code>mermaid</code> flowchart, rendered by mermaid-cli</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="plantuml-source.jpg" data-caption="Markdown source: plantuml sequence and class diagrams">
+      <img src="plantuml-source.jpg" width="452" height="753" loading="lazy" alt="Editor capture of the Markdown source of plantuml sequence and class diagrams">
+    </a>
+    <figcaption><span class="kind">Source Markdown — PlantUML diagrams</span>Markdown source: <code>plantuml</code> sequence and class diagrams</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="plantuml-pdf.jpg" data-caption="PDF: plantuml sequence and class diagrams, rendered as vector images">
+      <img src="plantuml-pdf.jpg" width="958" height="1335" loading="lazy" alt="PDF page showing plantuml sequence and class diagrams">
+    </a>
+    <figcaption><span class="kind">PDF page — PlantUML diagrams</span>PDF: <code>plantuml</code> sequence and class diagrams, rendered as vector images</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="table-source.jpg" data-caption="Markdown source: tables, one with a path too long for its column">
+      <img src="table-source.jpg" width="972" height="362" loading="lazy" alt="Editor capture of the Markdown source of tables, one with a path too long for its column">
+    </a>
+    <figcaption><span class="kind">Source Markdown — Table</span>Markdown source: tables, one with a path too long for its column</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="table-pdf.jpg" data-caption="PDF: tables, one with a path too long for its column, kept inside the page">
+      <img src="table-pdf.jpg" width="958" height="1335" loading="lazy" alt="PDF page showing tables, one with a path too long for its column">
+    </a>
+    <figcaption><span class="kind">PDF page — Table</span>PDF: tables, one with a path too long for its column, kept inside the page</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="math-source.jpg" data-caption="Markdown source: inline and display formulas">
+      <img src="math-source.jpg" width="944" height="454" loading="lazy" alt="Editor capture of the Markdown source of inline and display formulas">
+    </a>
+    <figcaption><span class="kind">Source Markdown — Math</span>Markdown source: inline and display formulas</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="math-pdf.jpg" data-caption="PDF: inline and display formulas, rendered with MathJax">
+      <img src="math-pdf.jpg" width="958" height="1335" loading="lazy" alt="PDF page showing inline and display formulas">
+    </a>
+    <figcaption><span class="kind">PDF page — Math</span>PDF: inline and display formulas, rendered with MathJax</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="tasks-source.jpg" data-caption="Markdown source: a task list">
+      <img src="tasks-source.jpg" width="453" height="178" loading="lazy" alt="Editor capture of the Markdown source of a task list">
+    </a>
+    <figcaption><span class="kind">Source Markdown — Task list</span>Markdown source: a task list</figcaption>
+  </figure>
+
+  <figure>
+    <a class="thumb" href="tasks-pdf.jpg" data-caption="PDF: a task list, with visible ticks">
+      <img src="tasks-pdf.jpg" width="958" height="1335" loading="lazy" alt="PDF page showing a task list">
+    </a>
+    <figcaption><span class="kind">PDF page — Task list</span>PDF: a task list, with visible ticks</figcaption>
   </figure>
 </main>
 

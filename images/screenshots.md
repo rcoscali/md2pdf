@@ -24,6 +24,30 @@ graphviz and code blocks are syntax-highlighted with pandoc's `tango` or
 | [![PDF page with syntax-highlighted CMake and shell, pygments theme](2026-12-01_13-03.jpg)](2026-12-01_13-03.jpg) | |
 | **PDF page — pygments**<br>Highlighted CMake and shell | |
 
+## Diagrams, tables, math and task lists
+
+Each kind of block md2pdf renders, as Markdown source (left) and as the PDF
+page it produces (right).
+
+| Source Markdown | PDF page |
+|:--:|:--:|
+| [![Markdown source of an ASCII-art box diagram](ascii-source.jpg)](ascii-source.jpg) | [![PDF page showing an ASCII-art box diagram](ascii-pdf.jpg)](ascii-pdf.jpg) |
+| **Source Markdown — ASCII art**<br>an ASCII-art box diagram | **PDF page — ASCII art**<br>re-drawn with box-drawing characters |
+| [![Markdown source of an ASCII-art directory tree](tree-source.jpg)](tree-source.jpg) | [![PDF page showing an ASCII-art directory tree](tree-pdf.jpg)](tree-pdf.jpg) |
+| **Source Markdown — ASCII tree**<br>an ASCII-art directory tree | **PDF page — ASCII tree**<br>re-drawn by graphviz as a folder diagram |
+| [![Markdown source of a dot block](dot-source.jpg)](dot-source.jpg) | [![PDF page showing a dot block](dot-pdf.jpg)](dot-pdf.jpg) |
+| **Source Markdown — DOT diagram**<br>a dot block | **PDF page — DOT diagram**<br>rendered by graphviz |
+| [![Markdown source of a mermaid flowchart](mermaid-source.jpg)](mermaid-source.jpg) | [![PDF page showing a mermaid flowchart](mermaid-pdf.jpg)](mermaid-pdf.jpg) |
+| **Source Markdown — Mermaid diagram**<br>a mermaid flowchart | **PDF page — Mermaid diagram**<br>rendered by mermaid-cli |
+| [![Markdown source of plantuml sequence and class diagrams](plantuml-source.jpg)](plantuml-source.jpg) | [![PDF page showing plantuml sequence and class diagrams](plantuml-pdf.jpg)](plantuml-pdf.jpg) |
+| **Source Markdown — PlantUML diagrams**<br>plantuml sequence and class diagrams | **PDF page — PlantUML diagrams**<br>rendered as vector images |
+| [![Markdown source of tables, one with a path too long for its column](table-source.jpg)](table-source.jpg) | [![PDF page showing tables, one with a path too long for its column](table-pdf.jpg)](table-pdf.jpg) |
+| **Source Markdown — Table**<br>tables, one with a path too long for its column | **PDF page — Table**<br>kept inside the page |
+| [![Markdown source of inline and display formulas](math-source.jpg)](math-source.jpg) | [![PDF page showing inline and display formulas](math-pdf.jpg)](math-pdf.jpg) |
+| **Source Markdown — Math**<br>inline and display formulas | **PDF page — Math**<br>rendered with MathJax |
+| [![Markdown source of a task list](tasks-source.jpg)](tasks-source.jpg) | [![PDF page showing a task list](tasks-pdf.jpg)](tasks-pdf.jpg) |
+| **Source Markdown — Task list**<br>a task list | **PDF page — Task list**<br>with visible ticks |
+
 The gallery with click-to-enlarge thumbnails is
 [screenshots.html](screenshots.html), also published on
 <https://packages.cohenscali.net/images/screenshots.html>.
