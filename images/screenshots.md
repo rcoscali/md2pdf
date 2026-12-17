@@ -10,7 +10,7 @@ formulas are typeset and tables stay inside the page. Each thumbnail links to
 the screenshot at full size.
 
 [ASCII art](#ascii-art) · [Diagrams](#diagrams) ·
-[Code](#syntax-highlighted-code) · [Tables](#tables) · [Math](#math) ·
+[Nested blocks](#nested-blocks) · [Code](#syntax-highlighted-code) · [Tables](#tables) · [Math](#math) ·
 [Task lists](#task-lists)
 
 ## ASCII art
@@ -40,6 +40,17 @@ DOT, Mermaid and PlantUML blocks, as source and as rendered.
 | **Source Markdown — Mermaid diagram**<br>Markdown source: a mermaid flowchart | **PDF page — Mermaid diagram**<br>PDF: a mermaid flowchart, rendered by mermaid-cli |
 | [![Editor capture of the Markdown source of plantuml sequence and class diagrams](plantuml-source.jpg)](plantuml-source.jpg) | [![PDF page showing plantuml sequence and class diagrams](plantuml-pdf.jpg)](plantuml-pdf.jpg) |
 | **Source Markdown — PlantUML diagrams**<br>Markdown source: plantuml sequence and class diagrams | **PDF page — PlantUML diagrams**<br>PDF: plantuml sequence and class diagrams, rendered as vector images |
+
+## Nested blocks
+
+A fence inside a longer fence stays literal; code, tables and sub-lists inside lists and quotes are rendered in place.
+
+| | |
+|:--:|:--:|
+| [![Markdown source of a diagram written inside a longer fence](nested-fences-source.jpg)](nested-fences-source.jpg) | [![PDF page showing a diagram written inside a longer fence](nested-fences-pdf.jpg)](nested-fences-pdf.jpg) |
+| **Source Markdown — Fence in a fence**<br>Markdown source: a diagram written inside a longer fence | **PDF page — Fence in a fence**<br>PDF: a diagram written inside a longer fence, kept as text, not rendered |
+| [![Markdown source of a code block, a table and a sub-list inside a numbered list, and a code block in a quote](nested-lists-source.jpg)](nested-lists-source.jpg) | [![PDF page showing a code block, a table and a sub-list inside a numbered list, and a code block in a quote](nested-lists-pdf.jpg)](nested-lists-pdf.jpg) |
+| **Source Markdown — Blocks in lists and quotes**<br>Markdown source: a code block, a table and a sub-list inside a numbered list, and a code block in a quote | **PDF page — Blocks in lists and quotes**<br>PDF: a code block, a table and a sub-list inside a numbered list, and a code block in a quote, rendered in place, indented with their list |
 
 ## Syntax-highlighted code
 
