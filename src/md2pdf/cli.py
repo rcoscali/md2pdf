@@ -4653,6 +4653,369 @@ def outline_mismatch(expected: list[tuple[int, str]],
         want, got, "headings of the document", "bookmarks of the PDF", lineterm=""))
 
 
+# --- document history, from git ---------------------------------------------
+#
+# A revision table typed by hand says what its author remembered. --history
+# says what was committed: the amendments that changed the sources of a
+# document, grouped by released version.
+#
+# An AMENDMENT is, by default, whatever reached the main line in one step: a
+# merge commit together with the commits it brought (a merge request, a pull
+# request), or a commit made on the main line itself. That is the unit a
+# reviewer approved, and its title was written for a reader. The main line is
+# the first-parent chain of HEAD.
+#
+# Everything is computed from the repository at the time of the conversion and
+# nothing is written back into the Markdown: a committed history section would
+# change with every commit, including the one that commits it.
+
+HISTORY_DEFAULT_TRAILER = "Doc-Change"
+HISTORY_DEFAULT_TITLE = "History"
+HISTORY_UNITS = ("merge", "commit")
+HISTORY_UNRELEASED = "unreleased"
+_GIT_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+class HistoryError(Exception):
+    """The history of a document cannot be established."""
+
+
+def _git(cwd: str, *args: str, check: bool = True) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-c", "core.quotepath=off", *args], cwd=cwd,
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise HistoryError(f"git cannot be run: {exc}") from None
+    if result.returncode != 0:
+        if check:
+            raise HistoryError(f"git {' '.join(args[:2])} failed: {result.stderr.strip()}")
+        return ""
+    return result.stdout
+
+
+def _markdown_headings(text: str) -> list[tuple[int, str]]:
+    """(line number from 1, plain text) of every ATX heading outside code."""
+    lines = text.split("\n")
+    found = []
+    for index, kind in _fence_scan(lines):
+        if kind != "text":
+            continue
+        m = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", lines[index])
+        if m:
+            found.append((index + 1, re.sub(r"[`*_]", "", m.group(1)).strip()))
+    return found
+
+
+def _significant_changes(diff: str, ignore: list[re.Pattern]
+                         ) -> tuple[dict[str, list[int] | None], set[str]]:
+    """The lines an amendment really changed, per file of a `git diff -U0`.
+
+    Returns ({path: [line numbers on the new side]}, {paths it created}), a
+    path being present only when at least one changed line is neither blank
+    nor matched by `ignore`; None stands for a binary file. A removed line is
+    counted at the new-side position it was removed from.
+    """
+    changes: dict[str, list[int] | None] = {}
+    created: set[str] = set()
+    path, line, from_nothing = None, 0, False
+    for row in diff.split("\n"):
+        if row.startswith("diff --git "):
+            path, from_nothing = None, False
+        elif row.startswith("+++ "):
+            path = None if row[4:] == "/dev/null" else row[6:] if row[4:6] == "b/" else row[4:]
+            if path is not None and from_nothing:
+                created.add(path)
+        elif row.startswith("--- "):
+            from_nothing = row[4:] == "/dev/null"
+            # A deleted file has no new side: remember its old name.
+            if path is None and not from_nothing:
+                path = row[6:] if row[4:6] == "a/" else row[4:]
+        elif row.startswith("Binary files ") and row.endswith(" differ"):
+            m = re.match(r"^Binary files (?:a/)?(.*?) and (?:b/)?(.*?) differ$", row)
+            if m:
+                changes[m.group(2) if m.group(2) != "/dev/null" else m.group(1)] = None
+        elif row.startswith("@@ "):
+            m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", row)
+            if m:
+                line = int(m.group(1)) or 1
+        elif path is not None and row[:1] in ("+", "-") and not row.startswith(("+++", "---")):
+            body = row[1:]
+            if body.strip() and not any(pattern.search(body) for pattern in ignore):
+                existing = changes.setdefault(path, [])
+                if existing is not None:
+                    existing.append(line)
+            if row[0] == "+":
+                line += 1
+    return changes, created & set(changes)
+
+
+def _amendment_identity(message: str, short: str, merge: bool) -> tuple[str, str]:
+    """(reference, title) of an amendment, from the message of the commit that
+    put it on the main line: the request's number and title where a forge wrote
+    them, else the abbreviated commit and its subject."""
+    lines = message.strip().split("\n")
+    subject = lines[0].strip() if lines else ""
+    body = [line.strip() for line in lines[1:] if line.strip()]
+    gitlab = re.search(r"^See merge request \S*!(\d+)\s*$", message, re.MULTILINE)
+    if gitlab:
+        described = [line for line in body if not line.startswith("See merge request ")]
+        if merge and re.match(r"^Merge branch ", subject) and described:
+            return f"!{gitlab.group(1)}", described[0]
+        return f"!{gitlab.group(1)}", subject
+    github = re.match(r"^Merge pull request #(\d+) from \S+", subject)
+    if github:
+        return f"#{github.group(1)}", body[0] if body else subject
+    squashed = re.match(r"^(.*\S)\s+\(#(\d+)\)$", subject)
+    if squashed:
+        return f"#{squashed.group(2)}", squashed.group(1)
+    return short, subject
+
+
+def collect_history(
+    paths: list[str],
+    *,
+    cwd: str = ".",
+    unit: str = "merge",
+    tags: str | None = None,
+    trailer: str = HISTORY_DEFAULT_TRAILER,
+    doc_id: str | None = None,
+    ignore_lines: list[str] | tuple[str, ...] = (),
+    extra: dict[str, list[str]] | None = None,
+) -> dict:
+    """The history of the document made of `paths` (files or directories,
+    relative to `cwd`), newest first. See the comment above for the model."""
+    if unit not in HISTORY_UNITS:
+        raise HistoryError(f"unknown unit '{unit}'")
+    try:
+        ignore = [re.compile(pattern) for pattern in ignore_lines]
+    except re.error as exc:
+        raise HistoryError(f"invalid --history-ignore-line pattern: {exc}") from None
+    cwd = os.path.abspath(cwd)
+    top = _git(cwd, "rev-parse", "--show-toplevel", check=False).strip()
+    if not top:
+        raise HistoryError(f"'{cwd}' is not in a git repository")
+    if _git(top, "rev-parse", "--is-shallow-repository").strip() == "true":
+        raise HistoryError(
+            "the repository is a shallow clone: its history is truncated and "
+            "would be printed as if it were complete (fetch with --unshallow, "
+            "or clone with full depth)")
+
+    relative = []
+    for path in paths:
+        rel = os.path.relpath(os.path.abspath(os.path.join(cwd, path)), top)
+        if rel.startswith(".."):
+            raise HistoryError(f"'{path}' is outside the repository '{top}'")
+        relative.append(rel.replace(os.sep, "/"))
+    history = {
+        "document": doc_id or (relative[0] if relative else ""),
+        "paths": relative,
+        "unit": unit,
+        "head": _git(top, "rev-parse", "-q", "--verify", "HEAD", check=False).strip(),
+        "versions": [],
+    }
+    if not history["head"] or not relative:
+        return history
+
+    # Every name the files ever had, so that a rename does not cut the history.
+    names = set(relative)
+    for rel in relative:
+        if not os.path.isdir(os.path.join(top, rel)):
+            names.update(name for name in _git(
+                top, "log", "--follow", "--name-only", "--format=", "HEAD", "--", rel,
+                check=False).split("\n") if name)
+    pathspec = sorted(names)
+    touching = set(_git(top, "log", "--full-history", "--no-merges", "--format=%H",
+                        "HEAD", "--", *pathspec).split())
+    if not touching:
+        return history
+
+    main_line = []
+    for row in _git(top, "log", "--first-parent",
+                    "--format=%H%x1f%h%x1f%cs%x1f%P", "HEAD").split("\n"):
+        if row:
+            sha, short, day, parents = row.split("\x1f")
+            main_line.append((sha, short, day, parents.split()))
+
+    candidates = []      # (sha, short, day, first parent, merge?, touching members)
+    if unit == "commit":
+        on_main = {entry[0]: entry for entry in main_line}
+        for row in _git(top, "log", "--full-history", "--no-merges", "--topo-order",
+                        "--format=%H%x1f%h%x1f%cs%x1f%P", "HEAD", "--", *pathspec).split("\n"):
+            if row:
+                sha, short, day, parents = row.split("\x1f")
+                first = parents.split()[0] if parents else None
+                candidates.append((sha, short, on_main.get(sha, (0, 0, day))[2], first, False, [sha]))
+    else:
+        for sha, short, day, parents in main_line:
+            if len(parents) > 1:
+                brought = _git(top, "rev-list", sha, "--not", parents[0]).split()
+                members = [commit for commit in brought if commit in touching]
+            else:
+                members = [sha] if sha in touching else []
+            if members:
+                candidates.append((sha, short, day, parents[0] if parents else None,
+                                   len(parents) > 1, members))
+
+    version_of: dict[str, tuple[str, str | None, str | None]] = {}
+
+    def version(sha: str) -> tuple[str | None, str | None, str | None]:
+        if not tags:
+            return None, None, None
+        released = _git(top, "tag", "--list", tags, "--contains", sha, "--merged", "HEAD",
+                        "--sort=version:refname").split("\n")[0].strip()
+        if not released:
+            return HISTORY_UNRELEASED, None, None
+        if released not in version_of:
+            version_of[released] = (
+                re.sub(r"^[^0-9]*", "", released) or released, released,
+                _git(top, "log", "-1", "--format=%cs", f"{released}^{{commit}}").strip())
+        return version_of[released]
+
+    headings_at: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    groups: dict[str | None, dict] = {}
+    for sha, short, day, first_parent, merge, members in candidates:
+        diff = _git(top, "diff", "--no-color", "--no-ext-diff", "-w", "-M", "-U0",
+                    first_parent or _GIT_EMPTY_TREE, sha, "--", *pathspec)
+        changed, new_files = _significant_changes(diff, ignore)
+        if not changed:
+            continue                       # a stamp, a rename, white space
+        # The amendment that brings the document says so, rather than naming
+        # every heading of a new file as touched.
+        created = bool(new_files) and not (first_parent and _git(
+            top, "ls-tree", "--name-only", first_parent, "--", *pathspec,
+            check=False).strip())
+
+        sections: list[str] = []
+        for path in sorted(changed):
+            lines = changed[path]
+            if (created or lines is None
+                    or not path.lower().endswith((".md", ".markdown"))):
+                continue
+            if (sha, path) not in headings_at:
+                headings_at[(sha, path)] = _markdown_headings(
+                    _git(top, "show", f"{sha}:{path}", check=False))
+            headings = headings_at[(sha, path)]
+            for number in sorted(set(lines)):
+                above = [text for at, text in headings if at <= number]
+                if above and above[-1] not in sections:
+                    sections.append(above[-1])
+        # In document order when a single file is concerned, which is the
+        # common case; several files keep the order of their names.
+        if len([p for p in changed if changed[p] is not None]) == 1:
+            path = next(p for p in changed if changed[p] is not None)
+            order = {text: at for at, text in reversed(headings_at.get((sha, path), []))}
+            sections.sort(key=lambda text: order.get(text, 0))
+
+        message = _git(top, "show", "-s", "--format=%B", sha)
+        reference, title = _amendment_identity(message, short, merge)
+        text = title
+        if trailer:
+            # Any commit of the amendment may carry the trailer, the merge
+            # commit included, not only those that touched the document.
+            carriers = ([sha] + _git(top, "rev-list", sha, "--not", first_parent).split()
+                        if merge and first_parent else [sha])
+            values = _git(
+                top, "show", "-s",
+                f"--format=%(trailers:key={trailer},valueonly=true,unfold=true)",
+                *dict.fromkeys(carriers)).split("\n")
+            prefix = history["document"] + ":"
+            said = [value[len(prefix):].strip() for value in values
+                    if value.startswith(prefix) and value[len(prefix):].strip()]
+            if said:
+                text = "; ".join(dict.fromkeys(reversed(said)))
+        authors = sorted({name for name in _git(
+            top, "show", "-s", "--format=%aN", *members).split("\n") if name})
+
+        label, tag, tagged = version(sha)
+        group = groups.setdefault(label, {
+            "version": label, "tag": tag, "date": tagged, "amendments": [], "extra": []})
+        group["amendments"].append({
+            "id": reference, "kind": "merge" if merge else "commit", "sha": sha,
+            "date": day, "title": title, "text": text, "authors": authors,
+            "commits": len(members), "sections": sections, "created": created,
+        })
+
+    for label, lines in (extra or {}).items():
+        if label in groups:
+            groups[label]["extra"] = [str(line) for line in lines]
+    history["versions"] = list(groups.values())
+    return history
+
+
+@dataclass(frozen=True)
+class HistoryOptions:
+    """What --history and its companions ask for."""
+    paths: tuple[str, ...] = ()
+    unit: str = "merge"
+    tags: str | None = None
+    trailer: str = HISTORY_DEFAULT_TRAILER
+    doc_id: str | None = None
+    ignore_lines: tuple[str, ...] = ()
+    extra: dict | None = None
+    title: str = HISTORY_DEFAULT_TITLE
+
+    def collect(self, input_path: str | None) -> dict:
+        """The history of `input_path`, or of the paths named with
+        --history-path when there are some."""
+        if self.paths:
+            return collect_history(
+                list(self.paths), cwd=".", unit=self.unit, tags=self.tags,
+                trailer=self.trailer, doc_id=self.doc_id,
+                ignore_lines=self.ignore_lines, extra=self.extra)
+        if not input_path:
+            raise HistoryError("no document: give an input file or --history-path")
+        folder, name = os.path.split(os.path.abspath(input_path))
+        return collect_history(
+            [name], cwd=folder, unit=self.unit, tags=self.tags, trailer=self.trailer,
+            doc_id=self.doc_id, ignore_lines=self.ignore_lines, extra=self.extra)
+
+
+def _history_cell(text: str) -> str:
+    return " ".join(str(text).split()).replace("|", r"\|")
+
+
+# A table cell is not the place for twenty headings: the JSON keeps them all.
+HISTORY_SECTIONS_SHOWN = 5
+
+
+def _history_sections(amendment: dict) -> str:
+    if amendment.get("created"):
+        return "new document"
+    sections = amendment["sections"]
+    if len(sections) <= HISTORY_SECTIONS_SHOWN + 1:
+        return "; ".join(sections)
+    return ("; ".join(sections[:HISTORY_SECTIONS_SHOWN])
+            + f"; … ({len(sections) - HISTORY_SECTIONS_SHOWN} more)")
+
+
+def history_markdown(history: dict, title: str = HISTORY_DEFAULT_TITLE, level: int = 2) -> str:
+    """The history as a Markdown section, or '' when there is nothing to say."""
+    if not any(version["amendments"] for version in history["versions"]):
+        return ""
+    out = [f"{'#' * level} {title}", ""]
+    for version in history["versions"]:
+        if not version["amendments"]:
+            continue
+        if version["version"] is not None:
+            name = ("Unreleased" if version["version"] == HISTORY_UNRELEASED
+                    else version["version"])
+            out += [f"{'#' * (level + 1)} {name}"
+                    + (f" — {version['date']}" if version["date"] else ""), ""]
+        if version["extra"]:
+            out += [f"- {_history_cell(line)}" for line in version["extra"]] + [""]
+        out += ["| Date | Change | Ref. | Sections | Author |",
+                "|---|---|---|---|---|"]
+        for a in version["amendments"]:
+            reference = a["id"] if a["id"][:1] in "!#" else f"`{a['id']}`"
+            out.append("| " + " | ".join([
+                a["date"], _history_cell(a["text"]), reference,
+                _history_cell(_history_sections(a)),
+                _history_cell(", ".join(a["authors"]))]) + " |")
+        out.append("")
+    return "\n".join(out)
+
+
 def convert(
     input_path: str,
     output_path: str,
@@ -4682,9 +5045,27 @@ def convert(
     toc_page: bool = False,
     bookmarks_depth: int = BOOKMARK_MAX_DEPTH,
     check_bookmarks: bool = False,
+    history: HistoryOptions | None = None,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
+
+    if history:
+        # Appended to the text that is converted, never to the file: every
+        # later step (title, headings, bookmarks) sees one document.
+        try:
+            collected = history.collect(input_path)
+            title_heading = title_is_a_heading(source, extract_title(source, fallback=""))
+            section = history_markdown(collected, history.title,
+                                       level=2 if title_heading else 1)
+            if section:
+                source = source.rstrip("\n") + "\n\n" + section
+            else:
+                print(f"Warning: no history: git records no change of "
+                      f"{', '.join(collected['paths'])}; the section is left out.",
+                      file=sys.stderr)
+        except HistoryError as exc:
+            print(f"Warning: no history: {exc}; the section is left out.", file=sys.stderr)
 
     started = time.monotonic()
     cache_stats_reset()
@@ -5022,6 +5403,31 @@ def syntax_dir_definitions() -> list[str]:
     return [path for path in paths if os.path.isfile(path)]
 
 
+def history_options_from_args(parser: argparse.ArgumentParser,
+                              args: argparse.Namespace) -> HistoryOptions:
+    extra = None
+    if args.history_extra:
+        try:
+            with open(args.history_extra, encoding="utf-8") as f:
+                extra = json.load(f)
+        except (OSError, ValueError) as exc:
+            parser.error(f"--history-extra: cannot read '{args.history_extra}': {exc}")
+        if not isinstance(extra, dict) or not all(
+                isinstance(lines, list) for lines in extra.values()):
+            parser.error("--history-extra: expected a JSON object of "
+                         "version -> list of lines")
+    for pattern in args.history_ignore_line:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            parser.error(f"--history-ignore-line: invalid pattern '{pattern}': {exc}")
+    return HistoryOptions(
+        paths=tuple(args.history_path), unit=args.history_unit, tags=args.history_tags,
+        trailer=args.history_trailer, doc_id=args.history_id,
+        ignore_lines=tuple(args.history_ignore_line), extra=extra,
+        title=args.history_title)
+
+
 def _bookmarks_depth(text: str) -> int:
     try:
         value = int(text)
@@ -5080,7 +5486,8 @@ _COMPLETION_PROG = "md2pdf"
 # --css is listed for the same reason: the reader is reaching for the one
 # stylesheet the document documents, not browsing the tree.
 COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine", "--ascii-art-font", "--plantuml-jar",
-                                     "--syntax-definition", "--css"})
+                                     "--syntax-definition", "--css", "--history-path",
+                                     "--history-extra", "--history-json"})
 
 
 @dataclass(frozen=True)
@@ -5311,6 +5718,68 @@ def build_parser() -> argparse.ArgumentParser:
         help="After the conversion, read the outline of the PDF back and fail "
              "if it is not the headings of the document: same order, same "
              "levels, same text, down to --bookmarks-depth",
+    )
+    parser.add_argument(
+        "--history", action="store_true",
+        help="Append a section listing the amendments of the document, read "
+             "from git: what changed its source, when, in which sections and "
+             "by whom, grouped by version with --history-tags. The Markdown "
+             "file is not modified",
+    )
+    parser.add_argument(
+        "--history-path", action="append", default=[], metavar="PATH",
+        help="A file or directory that makes the document, relative to the "
+             "current directory (repeatable; default: the input file, followed "
+             "through its renames). Name here what the document is built from "
+             "when that is more than its Markdown file",
+    )
+    parser.add_argument(
+        "--history-unit", choices=HISTORY_UNITS, default="merge",
+        help="What one amendment is: merge (default), whatever reached the "
+             "main line in one step, i.e. a merge or pull request with its "
+             "commits, or a commit made on the main line; or commit, every "
+             "commit",
+    )
+    parser.add_argument(
+        "--history-tags", metavar="PATTERN",
+        help="Group the amendments by the release that first contained them: "
+             "the tags matching this git pattern, e.g. 'v*'. Later amendments "
+             "are listed as unreleased. Without it there is one list",
+    )
+    parser.add_argument(
+        "--history-trailer", default=HISTORY_DEFAULT_TRAILER, metavar="KEY",
+        help="Commit trailer that words an amendment for a document, written "
+             "'KEY: <document id>: <text>' (default: %(default)s). Without "
+             "one the title of the merge request, or the commit subject, is "
+             "used",
+    )
+    parser.add_argument(
+        "--history-id", metavar="ID",
+        help="The document id that trailers name (default: the path of the "
+             "first source, relative to the repository)",
+    )
+    parser.add_argument(
+        "--history-ignore-line", action="append", default=[], metavar="REGEX",
+        help="A changed line matching this pattern does not make an amendment "
+             "(repeatable): a version stamp, a generation date. An amendment "
+             "that changes nothing else is left out",
+    )
+    parser.add_argument(
+        "--history-title", default=HISTORY_DEFAULT_TITLE, metavar="TEXT",
+        help="Heading of the section (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--history-extra", metavar="FILE.json",
+        help="Lines to print under a version, computed by another tool: a "
+             "JSON object of version -> list of lines ('unreleased' for the "
+             "amendments not released yet)",
+    )
+    parser.add_argument(
+        "--history-json", metavar="FILE",
+        help="Write the history as JSON to FILE ('-' for standard output) and "
+             "stop: no PDF is written and the input file is optional when "
+             "--history-path is given. For a tool that lays the history out "
+             "itself",
     )
     parser.add_argument(
         "--css", action="append", default=[], metavar="FILE", dest="css_files",
@@ -5548,6 +6017,25 @@ def main():
             sys.exit(f"Error: {exc}")
         return
 
+    history_options = history_options_from_args(parser, args)
+    if args.history_json:
+        # Data, not a document: nothing is converted, pandoc is not needed.
+        if len(args.paths) > 1:
+            parser.error("--history-json takes at most one input file")
+        if not args.paths and not args.history_path:
+            parser.error("--history-json needs an input file or --history-path")
+        try:
+            data = history_options.collect(args.paths[0] if args.paths else None)
+        except HistoryError as exc:
+            sys.exit(f"Error: {exc}")
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        if args.history_json == "-":
+            sys.stdout.write(text)
+        else:
+            with open(args.history_json, "w", encoding="utf-8") as f:
+                f.write(text)
+        return
+
     if not args.paths:
         parser.error("the following arguments are required: input.md [... output]")
 
@@ -5643,6 +6131,7 @@ def main():
                 toc_page=args.toc_page,
                 bookmarks_depth=args.bookmarks_depth,
                 check_bookmarks=args.check_bookmarks,
+                history=history_options if args.history else None,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)
