@@ -130,6 +130,12 @@ def repo(tmp_path):
     return r
 
 
+def _md2pdf(cwd, *args):
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    return subprocess.run([sys.executable, "-m", "md2pdf", *args], cwd=cwd, env=env,
+                          capture_output=True, text=True, timeout=900, check=False)
+
+
 def _history(repo, **options):
     options.setdefault("tags", "v*")
     return cli.collect_history(["docs/guide.md"], cwd=str(repo.root), **options)
@@ -320,7 +326,26 @@ def test_a_directory_is_a_path(repo):
     assert "!3" in [a["id"] for a in _amendments(history)]
 
 
+def test_a_file_name_with_a_space_is_followed(tmp_path):
+    """git ends such a name with a tab in the diff header."""
+    r = Repo(tmp_path / "space")
+    r.write("my guide.md", "# A\n\n## One\n\ntext\n")
+    r.commit("Start")
+    r.write("my guide.md", "# A\n\n## One\n\nwords\n")
+    r.commit("Reword")
+    newest = _amendments(cli.collect_history(["my guide.md"], cwd=str(r.root)))[0]
+    assert newest["sections"] == ["One"]
+
+
 # --- refusals --------------------------------------------------------------
+
+def test_history_path_with_several_inputs_is_refused(repo):
+    """--history-path says what ONE document is made of."""
+    res = _md2pdf(repo.root, "--history", "--history-path", "docs",
+                  "docs/guide.md", "docs/other.md", "out/")
+    assert res.returncode != 0
+    assert "--history-path" in res.stderr
+
 
 def test_outside_a_repository_is_an_error(tmp_path):
     (tmp_path / "a.md").write_text("# A\n", encoding="utf-8")
@@ -377,12 +402,6 @@ def test_no_amendment_no_section(repo):
 
 
 # --- command line ----------------------------------------------------------
-
-def _md2pdf(cwd, *args):
-    env = dict(os.environ, PYTHONPATH=str(SRC))
-    return subprocess.run([sys.executable, "-m", "md2pdf", *args], cwd=cwd, env=env,
-                          capture_output=True, text=True, timeout=900, check=False)
-
 
 def test_history_json_writes_the_data_and_converts_nothing(repo):
     res = _md2pdf(repo.root, "--history-json", "-", "--history-tags", "v*",

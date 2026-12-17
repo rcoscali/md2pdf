@@ -4376,6 +4376,10 @@ _PDF_WS = b" \t\r\n\x0c\x00"
 _PDF_DELIM = b"()<>[]{}/%"
 
 
+_PDF_REF_TAIL = re.compile(
+    rb"[ \t\r\n\x0c\x00]+(\d+)[ \t\r\n\x0c\x00]+R(?![^ \t\r\n\x0c\x00()<>\[\]{}/%])")
+
+
 class _PdfRef(tuple):
     """An indirect reference `N G R`, kept apart from a plain number."""
 
@@ -4468,7 +4472,7 @@ def _pdf_parse(data: bytes, pos: int = 0):
     except ValueError:
         return float(token), end
     # `N G R` is a reference; a lone integer is followed by something else.
-    m = re.compile(rb"[ \t\r\n\x0c\x00]+(\d+)[ \t\r\n\x0c\x00]+R(?![^ \t\r\n\x0c\x00()<>\[\]{}/%])").match(data, end)
+    m = _PDF_REF_TAIL.match(data, end)
     if m and number >= 0:
         return _PdfRef((number, int(m.group(1)))), m.end()
     return number, end
@@ -4720,6 +4724,9 @@ def _significant_changes(diff: str, ignore: list[re.Pattern]
     created: set[str] = set()
     path, line, from_nothing = None, 0, False
     for row in diff.split("\n"):
+        if row.startswith(("+++ ", "--- ")):
+            # git ends a name that holds a space with a tab.
+            row = row.rstrip("\t")
         if row.startswith("diff --git "):
             path, from_nothing = None, False
         elif row.startswith("+++ "):
@@ -6038,6 +6045,9 @@ def main():
 
     if not args.paths:
         parser.error("the following arguments are required: input.md [... output]")
+    if args.history and args.history_path and len(args.paths) > 2:
+        parser.error("--history-path says what one document is made of: "
+                     "convert one input at a time with it")
 
     if args.ascii_art_font and args.ascii_art != "svg":
         print("Warning: --ascii-art-font only applies to --ascii-art svg.",
