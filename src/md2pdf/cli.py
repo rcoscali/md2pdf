@@ -158,7 +158,9 @@ import concurrent.futures
 import errno
 import glob
 import hashlib
+import difflib
 import html
+import html.parser
 import json
 import logging
 import os
@@ -4323,6 +4325,334 @@ def pinned_weasyprint() -> str:
         return exe
 
 
+# --- PDF outline (bookmarks) ------------------------------------------------
+#
+# WeasyPrint writes one bookmark per element whose `bookmark-level` is not
+# `none`; its default stylesheet gives h1..h6 the levels 1..6 and the element's
+# text as the label. md2pdf steers that with CSS (BOOKMARK_CSS below) and, for
+# --check-bookmarks, reads the outline back from the file it has just written.
+#
+# The reader is written here because md2pdf has no Python dependency, and it
+# only has to read the PDFs md2pdf produces: WeasyPrint (pydyf) puts every
+# non-stream object in compressed object streams, so the outline is not
+# greppable. It walks the objects, inflates the object streams, and follows
+# /Outlines -> /First -> /Next. It is not a general PDF parser: no encryption,
+# no incremental update, no xref repair.
+
+BOOKMARK_TOC_LABEL = "Table of contents"
+
+# The table of contents is bookmarked at the top level: it is a place of the
+# document a reader goes back to, and it has no heading of its own to carry a
+# bookmark. `bookmark-state: closed` would hide nothing: it has no children.
+BOOKMARK_TOC_CSS = f"""\
+
+/* --- bookmarks ------------------------------------------------------------ */
+nav#TOC, nav[role="doc-toc"] {{ bookmark-level: 1; bookmark-label: "{BOOKMARK_TOC_LABEL}"; }}
+"""
+
+# The title block prints the title that the document's own first heading prints
+# again in the body. One bookmark is enough, and the heading's is the one the
+# sections nest under.
+BOOKMARK_NO_TITLE_BLOCK_CSS = """\
+#title-block-header h1.title { bookmark-level: none; }
+"""
+
+BOOKMARK_MAX_DEPTH = 6
+
+
+def bookmark_css(depth: int, title_is_a_heading: bool) -> str:
+    """The stylesheet that shapes the outline, for a depth of 0 to 6."""
+    css = BOOKMARK_TOC_CSS if depth > 0 else (
+        '\nnav#TOC, nav[role="doc-toc"] { bookmark-level: none; }\n')
+    if title_is_a_heading or depth == 0:
+        css += BOOKMARK_NO_TITLE_BLOCK_CSS
+    dropped = [f"h{n}" for n in range(depth + 1, BOOKMARK_MAX_DEPTH + 1)]
+    if dropped:
+        css += ", ".join(dropped) + " { bookmark-level: none; }\n"
+    return css
+
+
+_PDF_WS = b" \t\r\n\x0c\x00"
+_PDF_DELIM = b"()<>[]{}/%"
+
+
+class _PdfRef(tuple):
+    """An indirect reference `N G R`, kept apart from a plain number."""
+
+
+def _pdf_parse(data: bytes, pos: int = 0):
+    """Parse one PDF object at `pos`; return (value, position after it).
+
+    Names come back as str with their slash, strings as bytes, dictionaries as
+    dict keyed by name, references as _PdfRef((number, generation)).
+    """
+    n = len(data)
+    while pos < n and data[pos] in _PDF_WS:
+        pos += 1
+    if pos >= n:
+        raise ValueError("unexpected end of PDF object")
+    c = data[pos:pos + 1]
+    if data[pos:pos + 2] == b"<<":
+        pos += 2
+        out = {}
+        while True:
+            while pos < n and data[pos] in _PDF_WS:
+                pos += 1
+            if data[pos:pos + 2] == b">>":
+                return out, pos + 2
+            key, pos = _pdf_parse(data, pos)
+            value, pos = _pdf_parse(data, pos)
+            out[key] = value
+    if c == b"[":
+        pos += 1
+        items = []
+        while True:
+            while pos < n and data[pos] in _PDF_WS:
+                pos += 1
+            if data[pos:pos + 1] == b"]":
+                return items, pos + 1
+            value, pos = _pdf_parse(data, pos)
+            items.append(value)
+    if c == b"/":
+        end = pos + 1
+        while end < n and data[end] not in _PDF_WS and data[end] not in _PDF_DELIM:
+            end += 1
+        return data[pos:end].decode("latin-1"), end
+    if c == b"(":
+        depth, pos, buf = 1, pos + 1, bytearray()
+        escapes = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
+        while pos < n:
+            ch = data[pos:pos + 1]
+            if ch == b"\\":
+                nxt = data[pos + 1:pos + 2]
+                if nxt in escapes:
+                    buf += escapes[nxt]
+                    pos += 2
+                elif nxt.isdigit():
+                    end = pos + 2
+                    while end < pos + 4 and data[end:end + 1].isdigit():
+                        end += 1
+                    buf.append(int(data[pos + 1:end], 8) & 0xFF)
+                    pos = end
+                elif nxt in (b"\n", b"\r"):
+                    pos += 3 if data[pos + 1:pos + 3] == b"\r\n" else 2
+                else:
+                    buf += nxt
+                    pos += 2
+                continue
+            if ch == b"(":
+                depth += 1
+            elif ch == b")":
+                depth -= 1
+                if depth == 0:
+                    return bytes(buf), pos + 1
+            buf += ch
+            pos += 1
+        raise ValueError("unterminated PDF string")
+    if c == b"<":
+        end = data.index(b">", pos)
+        digits = bytes(b for b in data[pos + 1:end] if b not in _PDF_WS)
+        if len(digits) % 2:
+            digits += b"0"
+        return bytes.fromhex(digits.decode("ascii")), end + 1
+    end = pos
+    while end < n and data[end] not in _PDF_WS and data[end] not in _PDF_DELIM:
+        end += 1
+    token = data[pos:end]
+    if token in (b"true", b"false"):
+        return token == b"true", end
+    if token == b"null":
+        return None, end
+    try:
+        number = int(token)
+    except ValueError:
+        return float(token), end
+    # `N G R` is a reference; a lone integer is followed by something else.
+    m = re.compile(rb"[ \t\r\n\x0c\x00]+(\d+)[ \t\r\n\x0c\x00]+R(?![^ \t\r\n\x0c\x00()<>\[\]{}/%])").match(data, end)
+    if m and number >= 0:
+        return _PdfRef((number, int(m.group(1)))), m.end()
+    return number, end
+
+
+# PDFDocEncoding is Latin-1 except in these two ranges (PDF 32000-1, D.2).
+# pydyf writes UTF-16, but a PDF assembled from md2pdf's by another tool may
+# re-encode a title: pypdf writes an em dash as the single byte 0x84.
+_PDFDOC = dict(zip(
+    list(range(0x18, 0x20)) + list(range(0x80, 0x9F)) + [0xA0],
+    "\u02d8\u02c7\u02c6\u02d9\u02dd\u02db\u02da\u02dc"
+    "\u2022\u2020\u2021\u2026\u2014\u2013\u0192\u2044\u2039\u203a\u2212\u2030"
+    "\u201e\u201c\u201d\u2018\u2019\u201a\u2122\ufb01\ufb02\u0141\u0152\u0160"
+    "\u0178\u017d\u0131\u0142\u0153\u0161\u017e"
+    "\u20ac"))
+
+
+def _pdf_text(raw: bytes) -> str:
+    """A PDF text string: UTF-16BE or UTF-8 behind its mark, else PDFDocEncoding."""
+    if raw[:2] == b"\xfe\xff":
+        return raw[2:].decode("utf-16-be", errors="replace")
+    if raw[:3] == b"\xef\xbb\xbf":
+        return raw[3:].decode("utf-8", errors="replace")
+    return "".join(_PDFDOC.get(byte) or chr(byte) for byte in raw)
+
+
+def _pdf_objects(data: bytes) -> dict[int, object]:
+    """Every object of the file, those of the object streams included."""
+    objects: dict[int, object] = {}
+    for m in re.finditer(rb"(?<![0-9])(\d+)[ \t\r\n]+(\d+)[ \t\r\n]+obj\b", data):
+        number = int(m.group(1))
+        try:
+            value, end = _pdf_parse(data, m.end())
+        except (ValueError, IndexError):
+            continue
+        objects[number] = value
+        if not isinstance(value, dict) or value.get("/Type") != "/ObjStm":
+            continue
+        start = data.find(b"stream", end)
+        if start < 0:
+            continue
+        start += len(b"stream")
+        start += 2 if data[start:start + 2] == b"\r\n" else 1
+        length = value.get("/Length")
+        if not isinstance(length, int):
+            continue
+        body = data[start:start + length]
+        if value.get("/Filter") == "/FlateDecode":
+            try:
+                body = zlib.decompress(body)
+            except zlib.error:
+                continue
+        elif "/Filter" in value:
+            continue
+        first, count = value.get("/First"), value.get("/N")
+        if not isinstance(first, int) or not isinstance(count, int):
+            continue
+        header = body[:first].split()
+        for index in range(count):
+            try:
+                inner, offset = int(header[2 * index]), int(header[2 * index + 1])
+                objects[inner], _end = _pdf_parse(body, first + offset)
+            except (ValueError, IndexError):
+                continue
+    return objects
+
+
+def pdf_outline(path: str) -> list[tuple[int, str]]:
+    """The outline of a PDF as (level, title) pairs in reading order, level 1
+    being the top; an empty list when the file has no outline."""
+    with open(path, "rb") as f:
+        data = f.read()
+    objects = _pdf_objects(data)
+
+    def deref(value):
+        seen = 0
+        while isinstance(value, _PdfRef) and seen < 32:
+            value = objects.get(value[0])
+            seen += 1
+        return value
+
+    catalog = next((o for o in objects.values()
+                    if isinstance(o, dict) and o.get("/Type") == "/Catalog"), None)
+    if not catalog:
+        return []
+    root = deref(catalog.get("/Outlines"))
+    if not isinstance(root, dict):
+        return []
+    flat: list[tuple[int, str]] = []
+    visited: set[int] = set()
+
+    def walk(ref, level: int) -> None:
+        while isinstance(ref, _PdfRef) and ref[0] not in visited:
+            visited.add(ref[0])
+            item = deref(ref)
+            if not isinstance(item, dict):
+                return
+            title = deref(item.get("/Title"))
+            flat.append((level, _pdf_text(title) if isinstance(title, bytes) else ""))
+            walk(item.get("/First"), level + 1)
+            ref = item.get("/Next")
+
+    walk(root.get("/First"), 1)
+    return flat
+
+
+def title_is_a_heading(source: str, title: str) -> bool:
+    """True when a level-1 heading of the document prints the title itself.
+
+    Compared as md2pdf derives a title from a heading (`extract_title`), so a
+    title taken from the first heading always matches, and a frontmatter title
+    matches only a heading that says the same thing.
+    """
+    lines = source.split("\n")
+    for index, kind in _fence_scan(lines):
+        if kind != "text":
+            continue
+        m = re.match(r"^#\s+(.+?)\s*#*\s*$", lines[index])
+        if m and re.sub(r"[`*_]", "", m.group(1)).strip() == title:
+            return True
+    return False
+
+
+class _OutlineOfHtml(html.parser.HTMLParser):
+    """The outline WeasyPrint is expected to write for an HTML page: one entry
+    per h1..h6 in document order, and one for the table of contents."""
+
+    def __init__(self, depth: int, skip_title_block: bool):
+        super().__init__(convert_charrefs=True)
+        self.depth = depth
+        self.skip_title_block = skip_title_block
+        self.entries: list[tuple[int, str]] = []
+        self._level = 0
+        self._text: list[str] = []
+        self._skip = False
+        self._in_title_block = 0
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "header" and attributes.get("id") == "title-block-header":
+            self._in_title_block = 1
+        if tag == "nav" and (attributes.get("id", "").endswith("TOC")
+                             or attributes.get("role") == "doc-toc"):
+            if self.depth > 0:
+                self.entries.append((1, BOOKMARK_TOC_LABEL))
+        if re.fullmatch(r"h[1-6]", tag) and not self._level:
+            self._level = int(tag[1])
+            self._text = []
+            self._skip = (self._level > self.depth
+                          or (self._in_title_block and self.skip_title_block))
+
+    def handle_endtag(self, tag):
+        if tag == "header":
+            self._in_title_block = 0
+        if self._level and tag == f"h{self._level}":
+            if not self._skip:
+                self.entries.append((self._level, " ".join("".join(self._text).split())))
+            self._level = 0
+
+    def handle_data(self, data):
+        if self._level:
+            self._text.append(data)
+
+
+def expected_outline(page: str, depth: int, skip_title_block: bool) -> list[tuple[int, str]]:
+    collector = _OutlineOfHtml(depth, skip_title_block)
+    collector.feed(page)
+    collector.close()
+    return collector.entries
+
+
+def outline_mismatch(expected: list[tuple[int, str]],
+                     found: list[tuple[int, str]]) -> str | None:
+    """None when the two outlines agree, else a unified diff of them."""
+    def lines(outline):
+        return [f"{'  ' * (level - 1)}{level} {' '.join(title.split())}"
+                for level, title in outline]
+    want, got = lines(expected), lines(found)
+    if want == got:
+        return None
+    return "\n".join(difflib.unified_diff(
+        want, got, "headings of the document", "bookmarks of the PDF", lineterm=""))
+
+
 def convert(
     input_path: str,
     output_path: str,
@@ -4350,6 +4680,8 @@ def convert(
     number_sections: bool = False,
     toc_leaders: bool = False,
     toc_page: bool = False,
+    bookmarks_depth: int = BOOKMARK_MAX_DEPTH,
+    check_bookmarks: bool = False,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -4419,6 +4751,8 @@ def convert(
 
     title = extract_title(source, fallback=os.path.splitext(os.path.basename(input_path))[0])
     _verbose(f"Title: '{title}'")
+    # One bookmark for the title, not two: see BOOKMARK_NO_TITLE_BLOCK_CSS.
+    skip_title_bookmark = title_is_a_heading(source, title)
 
     engine_name = os.path.basename(pdf_engine)
     if page_numbers and engine_name == "wkhtmltopdf":
@@ -4464,6 +4798,7 @@ def convert(
         css_tmp.write(bundle_font_css() + CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
                       + (TOC_LEADERS_CSS if toc_leaders else "")
                       + (TOC_PAGE_CSS if toc_page else "")
+                      + bookmark_css(bookmarks_depth, skip_title_bookmark)
                       + highlight_rules)
         css_tmp_path = css_tmp.name
 
@@ -4508,10 +4843,9 @@ def convert(
         # Formulas need pandoc's AST: rendered there, then converted from it.
         if "$" in preprocessed:
             ast_path = math_ast_path(md_tmp_path, md_dir, math_engine)
-        cmd = [
+        common = [
             bundle_tool("pandoc"), ast_path or md_tmp_path,
             *(["-f", "json"] if ast_path else []),
-            "-o", output_path,
             "--standalone",
             f"--template={template_tmp_path}",
             # A depth of 0 (--no-toc, --toc-depth 0) means no table of contents.
@@ -4521,7 +4855,6 @@ def convert(
             f"--css={pathlib.Path(css_tmp_path).as_uri() if WINDOWS else css_tmp_path}",
             *[f"--css={path}" for path in extra_css],
             *(["--number-sections"] if number_sections else []),
-            f"--pdf-engine={pdf_engine}",
             # The title stays in the PDF metadata; --no-title only drops the
             # title block printed at the top of the first page.
             "--metadata", f"title={title}",
@@ -4532,6 +4865,7 @@ def convert(
             *([f"--syntax-definition={os.path.abspath(path)}"
                for path in syntax_definitions] if use_highlight else []),
         ]
+        cmd = [*common, "-o", output_path, f"--pdf-engine={pdf_engine}"]
         _verbose(f"Running, in {md_dir}: {shlex.join(cmd)}")
         pandoc_started = time.monotonic()
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=md_dir)
@@ -4547,6 +4881,25 @@ def convert(
         if result.stderr.strip():
             # pandoc prints non-fatal warnings (e.g. missing title) to stderr
             print(result.stderr.strip(), file=sys.stderr)
+        if check_bookmarks:
+            # The same conversion, stopped at the HTML the PDF engine was
+            # given: its headings are what the outline has to say, numbers
+            # included, which the Markdown alone does not tell.
+            page = subprocess.run([*common, "-t", "html", "-o", "-"],
+                                  capture_output=True, text=True, cwd=md_dir)
+            if page.returncode != 0:
+                print(f"Error: --check-bookmarks: pandoc failed:\n{page.stderr}",
+                      file=sys.stderr)
+                return False
+            mismatch = outline_mismatch(
+                expected_outline(page.stdout, bookmarks_depth,
+                                 skip_title_bookmark or bookmarks_depth == 0),
+                pdf_outline(output_path))
+            if mismatch:
+                print(f"Error: the bookmarks of '{output_path}' do not match the "
+                      f"headings of '{input_path}':\n{mismatch}", file=sys.stderr)
+                return False
+            _verbose("Bookmarks: the outline of the PDF matches the headings")
         return True
     finally:
         os.unlink(md_tmp_path)
@@ -4667,6 +5020,17 @@ def syntax_dir_definitions() -> list[str]:
     paths = (os.path.join(directory, name) for name in names
              if name.lower().endswith(".xml"))
     return [path for path in paths if os.path.isfile(path)]
+
+
+def _bookmarks_depth(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: '{text}'") from None
+    if not 0 <= value <= BOOKMARK_MAX_DEPTH:
+        raise argparse.ArgumentTypeError(
+            f"must be between 0 and {BOOKMARK_MAX_DEPTH}, not {value}")
+    return value
 
 
 def _toc_depth(text: str) -> int:
@@ -4932,6 +5296,21 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Deepest heading level included in the table of contents "
              "(default: 3); 0 leaves the table of contents out",
+    )
+    parser.add_argument(
+        "--bookmarks-depth",
+        type=_bookmarks_depth,
+        default=BOOKMARK_MAX_DEPTH,
+        metavar="N",
+        help="Deepest heading level that gets a bookmark in the PDF outline "
+             "(default: 6, every heading, whatever --toc-depth is); 0 writes "
+             "no outline",
+    )
+    parser.add_argument(
+        "--check-bookmarks", action="store_true",
+        help="After the conversion, read the outline of the PDF back and fail "
+             "if it is not the headings of the document: same order, same "
+             "levels, same text, down to --bookmarks-depth",
     )
     parser.add_argument(
         "--css", action="append", default=[], metavar="FILE", dest="css_files",
@@ -5262,6 +5641,8 @@ def main():
                 number_sections=args.number_sections,
                 toc_leaders=args.toc_leaders,
                 toc_page=args.toc_page,
+                bookmarks_depth=args.bookmarks_depth,
+                check_bookmarks=args.check_bookmarks,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)
