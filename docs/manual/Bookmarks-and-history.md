@@ -125,6 +125,11 @@ another one with `--history-id`, and another key with `--history-trailer`. A
 trailer that names another document is ignored, so one commit can word its
 change for several documents.
 
+The line is read wherever it stands in the message, as long as it starts
+with the key. git itself takes the last paragraph alone for the trailers, and
+a forge that squashes a request appends `Co-authored-by:` lines after a blank
+line: a wording that depended on its place would be lost there, silently.
+
 The **Sections** cell lists the headings above the changed lines, as they
 were at that amendment. The amendment that creates the document says
 `new document`, a file added to a document made of several is named by its

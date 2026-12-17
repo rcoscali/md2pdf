@@ -4773,6 +4773,34 @@ def _significant_changes(diff: str, ignore: list[re.Pattern]
     return changes, created & set(changes)
 
 
+def _trailer_values(messages: str, key: str) -> list[str]:
+    """The values of the lines `key: value` of commit messages.
+
+    git takes the last paragraph of a message for its trailers. A forge that
+    squashes, or a tool that signs, appends its own after a blank line, and
+    the ones written before are then no longer trailers for git: the wording
+    of an amendment would be dropped without a word. So a line that starts
+    with the key is read wherever it stands. The key is matched whatever its
+    case, and a value runs over the indented lines that follow it, both as
+    git does.
+    """
+    opening = re.compile(rf"^{re.escape(key)}[ \t]*:[ \t]*(.*)$", re.IGNORECASE)
+    values: list[str] = []
+    current: list[str] | None = None
+    for line in messages.replace("\x00", "\n\n").split("\n"):
+        m = opening.match(line)
+        if m:
+            current = [m.group(1).strip()]
+            values.append("")
+        elif current is not None and line[:1] in (" ", "\t") and line.strip():
+            current.append(line.strip())
+        else:
+            current = None
+            continue
+        values[-1] = " ".join(part for part in current if part)
+    return values
+
+
 def _amendment_identity(message: str, short: str, merge: bool) -> tuple[str, str]:
     """(reference, title) of an amendment, from the message of the commit that
     put it on the main line: the request's number and title where a forge wrote
@@ -4944,10 +4972,8 @@ def collect_history(
             # commit included, not only those that touched the document.
             carriers = ([sha] + _git(top, "rev-list", sha, "--not", first_parent).split()
                         if merge and first_parent else [sha])
-            values = _git(
-                top, "show", "-s",
-                f"--format=%(trailers:key={trailer},valueonly=true,unfold=true)",
-                *dict.fromkeys(carriers)).split("\n")
+            values = _trailer_values(_git(
+                top, "show", "-s", "--format=%B%x00", *dict.fromkeys(carriers)), trailer)
             prefix = history["document"] + ":"
             said = [value[len(prefix):].strip() for value in values
                     if value.startswith(prefix) and value[len(prefix):].strip()]

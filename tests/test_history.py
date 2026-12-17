@@ -204,6 +204,47 @@ def test_a_trailer_naming_another_document_is_not_used(repo):
     assert "unrelated note" not in texts
 
 
+def _reworded(tmp_path, message):
+    r = Repo(tmp_path / "trailer")
+    r.write("a.md", "# A\n\ntext\n")
+    r.commit("Start")
+    r.write("a.md", "# A\n\nwords\n")
+    r.commit(message)
+    return _amendments(cli.collect_history(["a.md"], cwd=str(r.root)))[0]["text"]
+
+
+def test_a_trailer_is_read_when_another_paragraph_of_trailers_follows(tmp_path):
+    """A forge that squashes, or a tool that signs its commits, appends its
+    trailers after a blank line. git then takes the last paragraph alone for
+    the trailers, and the wording would be dropped without a word."""
+    assert _reworded(tmp_path, (
+        "Change the code\n\n"
+        "Doc-Change: a.md: Reworded the introduction\n\n"
+        "Co-authored-by: Bob Builder <bob@example.org>")) == "Reworded the introduction"
+
+
+def test_a_trailer_may_run_over_several_lines(tmp_path):
+    assert _reworded(tmp_path, (
+        "Change the code\n\n"
+        "Doc-Change: a.md: Reworded the introduction,\n"
+        "  and the example that follows it\n"
+        "Signed-off-by: Ada Author <ada@example.org>")
+    ) == "Reworded the introduction, and the example that follows it"
+
+
+def test_the_key_of_a_trailer_is_read_whatever_its_case(tmp_path):
+    """As git reads the key of a trailer."""
+    assert _reworded(tmp_path, "Change\n\ndoc-change: a.md: Reworded") == "Reworded"
+
+
+def test_a_sentence_that_quotes_the_trailer_is_not_one(tmp_path):
+    """Only a line that starts with the key says something."""
+    assert _reworded(tmp_path, (
+        "Explain the trailer\n\n"
+        "A line such as \"Doc-Change: a.md: text\" words an amendment.\n"
+        "  Doc-Change: a.md: an indented example")) == "Explain the trailer"
+
+
 def test_the_document_id_can_be_chosen(repo):
     history = _history(repo, doc_id="docs/other.md")
     second = next(a for a in _amendments(history) if a["id"] == "!2")
