@@ -23,7 +23,11 @@ file into the site and adds its link to `/index.html`. Rebuild the site by hand
 with `gh workflow run repo.yml`.
 The last chapter of that manual is its history, read from git: the tag pushed
 at step 3 is what files the amendments since the previous release under
-`X.Y.Z`. A site rebuilt before the tag exists lists them as `Unreleased`.
+`X.Y.Z`. Tag a commit of `main` itself, pushed before the tag: a tag on a
+commit that `main` only reaches through a merge commit contains none of the
+amendments the merge brought, and they stay `Unreleased`. A site rebuilt
+before the tag exists lists them as `Unreleased` too; the build fails when the
+chapter names no release at all, the sign of a clone without its tags.
 One-time setup: create the secret, then enable Pages with GitHub Actions as
 its source (`gh api -X POST repos/OWNER/md2pdf/pages -f build_type=workflow`).
 

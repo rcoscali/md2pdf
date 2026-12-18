@@ -133,7 +133,12 @@ line: a wording that depended on its place would be lost there, silently.
 The **Sections** cell lists the headings above the changed lines, as they
 were at that amendment. The amendment that creates the document says
 `new document`, a file added to a document made of several is named by its
-title alone, and a list longer than six headings is shortened.
+top-level headings alone (its title, as a rule), and a list longer than six
+headings is shortened. A file removed from such a document is an amendment
+too.
+
+Every cell is printed as written: `--fast` stays two hyphens, `<id>` stays
+text, and a `|` does not end the cell.
 
 The **Author** cell lists the authors of the commits that changed the
 document, through `.mailmap` when the repository has one.
@@ -142,7 +147,8 @@ document, through `.mailmap` when the repository has one.
 
 `--history-tags PATTERN` groups the amendments by the release that first
 contained them: the tags matching the pattern, sorted as versions. Each
-version gets a heading with the date of its tag, and the amendments that no
+version gets a heading with the date of its tag (the day an annotated tag
+was made, the date of the commit for a lightweight one), and the amendments that no
 tag contains yet come first, under `Unreleased`. A version in which the
 document did not change is not listed.
 

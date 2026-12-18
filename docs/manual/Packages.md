@@ -34,7 +34,7 @@ Filename: ./md2pdf_1.10.2-1_all.deb
 ```
 
 There is no `pool/main/…` tree. A URL built by hand from the package name must
-therefore be `https://packages.cohenscali.net/apt/md2pdf_1.10.2-1_all.deb`; the
+therefore be `https://packages.cohenscali.net/apt/md2pdf_X.Y.Z-1_all.deb`; the
 Debian-pool shape returns 404. This is not a defect — a flat repository is
 what the `deb … ./` source line above selects.
 

@@ -52,12 +52,26 @@ HISTORY_TITLE = "History of this manual"
 HISTORY_ID = "manual"
 HISTORY_TAGS = "v*"
 
-# A release moves the version in the install commands and the package names
-# (`md2pdf@v1.2.3`, `md2pdf_1.2.3-1_all.deb`, `md2pdf-1.2.3-1.noarch.rpm`,
-# `Version: 1.2.3-1`). Those lines are stamps: a release that changes nothing
-# else is not an amendment of the manual. A sentence such as "needs md2pdf
-# 1.7.2 or later" is not matched, and a change to it is listed.
-VERSION_STAMP = r"(?:md2pdf[@_-]v?|Version: )\d+\.\d+\.\d+"
+# A release moves the version in the install commands of Installation.md and
+# Packages.md, and nothing else. Each pattern is one of those lines, whole: a
+# release that changes nothing else is not an amendment of the manual, while
+# any other edit of the same line, or a sentence that names a version, is.
+_V = r"\d+\.\d+\.\d+"
+_GH = r"https://github\.com/rcoscali/md2pdf"
+_APT = r"https://packages\.cohenscali\.net/apt"
+VERSION_STAMPS = [
+    rf"^(?:uv tool|pipx) install git\+{_GH}@v{_V}$",
+    rf"^curl -fsSLO {_GH}/releases/download/v{_V}/md2pdf_{_V}-1_all\.deb$",
+    rf"^sudo apt install \./md2pdf_{_V}-1_all\.deb$",
+    rf"^sudo dnf install {_GH}/releases/download/v{_V}/md2pdf-{_V}-1\.noarch\.rpm$",
+    rf"^Filename: \./md2pdf_{_V}-1_all\.deb$",
+    # Until 1.11.0 a sentence of Packages.md quoted the package URL with the
+    # version of the day; it now says X.Y.Z. The releases before still moved it.
+    rf"^therefore be `{_APT}/md2pdf_{_V}-1_all\.deb`; the$",
+    rf"^curl -fsSLO {_APT}/md2pdf_{_V}-1_all\.deb$",
+    rf"^curl -fsS {_APT}/Packages \| grep -A4 '\^Version: {_V}-1'$",
+    rf"^sha256sum md2pdf_{_V}-1_all\.deb$",
+]
 
 WIKI_LINK = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -202,9 +216,8 @@ def renderer_env() -> dict[str, str]:
 def shallow_clone() -> bool:
     """Whether git holds only the end of the history of this tree.
 
-    md2pdf refuses to print a truncated history as if it were whole, and it
-    is right to. It would say so after rendering every page, though, and
-    without knowing this script: main() asks first.
+    md2pdf refuses a shallow clone too, but in its own words: main() asks
+    first, so that the message names this script's way out, --no-history.
     """
     try:
         answer = subprocess.run(
@@ -214,6 +227,48 @@ def shallow_clone() -> bool:
     except OSError:
         return False                       # no git: md2pdf will say so
     return answer.strip() == "true"
+
+
+def own_repository() -> bool:
+    """Whether git answers for this tree, and not for one that contains it.
+
+    A source archive unpacked inside another repository would otherwise get
+    that repository's history under the title "History of this manual".
+    """
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        ).stdout.strip()
+    except OSError:
+        return False
+    return bool(top) and Path(top).resolve() == ROOT.resolve()
+
+
+def check_history_chapter(pdf: Path) -> None:
+    """Fail unless the manual ends with its history, with a release in it.
+
+    md2pdf leaves the section out, with a warning, when git records no change
+    or cannot be read; and without the tags every amendment is filed under
+    Unreleased. Either way the manual would be published wrong and the build
+    would succeed: it is read back here instead.
+    """
+    sys.path.insert(0, str(ROOT / "src"))
+    from md2pdf import cli
+
+    outline = cli.pdf_outline(str(pdf))
+    chapters = [i for i, (level, _title) in enumerate(outline) if level == 1]
+    last = outline[chapters[-1]][1] if chapters else ""
+    if not last.endswith(HISTORY_TITLE):
+        raise SystemExit(f"{pdf.name} does not end with '{HISTORY_TITLE}' "
+                         f"(its last chapter is '{last}'): see md2pdf's warning above")
+    versions = [title for level, title in outline[chapters[-1] + 1:] if level == 2]
+    # "14.2 1.10.2 — 2026-12-16": a release and the date of its tag.
+    released = re.compile(r" \d+\.\d+\.\d+ — \d{4}-\d{2}-\d{2}$")
+    if not any(released.search(title) for title in versions):
+        raise SystemExit(f"the history of the manual names no release ({versions}): "
+                         "the tags are missing; fetch them with `git fetch --tags`")
+    print(f"history: {', '.join(versions)}")
 
 
 def pdf_command(source: Path, output: Path, history: bool = True) -> list[str]:
@@ -241,8 +296,9 @@ def pdf_command(source: Path, output: Path, history: bool = True) -> list[str]:
             "--history-id", HISTORY_ID,
             "--history-tags", HISTORY_TAGS,
             "--history-title", HISTORY_TITLE,
-            "--history-ignore-line", VERSION_STAMP,
         ]
+        for pattern in VERSION_STAMPS:
+            command += ["--history-ignore-line", pattern]
     return command
 
 
@@ -257,7 +313,7 @@ def main() -> int:
         "--no-history",
         action="store_true",
         help="leave the history chapter out; a shallow clone cannot give it, "
-             "and md2pdf refuses to print a truncated one",
+             "and md2pdf refuses a truncated one",
     )
     args = parser.parse_args()
 
@@ -266,7 +322,14 @@ def main() -> int:
         sys.stdout.write(text)
         return 0
 
-    if not args.no_history and shallow_clone():
+    history = not args.no_history
+    if history and not own_repository():
+        # A source archive: there is no history to read, and the one of a
+        # repository that happens to contain the tree is not the manual's.
+        print("not a git clone of md2pdf: the manual is built without its history",
+              file=sys.stderr)
+        history = False
+    if history and shallow_clone():
         raise SystemExit(
             "this clone is shallow: the history of the manual, its last chapter, "
             "cannot be read from it.\n"
@@ -285,11 +348,13 @@ def main() -> int:
     try:
         print(f"building {output.relative_to(ROOT)} …", flush=True)
         subprocess.run(
-            pdf_command(source, output, history=not args.no_history),
+            pdf_command(source, output, history=history),
             cwd=ROOT, env=renderer_env(), check=True,
         )
     finally:
         source.unlink(missing_ok=True)
+    if history:
+        check_history_chapter(output)
     print(f"wrote {output.relative_to(ROOT)}")
     return 0
 

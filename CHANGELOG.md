@@ -35,7 +35,9 @@ uses [Semantic Versioning](https://semver.org/).
   moves the version in the install commands, is not listed as an amendment.
   `build-manual.py --no-history` builds from a shallow clone, which cannot
   give the chapter. The `docs` and `repo` workflows fetch the whole history
-  for it.
+  for it, and the build reads the outline back: it fails when the manual
+  does not end with its history or when the history names no release. A
+  pull request that changes the CLI builds the manual too.
 
 ### Changed
 
