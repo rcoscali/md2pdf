@@ -17,6 +17,12 @@ uses [Semantic Versioning](https://semver.org/).
   fails when an option of `--help` is missing from the page, or the page
   names one that does not exist.
 
+### Changed
+
+- The packages install `README.md` and `CHANGELOG.md` compressed
+  (`README.md.gz`, `CHANGELOG.md.gz` in `/usr/share/doc/md2pdf/`). The
+  licences stay as plain files.
+
 ### Fixed
 
 - Diagrams, trees and ASCII art inside a list item or a block quote are

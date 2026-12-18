@@ -16,6 +16,13 @@ export MD2PDF_VERSION="$version"
 
 cd "$root"
 packaging/build-man.sh
+# The documents the packages install are compressed, as Debian's policy asks
+# for the larger ones; -n keeps the name and the date out of the archive, so
+# a rebuild is the same bytes. The licences stay readable as they are.
+mkdir -p packaging/build/doc
+for doc in README.md CHANGELOG.md; do
+  gzip -9n < "$doc" > "packaging/build/doc/$doc.gz"
+done
 for packager in deb rpm; do
   nfpm package --config packaging/nfpm.yaml --packager "$packager" --target "$outdir"
 done
