@@ -30,7 +30,7 @@ rendered output, the `md2pdf.asc` key, and this manual as
 The apt `Filename` entries are relative to the repository root:
 
 ```
-Filename: ./md2pdf_1.10.2-1_all.deb
+Filename: ./md2pdf_1.11.0-1_all.deb
 ```
 
 There is no `pool/main/…` tree. A URL built by hand from the package name must
@@ -44,9 +44,9 @@ Every entry in `Packages` carries the size and the SHA-256 of the file it
 describes, so a download can be checked without installing it:
 
 ```sh
-curl -fsSLO https://packages.cohenscali.net/apt/md2pdf_1.10.2-1_all.deb
-curl -fsS https://packages.cohenscali.net/apt/Packages | grep -A4 '^Version: 1.10.2-1'
-sha256sum md2pdf_1.10.2-1_all.deb
+curl -fsSLO https://packages.cohenscali.net/apt/md2pdf_1.11.0-1_all.deb
+curl -fsS https://packages.cohenscali.net/apt/Packages | grep -A4 '^Version: 1.11.0-1'
+sha256sum md2pdf_1.11.0-1_all.deb
 ```
 
 The RPM metadata carries the same information as a `pkgid` checksum per

@@ -114,18 +114,18 @@ indexes contain and how to check a download by hand.
 With [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
 
 ```sh
-uv tool install git+https://github.com/rcoscali/md2pdf@v1.10.2
-pipx install git+https://github.com/rcoscali/md2pdf@v1.10.2
+uv tool install git+https://github.com/rcoscali/md2pdf@v1.11.0
+pipx install git+https://github.com/rcoscali/md2pdf@v1.11.0
 ```
 
 As a package file, from the
 [release page](https://github.com/rcoscali/md2pdf/releases):
 
 ```sh
-curl -fsSLO https://github.com/rcoscali/md2pdf/releases/download/v1.10.2/md2pdf_1.10.2-1_all.deb
-sudo apt install ./md2pdf_1.10.2-1_all.deb
+curl -fsSLO https://github.com/rcoscali/md2pdf/releases/download/v1.11.0/md2pdf_1.11.0-1_all.deb
+sudo apt install ./md2pdf_1.11.0-1_all.deb
 
-sudo dnf install https://github.com/rcoscali/md2pdf/releases/download/v1.10.2/md2pdf-1.10.2-1.noarch.rpm
+sudo dnf install https://github.com/rcoscali/md2pdf/releases/download/v1.11.0/md2pdf-1.11.0-1.noarch.rpm
 ```
 
 As a single file in `~/.local/bin`:
