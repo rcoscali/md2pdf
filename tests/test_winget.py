@@ -146,12 +146,20 @@ def test_each_manifest_opens_with_the_schema_header_it_belongs_to(tmp_path):
 
 def test_the_manifests_of_the_repository_version_can_be_regenerated(tmp_path):
     # The committed manifests under packaging/winget/ are the generator's
-    # output for the release in src/md2pdf/cli.py; this is what keeps them
-    # from drifting apart.
+    # output for the release they name; this is what keeps them from drifting
+    # apart. They name the last release whose MSI exists: they are generated
+    # from it, after the release, so the commit that bumps __version__ (and
+    # the tag the release workflow tests) still holds the previous ones.
     committed = ROOT / "packaging" / "winget" / "manifests"
     if not committed.is_dir():
         pytest.skip("no manifests committed yet")
-    msi = _msi(tmp_path, __version__, "{AAAA}", "{BBBB}")
+    named = re.search(r"^PackageVersion: (\S+)$",
+                      (committed / "rcoscali.md2pdf.yaml").read_text(encoding="utf-8"),
+                      re.M).group(1)
+    as_tuple = lambda v: tuple(int(part) for part in v.split("."))
+    assert as_tuple(named) <= as_tuple(__version__), (
+        f"the manifests name {named}, a release after this one ({__version__})")
+    msi = _msi(tmp_path, named, "{AAAA}", "{BBBB}")
     out = _generate(tmp_path, msi, "--release-date",
                     (committed / "rcoscali.md2pdf.installer.yaml")
                     .read_text(encoding="utf-8").split("ReleaseDate: '")[1][:10])
