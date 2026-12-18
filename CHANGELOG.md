@@ -39,6 +39,15 @@ uses [Semantic Versioning](https://semver.org/).
   does not end with its history or when the history names no release. A
   pull request that changes the CLI builds the manual too.
 
+- Man pages: `md2pdf(1)`, for the command line (every option, the exit
+  status, the environment and the files), and `md2pdf(7)`, for the Markdown
+  that md2pdf understands (the fenced blocks, the words that tune one, nested
+  blocks, math, tables, front matter and reports). They are written in
+  Markdown in `docs/man/`, compiled by `packaging/build-man.sh` with pandoc,
+  and installed by the deb and rpm packages in `/usr/share/man`. A test
+  fails when an option of `--help` is missing from the page, or the page
+  names one that does not exist.
+
 ### Changed
 
 - The outline carries the title once. The title block and the document's
@@ -50,6 +59,10 @@ uses [Semantic Versioning](https://semver.org/).
   (`.venv/bin/md2pdf`, else the module of `src/`) and no longer falls back to
   the one found on `PATH`, which may be a release older than the manual it is
   asked to render.
+
+- The packages install `README.md` and `CHANGELOG.md` compressed
+  (`README.md.gz`, `CHANGELOG.md.gz` in `/usr/share/doc/md2pdf/`). The
+  licences stay as plain files.
 
 ### Fixed
 

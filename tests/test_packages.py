@@ -36,6 +36,12 @@ def test_deb_metadata_and_contents(packages):
     listing = _run("dpkg-deb", "-c", deb)
     assert any(line.startswith("-rwxr-xr-x") and line.endswith("./usr/bin/md2pdf")
                for line in listing.splitlines())
+    for page in ("man1/md2pdf.1.gz", "man7/md2pdf.7.gz"):
+        assert any(line.endswith(f"./usr/share/man/{page}") for line in listing.splitlines()), page
+    # The documents are compressed; the licences are not.
+    for doc in ("README.md.gz", "CHANGELOG.md.gz", "LICENSE", "LICENSE-docs"):
+        assert any(line.endswith(f"./usr/share/doc/md2pdf/{doc}") for line in listing.splitlines()), doc
+    assert not any(line.endswith(("/README.md", "/CHANGELOG.md")) for line in listing.splitlines())
 
 
 @pytest.mark.skipif(shutil.which("rpm") is None, reason="rpm not installed")
@@ -43,4 +49,10 @@ def test_rpm_metadata_and_contents(packages):
     rpm = str(packages[1])
     requires = _run("rpm", "-qp", "--requires", rpm).splitlines()
     assert "python3 >= 3.10" in requires and "pandoc" in requires
-    assert "/usr/bin/md2pdf" in _run("rpm", "-qlp", rpm).splitlines()
+    files = _run("rpm", "-qlp", rpm).splitlines()
+    assert "/usr/bin/md2pdf" in files
+    assert "/usr/share/man/man1/md2pdf.1.gz" in files
+    assert "/usr/share/man/man7/md2pdf.7.gz" in files
+    assert "/usr/share/doc/md2pdf/README.md.gz" in files
+    assert "/usr/share/doc/md2pdf/CHANGELOG.md.gz" in files
+    assert "/usr/share/doc/md2pdf/README.md" not in files

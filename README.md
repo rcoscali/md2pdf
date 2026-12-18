@@ -54,7 +54,8 @@ standard library.
 - Several inputs into one output directory; missing directories are created.
 - Lone `---` rules are no longer read by pandoc as YAML metadata.
 - A warning for images wider than the page (with Pillow installed).
-- Debian/RPM packages and signed apt/dnf repositories (see Install).
+- Debian/RPM packages and signed apt/dnf repositories (see Install), with
+  the man pages `md2pdf(1)` and `md2pdf(7)`.
 
 ## Requirements
 
@@ -608,6 +609,12 @@ extension. Any extension other than `.pdf` is refused. With several inputs,
 the last argument must be a directory; two inputs with the same basename are
 refused before anything is converted. A failed conversion does not stop the
 others, and the exit status is 1 if any failed.
+
+The packages install two man pages: `man md2pdf` for the command line and
+`man 7 md2pdf` for the Markdown md2pdf understands. They are written in
+[`docs/man/`](docs/man/); `packaging/build-man.sh` compiles them, and
+`man -l packaging/build/man/md2pdf.1.gz` reads the result without installing
+anything.
 
 | Option | Default | Effect |
 |---|---|---|
