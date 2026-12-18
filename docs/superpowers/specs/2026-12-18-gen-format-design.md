@@ -292,10 +292,25 @@ package around it.
 - pictures that no relationship uses are removed, along with their content
   types;
 - `w:updateFields` is set, at its place in the schema order;
-- captions are numbered with `SEQ Figure` and `SEQ Table` fields, their
-  numbers already written, in the template's caption style;
+- captions are numbered with `SEQ` fields, their numbers already written,
+  in the template's caption style. The field's identifier is read from the
+  template's list-of-figures and list-of-tables fields (`TOC \c "…"`), so
+  the published lists are never empty because of a name mismatch.
+  `Figure` and `Table` are the defaults when the template has no such
+  field. (My call.)
 - headings keep the built-in heading styles, so the template's numbering
-  and its table-of-contents field apply.
+  and its table-of-contents field apply. Annexes are ordinary numbered
+  `Heading 1` in the sample specification, so they need nothing special;
+- raw HTML in the Markdown, which the PDF uses and the DOCX writer drops,
+  is reported: one warning per kind of element left out, with its count.
+  `<br>` becomes a line break. (My call.)
+
+**Styles.** pandoc names the styles it uses: `Body Text`, `First
+Paragraph`, `Compact`, the `Table` table style, `Source Code`, `Image
+Caption` and `Table Caption`. When the template defines a style of that
+name, pandoc uses it; otherwise it adds its own. The proposal is that the
+copy of the template defines these names, based on the organisation's
+styles, and md2pdf maps nothing. This is open question 7.
 
 **Without a template**, the DOCX is pandoc's output with the same fixes,
 plus the table-of-contents field and the history section at the end, as in
@@ -311,7 +326,7 @@ The same rules apply in DOCX and XLSX templates.
 | `{{name}}` | The metadata value `name` from the YAML frontmatter, as plain text |
 | `{{a.b}}` | A nested value: `a:` then `b:` |
 | `{{list.field}}` in a table row | The row is repeated once per item of the list `list`, in order. Every tag in the row is filled from that item |
-| `{{history.date}}`, `{{history.version}}`, `{{history.changes}}`, `{{history.authors}}`, `{{history.refs}}`, `{{history.sections}}` | Reserved: the history, filled by `--history` |
+| `{{history.number}}`, `{{history.date}}`, `{{history.version}}`, `{{history.changes}}`, `{{history.authors}}`, `{{history.refs}}`, `{{history.sections}}` | Reserved: the history, filled by `--history` |
 | `{{requirements.…}}` | Reserved: the requirements (phase 2) |
 
 - **Tag names are free.** The template and the YAML only have to agree.
@@ -340,6 +355,7 @@ The same rules apply in DOCX and XLSX templates.
 
   | Tag | Content |
   |:--|:--|
+  | `history.number` | a running number, 1 for the oldest version |
   | `history.date` | the date of the tag |
   | `history.version` | the version name |
   | `history.changes` | the wordings of its amendments, one per line |
@@ -349,7 +365,8 @@ The same rules apply in DOCX and XLSX templates.
 
 - **Amendments no tag contains yet** go on a row named by
   `--history-unreleased LABEL`, a new option. Its default is `Unreleased`,
-  as in the PDF. A build sets it to the version being published. (My call.)
+  as in the PDF. A build sets it to the version being published. Its date
+  is the day of the conversion. (My call.)
 - **The date format** is `DD/MM/YYYY` by default. Whether it should be
   configurable is left to the builder.
 
@@ -463,6 +480,34 @@ Waiting on the maintainer:
    from the metadata?
 4. **Should `--gen-format xlsx` on a document with no requirement table be
    an error**, or produce an empty matrix? (Proposed: an error.)
+
+Raised by the review of this design, most important first:
+
+5. **How are headings written in the specifications?** Is the first `#`
+   the document's title, as md2pdf allows today? Are section numbers typed
+   in the heading text? The template numbers every `Heading N` through its
+   styles, with no way out. A title heading would become "1 Title" and push
+   every section down a level, so md2pdf would drop it when the cover
+   carries `{{title}}`. Typed numbers would appear twice. The answer also
+   fixes the numbers in `{{requirements.section}}`.
+6. **Captions for diagrams.** Fenced diagrams have no caption today, so a
+   specification whose figures are diagrams would publish an empty list of
+   figures. Proposed: a block option `caption="…"` on DOT, Mermaid,
+   PlantUML and tree blocks. It would show in the PDF too, which changes
+   nothing for a document that does not use it.
+7. **Styles of the body, tables and code** (see Styles above). Does the
+   maintainer define pandoc's style names in the copy of the template, or
+   should md2pdf map them to the organisation's styles through
+   configuration? This affects the template being prepared now.
+8. **Where the XLSX goes.** Does it go through the DMS and get converted to
+   PDF and signed like the DOCX? Is it sent as a workbook for suppliers to
+   fill in? Or both? The first makes page setup and print areas the
+   acceptance criteria. The second makes them protected sheets, editable
+   supplier columns and drop-down lists.
+9. **Separate columns for edition, revision, issue and reason.** The
+   workbook's revision table has `No`, `Rev`, `Issue` and `Reason`, but
+   md2pdf has one `history.version` and one `history.changes`. This waits on
+   the matrix example (question 2). `history.number` already covers `No`.
 
 ## Left to the builder
 
