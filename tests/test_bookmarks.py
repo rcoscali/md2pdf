@@ -195,23 +195,17 @@ def test_check_bookmarks_fails_when_a_stylesheet_renames_one(tmp_path):
     assert "A detail" in res.stderr
 
 
-def test_the_check_reads_pandoc_in_utf_8_whatever_the_locale(tmp_path, monkeypatch):
+def test_the_check_reads_pandoc_in_utf_8_whatever_the_locale(tmp_path):
     """pandoc writes UTF-8. Read in the locale's encoding, cp1252 on Windows,
-    an em dash in a heading became "â€”" and the check failed."""
-    if not cli.pdf_engine_available("weasyprint"):
-        # In process, the engine is the one on PATH; the CLI finds its own.
-        pytest.skip("weasyprint is not on PATH")
-    seen = []
-    real = cli.subprocess.run
-
-    def run(args, *rest, **kwargs):
-        if "-t" in args and "html" in args and "-o" in args and "-" in args:
-            seen.append(kwargs.get("encoding"))
-        return real(args, *rest, **kwargs)
-
-    monkeypatch.setattr(cli.subprocess, "run", run)
-    source = tmp_path / "dash.md"
-    source.write_text("# Guide\n\n## 1.0.0 — 2026-01-14\n\ntext\n", encoding="utf-8")
-    assert cli.convert(str(source), str(tmp_path / "dash.pdf"), check_bookmarks=True)
-    assert seen == ["utf-8"]
-
+    an em dash in a heading became "â€”" and the check failed; in an ASCII
+    locale, which this test sets, the conversion stopped on a decoding error.
+    On Windows the locale is cp1252 whatever the environment says."""
+    md = tmp_path / "dash.md"
+    md.write_text("# Guide\n\n## 1.0.0 — 2026-01-14\n\ntext “quoted”\n", encoding="utf-8")
+    out = tmp_path / "dash.pdf"
+    env = dict(os.environ, PYTHONPATH=str(SRC), LC_ALL="C",
+               PYTHONCOERCECLOCALE="0", PYTHONUTF8="0")
+    res = subprocess.run([sys.executable, "-m", "md2pdf", "--check-bookmarks", str(md), str(out)],
+                         capture_output=True, env=env, timeout=900, check=False)
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")
+    assert (2, "1.0.0 — 2026-01-14") in cli.pdf_outline(str(out))

@@ -455,16 +455,18 @@ def test_the_git_configuration_of_the_user_changes_nothing(tmp_path, monkeypatch
     who runs md2pdf, not of the document."""
     r = Repo(tmp_path / "config")
     body = "# A\n\n## One\n\na\n\n## Two\n\nb\n\n## Three\n\nc\n"
-    r.write("my \"doc\".md", body)
+    # git quotes a name that holds a quote; Windows refuses one in a file name.
+    name = "my doc.md" if os.name == "nt" else 'my "doc".md'
+    r.write(name, body)
     r.commit("Start")
-    r.write("my \"doc\".md", body.replace("\na\n", "\nA\n").replace("\nc\n", "\nC\n"))
+    r.write(name, body.replace("\na\n", "\nA\n").replace("\nc\n", "\nC\n"))
     r.commit("Edit One and Three")
     config = tmp_path / "gitconfig"
     config.write_text("[diff]\n\tinterHunkContext = 20\n\tsrcPrefix = x/\n"
                       "\tdstPrefix = y/\n\tmnemonicPrefix = true\n\tnoprefix = true\n"
                       "\trelative = true\n[core]\n\tquotePath = true\n", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
-    newest = _amendments(cli.collect_history(['my "doc".md'], cwd=str(r.root)))[0]
+    newest = _amendments(cli.collect_history([name], cwd=str(r.root)))[0]
     assert (newest["title"], newest["sections"]) == ("Edit One and Three", ["One", "Three"])
 
 
