@@ -132,7 +132,7 @@ jobs:
           python-version: "3.12"
       - uses: ./.github/actions/setup-nfpm
       - name: System dependencies
-        run: sudo apt-get update && sudo apt-get install -y rpm apt-utils createrepo-c
+        run: sudo apt-get update && sudo apt-get install -y pandoc rpm apt-utils createrepo-c
       - run: uv run --extra test pytest -v tests/test_packages.py tests/test_repo.py
       - run: packaging/build-packages.sh dist
       - name: Install and convert on Debian and Fedora

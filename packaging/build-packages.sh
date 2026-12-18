@@ -15,6 +15,7 @@ version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$root/src/md2pdf/cli.py")"
 export MD2PDF_VERSION="$version"
 
 cd "$root"
+packaging/build-man.sh
 for packager in deb rpm; do
   nfpm package --config packaging/nfpm.yaml --packager "$packager" --target "$outdir"
 done

@@ -14,6 +14,8 @@ case "$pkg" in
 esac
 
 test "$(md2pdf --version)" = "md2pdf $version"
+test -s /usr/share/man/man1/md2pdf.1.gz
+test -s /usr/share/man/man7/md2pdf.7.gz
 cd "$(mktemp -d)"
 cat > smoke.md <<'MD'
 # Smoke test

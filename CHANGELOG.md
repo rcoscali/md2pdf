@@ -6,6 +6,17 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Man pages: `md2pdf(1)`, for the command line (every option, the exit
+  status, the environment and the files), and `md2pdf(7)`, for the Markdown
+  that md2pdf understands (the fenced blocks, the words that tune one, nested
+  blocks, math, tables, front matter and reports). They are written in
+  Markdown in `docs/man/`, compiled by `packaging/build-man.sh` with pandoc,
+  and installed by the deb and rpm packages in `/usr/share/man`. A test
+  fails when an option of `--help` is missing from the page, or the page
+  names one that does not exist.
+
 ### Fixed
 
 - Diagrams, trees and ASCII art inside a list item or a block quote are
