@@ -5322,7 +5322,7 @@ def convert(
             # given: its headings are what the outline has to say, numbers
             # included, which the Markdown alone does not tell.
             page = subprocess.run([*common, "-t", "html", "-o", "-"],
-                                  capture_output=True, text=True, cwd=md_dir)
+                                  capture_output=True, text=True, encoding="utf-8", cwd=md_dir)
             if page.returncode != 0:
                 print(f"Error: --check-bookmarks: pandoc failed:\n{page.stderr}",
                       file=sys.stderr)

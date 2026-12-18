@@ -193,3 +193,22 @@ def test_check_bookmarks_fails_when_a_stylesheet_renames_one(tmp_path):
     res, _out = _run(tmp_path, DOC, "--check-bookmarks", "--css", str(css))
     assert res.returncode != 0
     assert "A detail" in res.stderr
+
+
+def test_the_check_reads_pandoc_in_utf_8_whatever_the_locale(tmp_path, monkeypatch):
+    """pandoc writes UTF-8. Read in the locale's encoding, cp1252 on Windows,
+    an em dash in a heading became "â€”" and the check failed."""
+    seen = []
+    real = cli.subprocess.run
+
+    def run(args, *rest, **kwargs):
+        if "-t" in args and "html" in args and "-o" in args and "-" in args:
+            seen.append(kwargs.get("encoding"))
+        return real(args, *rest, **kwargs)
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    source = tmp_path / "dash.md"
+    source.write_text("# Guide\n\n## 1.0.0 — 2026-01-14\n\ntext\n", encoding="utf-8")
+    assert cli.convert(str(source), str(tmp_path / "dash.pdf"), check_bookmarks=True)
+    assert seen == ["utf-8"]
+
