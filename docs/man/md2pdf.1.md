@@ -93,6 +93,68 @@ conversion does not stop the others.
   specificity. Repeatable; the last one named wins. The path is resolved from
   the directory md2pdf runs in. A missing file is a warning, not an error.
 
+## Bookmarks
+
+**\--bookmarks-depth** *N*
+: Deepest heading level that gets a bookmark in the PDF outline. The default
+  is 6, every heading, whatever **\--toc-depth** is; 0 writes no outline.
+
+**\--check-bookmarks**
+: After the conversion, read the outline of the PDF back and fail if it is
+  not the headings of the document: same order, same levels, same text, down
+  to **\--bookmarks-depth**.
+
+## History
+
+**\--history**
+: Append a section that lists the amendments of the document, read from git:
+  what changed its source, when, in which sections and by whom. The Markdown
+  file is not modified. A shallow clone is refused, because a truncated
+  history would read as a complete one.
+
+**\--history-tags** *PATTERN*
+: Group the amendments by the release that first contained them: the tags
+  that match this git pattern, for example *v\**. Later amendments are listed
+  as unreleased. Without it there is one list.
+
+**\--history-unit** *UNIT*
+: What one amendment is. **merge** (the default) is whatever reached the main
+  line in one step: a merge or a pull request with its commits, or a commit
+  made on the main line. **commit** is every commit.
+
+**\--history-path** *PATH*
+: A file or directory that makes the document, relative to the current
+  directory. Repeatable. The default is the input file, followed through its
+  renames. Name here what the document is built from when that is more than
+  its Markdown file.
+
+**\--history-trailer** *KEY*
+: The commit trailer that words an amendment for a document, written
+  *KEY: <document id>: <text>*. The default is *Doc-Change*. Without one, the
+  title of the merge request or the subject of the commit is used.
+
+**\--history-id** *ID*
+: The document id that trailers name. The default is the path of the first
+  source, relative to the repository.
+
+**\--history-ignore-line** *REGEX*
+: A changed line that matches this pattern does not make an amendment, for
+  example a version stamp or a generation date. Repeatable. An amendment that
+  changes nothing else is left out.
+
+**\--history-title** *TEXT*
+: Heading of the section. The default is *History*.
+
+**\--history-extra** *FILE.json*
+: Lines to print under a version, computed by another tool: a JSON object of
+  version to list of lines, with *unreleased* for the amendments not released
+  yet.
+
+**\--history-json** *FILE*
+: Write the history as JSON to *FILE* (*-* for standard output) and stop: no
+  PDF is written, and the input file is optional when **\--history-path** is
+  given. It is for a tool that lays the history out itself.
+
 ## DOT diagrams
 
 **\--no-dot**

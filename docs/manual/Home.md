@@ -19,6 +19,7 @@ standard library.
 | [[Diagrams]] | `dot`, Mermaid, PlantUML, ASCII trees and box art |
 | [[Code-and-math]] | Syntax highlighting, language guessing, formula engines |
 | [[Report-documents]] | A cover, numbered headings, a printed table of contents, a house style |
+| [[Bookmarks-and-history]] | A bookmark panel that follows the headings, and the amendments of a document read from git |
 | [[Tables]] | Why a wide table used to overflow, and what md2pdf does about it |
 | [[Cache-and-engine]] | The pinned WeasyPrint and the render cache |
 | [[Packages]] | The signed apt and dnf repositories, and how to verify them |

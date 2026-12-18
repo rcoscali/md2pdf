@@ -4,9 +4,40 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.11.0] - 2026-12-18
 
 ### Added
+
+- `--history` appends the amendments of the document, read from git: the
+  merge requests, pull requests or main-line commits that changed its
+  source, each with its date, its wording, the sections it touched and its
+  authors. `--history-tags PATTERN` groups them by release, with the
+  unreleased ones first. The wording is the title of the request, or a
+  `Doc-Change: <document id>: <text>` commit trailer (`--history-trailer`,
+  `--history-id`). `--history-ignore-line REGEX` leaves out an amendment that
+  only moves a version stamp, `--history-path` names the sources of a
+  document made of several files, and `--history-unit commit` lists every
+  commit. `--history-json FILE` writes the data and converts nothing, and
+  `--history-extra FILE.json` prints lines computed by another tool under a
+  version. The Markdown file is never modified. A shallow clone is refused,
+  because a truncated history would read as a complete one.
+- `--bookmarks-depth N` sets the deepest heading level bookmarked in the PDF
+  outline (default 6, every heading; 0 writes no outline).
+- `--check-bookmarks` reads the outline of the PDF back and fails, with a
+  diff, when it is not the headings of the document: order, level and text,
+  section numbers included.
+- The table of contents has a bookmark, `Table of contents`, at the top of
+  the outline.
+- `docs/manual/Bookmarks-and-history.md`, a manual page for both.
+- The manual is built with both. Its PDF ends with *History of this manual*,
+  the amendments of `docs/manual/` by release, and its build fails when the
+  bookmark panel is not the headings of the pages. A release, which only
+  moves the version in the install commands, is not listed as an amendment.
+  `build-manual.py --no-history` builds from a shallow clone, which cannot
+  give the chapter. The `docs` and `repo` workflows fetch the whole history
+  for it, and the build reads the outline back: it fails when the manual
+  does not end with its history or when the history names no release. A
+  pull request that changes the CLI builds the manual too.
 
 - Man pages: `md2pdf(1)`, for the command line (every option, the exit
   status, the environment and the files), and `md2pdf(7)`, for the Markdown
@@ -18,6 +49,16 @@ uses [Semantic Versioning](https://semver.org/).
   names one that does not exist.
 
 ### Changed
+
+- The outline carries the title once. The title block and the document's
+  first heading both print the title and both were bookmarked; the title
+  block no longer is when a level-1 heading says the title. A PDF converted
+  from the same Markdown therefore has one bookmark fewer and one more for
+  the table of contents.
+- `docs/manual/build-manual.py` renders with the md2pdf of the tree
+  (`.venv/bin/md2pdf`, else the module of `src/`) and no longer falls back to
+  the one found on `PATH`, which may be a release older than the manual it is
+  asked to render.
 
 - The packages install `README.md` and `CHANGELOG.md` compressed
   (`README.md.gz`, `CHANGELOG.md.gz` in `/usr/share/doc/md2pdf/`). The

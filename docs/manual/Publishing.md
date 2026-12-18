@@ -66,12 +66,17 @@ artifact in print.
 
 ```sh
 python3 docs/manual/build-manual.py                 # build the PDF
+python3 docs/manual/build-manual.py --no-history    # from a shallow clone
 python3 docs/manual/build-manual.py --print-source  # show the Markdown
 ```
 
 The pages are rendered with `docs/manual/manual.css`, which turns the YAML
 title block into the cover and keeps the table of contents.
 [[Report-documents]] explains the recipe; the stylesheet is its application.
+
+The renderer is the md2pdf of the tree, never the one installed on the
+machine: `.venv/bin/md2pdf` when `uv sync` made it, the module of `src/`
+otherwise. A manual is rendered by the version it describes.
 
 The PDF is not committed: its cover carries the build date, so a rebuild would
 always differ. It is produced locally by the command above, and attached to
@@ -80,6 +85,65 @@ every run of the `docs` workflow as the `md2pdf-manual` artifact.
 Review the result before pushing: `pdftoppm -png` renders every page, and a
 table's last column is what usually goes wrong. `pdftotext -bbox` gives the
 right edge of every word, to compare with the page width.
+
+## The outline and the history of the manual
+
+The PDF is built with the two features [[Bookmarks-and-history]] describes,
+so that the manual is also their running example.
+
+**The outline is checked.** `manual.css` restyles every heading, and a rule
+too many could drop a bookmark or rename one. The build passes
+`--check-bookmarks`: it fails when the bookmark panel is not the headings of
+the pages.
+
+**The last chapter is the history of the manual.** *History of this manual*
+is written nowhere: md2pdf reads it from git while it renders.
+
+```sh
+md2pdf … --history --history-path docs/manual --history-id manual \
+  --history-tags 'v*' --history-title 'History of this manual' \
+  --history-ignore-line '^(?:uv tool|pipx) install git\+https://…@v\d+\.\d+\.\d+$' …
+```
+
+- The document is the whole of `docs/manual/`: the pages, the stylesheet and
+  the build script. The file md2pdf converts is a concatenation written for
+  the build, and has no history of its own.
+- A commit that reached `main` is one row, and so is a pull request merged
+  with a merge commit. The rows are filed under the release, a `v*` tag, that
+  first contained them; what no release contains yet is `Unreleased`.
+- A release rewrites the version in the install commands and in the package
+  names, and nothing else. One `--history-ignore-line` per such line, anchored
+  at both ends, matches it: a release that only moves those versions is a
+  heading of the chapter and not a row of it. Any other edit of the same
+  lines is a row.
+- The row says the subject of the commit, or for a merge commit the title of
+  the pull request. When it speaks of the code, say what changed for the
+  reader of the manual in a `Doc-Change` line, in any commit of the pull
+  request:
+
+  ```
+  feat(cli): --frobnicate
+
+  Doc-Change: manual: The Options page lists --frobnicate
+  ```
+
+  A pull request merged by squash or by rebase leaves no merge commit: each
+  commit it puts on `main` is a row of its own, and its title is lost.
+
+The chapter needs the whole history of the repository. The workflows fetch it
+(`fetch-depth: 0`); a shallow clone is told to fetch the rest or to build with
+`--no-history`. A source archive has no history at all: the manual is then
+built without the chapter, with a warning, and so is a tree unpacked inside
+another repository, whose history is not the manual's.
+
+The build reads the outline of the PDF back after rendering: it fails when the
+manual does not end with its history, or when the history names no release,
+which is what a clone without its tags gives. The PDF of a pull request also
+has a first row of its own, `Merge <sha> into <sha>`: GitHub builds it from a
+merge it made for the check, which is not the commit `main` will get.
+
+The wiki has no such page. GitHub keeps the history of every wiki page, and
+the chapter is the history of the pages as one document.
 
 ## What the workflow does not do
 

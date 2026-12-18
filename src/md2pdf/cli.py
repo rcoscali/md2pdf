@@ -150,7 +150,7 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.10.2"
+__version__ = "1.11.0"
 
 import argparse
 import base64
@@ -158,7 +158,9 @@ import concurrent.futures
 import errno
 import glob
 import hashlib
+import difflib
 import html
+import html.parser
 import json
 import logging
 import os
@@ -4323,6 +4325,789 @@ def pinned_weasyprint() -> str:
         return exe
 
 
+# --- PDF outline (bookmarks) ------------------------------------------------
+#
+# WeasyPrint writes one bookmark per element whose `bookmark-level` is not
+# `none`; its default stylesheet gives h1..h6 the levels 1..6 and the element's
+# text as the label. md2pdf steers that with CSS (BOOKMARK_CSS below) and, for
+# --check-bookmarks, reads the outline back from the file it has just written.
+#
+# The reader is written here because md2pdf has no Python dependency, and it
+# only has to read the PDFs md2pdf produces: WeasyPrint (pydyf) puts every
+# non-stream object in compressed object streams, so the outline is not
+# greppable. It walks the objects, inflates the object streams, and follows
+# /Outlines -> /First -> /Next. It is not a general PDF parser: no encryption,
+# no incremental update, no xref repair.
+
+BOOKMARK_TOC_LABEL = "Table of contents"
+
+# The table of contents is bookmarked at the top level: it is a place of the
+# document a reader goes back to, and it has no heading of its own to carry a
+# bookmark. `bookmark-state: closed` would hide nothing: it has no children.
+BOOKMARK_TOC_CSS = f"""\
+
+/* --- bookmarks ------------------------------------------------------------ */
+nav#TOC, nav[role="doc-toc"] {{ bookmark-level: 1; bookmark-label: "{BOOKMARK_TOC_LABEL}"; }}
+"""
+
+# The title block prints the title that the document's own first heading prints
+# again in the body. One bookmark is enough, and the heading's is the one the
+# sections nest under.
+BOOKMARK_NO_TITLE_BLOCK_CSS = """\
+#title-block-header h1.title { bookmark-level: none; }
+"""
+
+BOOKMARK_MAX_DEPTH = 6
+
+
+def bookmark_css(depth: int, title_is_a_heading: bool) -> str:
+    """The stylesheet that shapes the outline, for a depth of 0 to 6."""
+    css = BOOKMARK_TOC_CSS if depth > 0 else (
+        '\nnav#TOC, nav[role="doc-toc"] { bookmark-level: none; }\n')
+    if title_is_a_heading or depth == 0:
+        css += BOOKMARK_NO_TITLE_BLOCK_CSS
+    dropped = [f"h{n}" for n in range(depth + 1, BOOKMARK_MAX_DEPTH + 1)]
+    if dropped:
+        css += ", ".join(dropped) + " { bookmark-level: none; }\n"
+    return css
+
+
+_PDF_WS = b" \t\r\n\x0c\x00"
+_PDF_DELIM = b"()<>[]{}/%"
+
+
+_PDF_REF_TAIL = re.compile(
+    rb"[ \t\r\n\x0c\x00]+(\d+)[ \t\r\n\x0c\x00]+R(?![^ \t\r\n\x0c\x00()<>\[\]{}/%])")
+
+
+class _PdfRef(tuple):
+    """An indirect reference `N G R`, kept apart from a plain number."""
+
+
+def _pdf_parse(data: bytes, pos: int = 0):
+    """Parse one PDF object at `pos`; return (value, position after it).
+
+    Names come back as str with their slash, strings as bytes, dictionaries as
+    dict keyed by name, references as _PdfRef((number, generation)).
+    """
+    n = len(data)
+    while pos < n and data[pos] in _PDF_WS:
+        pos += 1
+    if pos >= n:
+        raise ValueError("unexpected end of PDF object")
+    c = data[pos:pos + 1]
+    if data[pos:pos + 2] == b"<<":
+        pos += 2
+        out = {}
+        while True:
+            while pos < n and data[pos] in _PDF_WS:
+                pos += 1
+            if data[pos:pos + 2] == b">>":
+                return out, pos + 2
+            key, pos = _pdf_parse(data, pos)
+            value, pos = _pdf_parse(data, pos)
+            out[key] = value
+    if c == b"[":
+        pos += 1
+        items = []
+        while True:
+            while pos < n and data[pos] in _PDF_WS:
+                pos += 1
+            if data[pos:pos + 1] == b"]":
+                return items, pos + 1
+            value, pos = _pdf_parse(data, pos)
+            items.append(value)
+    if c == b"/":
+        end = pos + 1
+        while end < n and data[end] not in _PDF_WS and data[end] not in _PDF_DELIM:
+            end += 1
+        return data[pos:end].decode("latin-1"), end
+    if c == b"(":
+        depth, pos, buf = 1, pos + 1, bytearray()
+        escapes = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
+        while pos < n:
+            ch = data[pos:pos + 1]
+            if ch == b"\\":
+                nxt = data[pos + 1:pos + 2]
+                if nxt in escapes:
+                    buf += escapes[nxt]
+                    pos += 2
+                elif nxt.isdigit():
+                    end = pos + 2
+                    while end < pos + 4 and data[end:end + 1].isdigit():
+                        end += 1
+                    buf.append(int(data[pos + 1:end], 8) & 0xFF)
+                    pos = end
+                elif nxt in (b"\n", b"\r"):
+                    pos += 3 if data[pos + 1:pos + 3] == b"\r\n" else 2
+                else:
+                    buf += nxt
+                    pos += 2
+                continue
+            if ch == b"(":
+                depth += 1
+            elif ch == b")":
+                depth -= 1
+                if depth == 0:
+                    return bytes(buf), pos + 1
+            buf += ch
+            pos += 1
+        raise ValueError("unterminated PDF string")
+    if c == b"<":
+        end = data.index(b">", pos)
+        digits = bytes(b for b in data[pos + 1:end] if b not in _PDF_WS)
+        if len(digits) % 2:
+            digits += b"0"
+        return bytes.fromhex(digits.decode("ascii")), end + 1
+    end = pos
+    while end < n and data[end] not in _PDF_WS and data[end] not in _PDF_DELIM:
+        end += 1
+    token = data[pos:end]
+    if token in (b"true", b"false"):
+        return token == b"true", end
+    if token == b"null":
+        return None, end
+    try:
+        number = int(token)
+    except ValueError:
+        return float(token), end
+    # `N G R` is a reference; a lone integer is followed by something else.
+    m = _PDF_REF_TAIL.match(data, end)
+    if m and number >= 0:
+        return _PdfRef((number, int(m.group(1)))), m.end()
+    return number, end
+
+
+# PDFDocEncoding is Latin-1 except in these two ranges (PDF 32000-1, D.2).
+# pydyf writes UTF-16, but a PDF assembled from md2pdf's by another tool may
+# re-encode a title: pypdf writes an em dash as the single byte 0x84.
+_PDFDOC = dict(zip(
+    list(range(0x18, 0x20)) + list(range(0x80, 0x9F)) + [0xA0],
+    "\u02d8\u02c7\u02c6\u02d9\u02dd\u02db\u02da\u02dc"
+    "\u2022\u2020\u2021\u2026\u2014\u2013\u0192\u2044\u2039\u203a\u2212\u2030"
+    "\u201e\u201c\u201d\u2018\u2019\u201a\u2122\ufb01\ufb02\u0141\u0152\u0160"
+    "\u0178\u017d\u0131\u0142\u0153\u0161\u017e"
+    "\u20ac"))
+
+
+def _pdf_text(raw: bytes) -> str:
+    """A PDF text string: UTF-16BE or UTF-8 behind its mark, else PDFDocEncoding."""
+    if raw[:2] == b"\xfe\xff":
+        return raw[2:].decode("utf-16-be", errors="replace")
+    if raw[:3] == b"\xef\xbb\xbf":
+        return raw[3:].decode("utf-8", errors="replace")
+    return "".join(_PDFDOC.get(byte) or chr(byte) for byte in raw)
+
+
+def _pdf_objects(data: bytes) -> dict[int, object]:
+    """Every object of the file, those of the object streams included."""
+    objects: dict[int, object] = {}
+    for m in re.finditer(rb"(?<![0-9])(\d+)[ \t\r\n]+(\d+)[ \t\r\n]+obj\b", data):
+        number = int(m.group(1))
+        try:
+            value, end = _pdf_parse(data, m.end())
+        except (ValueError, IndexError):
+            continue
+        objects[number] = value
+        if not isinstance(value, dict) or value.get("/Type") != "/ObjStm":
+            continue
+        start = data.find(b"stream", end)
+        if start < 0:
+            continue
+        start += len(b"stream")
+        start += 2 if data[start:start + 2] == b"\r\n" else 1
+        length = value.get("/Length")
+        if not isinstance(length, int):
+            continue
+        body = data[start:start + length]
+        if value.get("/Filter") == "/FlateDecode":
+            try:
+                body = zlib.decompress(body)
+            except zlib.error:
+                continue
+        elif "/Filter" in value:
+            continue
+        first, count = value.get("/First"), value.get("/N")
+        if not isinstance(first, int) or not isinstance(count, int):
+            continue
+        header = body[:first].split()
+        for index in range(count):
+            try:
+                inner, offset = int(header[2 * index]), int(header[2 * index + 1])
+                objects[inner], _end = _pdf_parse(body, first + offset)
+            except (ValueError, IndexError):
+                continue
+    return objects
+
+
+def pdf_outline(path: str) -> list[tuple[int, str]]:
+    """The outline of a PDF as (level, title) pairs in reading order, level 1
+    being the top; an empty list when the file has no outline."""
+    with open(path, "rb") as f:
+        data = f.read()
+    objects = _pdf_objects(data)
+
+    def deref(value):
+        seen = 0
+        while isinstance(value, _PdfRef) and seen < 32:
+            value = objects.get(value[0])
+            seen += 1
+        return value
+
+    catalog = next((o for o in objects.values()
+                    if isinstance(o, dict) and o.get("/Type") == "/Catalog"), None)
+    if not catalog:
+        return []
+    root = deref(catalog.get("/Outlines"))
+    if not isinstance(root, dict):
+        return []
+    flat: list[tuple[int, str]] = []
+    visited: set[int] = set()
+
+    def walk(ref, level: int) -> None:
+        while isinstance(ref, _PdfRef) and ref[0] not in visited:
+            visited.add(ref[0])
+            item = deref(ref)
+            if not isinstance(item, dict):
+                return
+            title = deref(item.get("/Title"))
+            flat.append((level, _pdf_text(title) if isinstance(title, bytes) else ""))
+            walk(item.get("/First"), level + 1)
+            ref = item.get("/Next")
+
+    walk(root.get("/First"), 1)
+    return flat
+
+
+def title_is_a_heading(source: str, title: str) -> bool:
+    """True when a level-1 heading of the document prints the title itself.
+
+    Compared as md2pdf derives a title from a heading (`extract_title`), so a
+    title taken from the first heading always matches, and a frontmatter title
+    matches only a heading that says the same thing.
+    """
+    lines = source.split("\n")
+    for index, kind in _fence_scan(lines):
+        if kind != "text":
+            continue
+        m = re.match(r"^#\s+(.+?)\s*#*\s*$", lines[index])
+        if m and re.sub(r"[`*_]", "", m.group(1)).strip() == title:
+            return True
+    return False
+
+
+class _OutlineOfHtml(html.parser.HTMLParser):
+    """The outline WeasyPrint is expected to write for an HTML page: one entry
+    per h1..h6 in document order, and one for the table of contents."""
+
+    def __init__(self, depth: int, skip_title_block: bool):
+        super().__init__(convert_charrefs=True)
+        self.depth = depth
+        self.skip_title_block = skip_title_block
+        self.entries: list[tuple[int, str]] = []
+        self._level = 0
+        self._text: list[str] = []
+        self._skip = False
+        self._in_title_block = 0
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "header" and attributes.get("id") == "title-block-header":
+            self._in_title_block = 1
+        if tag == "nav" and (attributes.get("id", "").endswith("TOC")
+                             or attributes.get("role") == "doc-toc"):
+            if self.depth > 0:
+                self.entries.append((1, BOOKMARK_TOC_LABEL))
+        if re.fullmatch(r"h[1-6]", tag) and not self._level:
+            self._level = int(tag[1])
+            self._text = []
+            self._skip = (self._level > self.depth
+                          or (self._in_title_block and self.skip_title_block))
+
+    def handle_endtag(self, tag):
+        if tag == "header":
+            self._in_title_block = 0
+        if self._level and tag == f"h{self._level}":
+            if not self._skip:
+                self.entries.append((self._level, " ".join("".join(self._text).split())))
+            self._level = 0
+
+    def handle_data(self, data):
+        if self._level:
+            self._text.append(data)
+
+
+def expected_outline(page: str, depth: int, skip_title_block: bool) -> list[tuple[int, str]]:
+    collector = _OutlineOfHtml(depth, skip_title_block)
+    collector.feed(page)
+    collector.close()
+    return collector.entries
+
+
+def outline_mismatch(expected: list[tuple[int, str]],
+                     found: list[tuple[int, str]]) -> str | None:
+    """None when the two outlines agree, else a unified diff of them."""
+    def lines(outline):
+        return [f"{'  ' * (level - 1)}{level} {' '.join(title.split())}"
+                for level, title in outline]
+    want, got = lines(expected), lines(found)
+    if want == got:
+        return None
+    return "\n".join(difflib.unified_diff(
+        want, got, "headings of the document", "bookmarks of the PDF", lineterm=""))
+
+
+# --- document history, from git ---------------------------------------------
+#
+# A revision table typed by hand says what its author remembered. --history
+# says what was committed: the amendments that changed the sources of a
+# document, grouped by released version.
+#
+# An AMENDMENT is, by default, whatever reached the main line in one step: a
+# merge commit together with the commits it brought (a merge request, a pull
+# request), or a commit made on the main line itself. That is the unit a
+# reviewer approved, and its title was written for a reader. The main line is
+# the first-parent chain of HEAD.
+#
+# Everything is computed from the repository at the time of the conversion and
+# nothing is written back into the Markdown: a committed history section would
+# change with every commit, including the one that commits it.
+
+HISTORY_DEFAULT_TRAILER = "Doc-Change"
+HISTORY_DEFAULT_TITLE = "History"
+HISTORY_UNITS = ("merge", "commit")
+HISTORY_UNRELEASED = "unreleased"
+_GIT_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+class HistoryError(Exception):
+    """The history of a document cannot be established."""
+
+
+class ShallowHistoryError(HistoryError):
+    """The history exists but this clone holds only its end: fetch the rest.
+
+    Unlike a file outside any repository, this one is not converted without
+    the section: the history was asked for, and a full clone would give it.
+    """
+
+
+def _git(cwd: str, *args: str, check: bool = True) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-c", "core.quotepath=off", *args], cwd=cwd,
+            capture_output=True)
+    except OSError as exc:
+        raise HistoryError(f"git cannot be run: {exc}") from None
+    if result.returncode != 0:
+        if check:
+            raise HistoryError(f"git {' '.join(args[:2])} failed: "
+                               f"{result.stderr.decode('utf-8', 'replace').strip()}")
+        return ""
+    # Decoded here, not by subprocess: text mode turns a lone CR into a line
+    # break, and a changed line that holds one would be read as two rows.
+    return result.stdout.decode("utf-8", "replace")
+
+
+def _markdown_headings(text: str) -> list[tuple[int, str]]:
+    """(line number from 1, plain text) of every ATX heading outside code."""
+    lines = text.split("\n")
+    found = []
+    for index, kind in _fence_scan(lines):
+        if kind != "text":
+            continue
+        m = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", lines[index])
+        if m:
+            found.append((index + 1, re.sub(r"[`*_]", "", m.group(1)).strip()))
+    return found
+
+
+def _significant_changes(diff: str, ignore: list[re.Pattern]
+                         ) -> tuple[dict[str, list[int] | None], set[str]]:
+    """The lines an amendment really changed, per file of a `git diff -U0`.
+
+    Returns ({path: [line numbers on the new side]}, {paths it created}), a
+    path being present only when at least one changed line is neither blank
+    nor matched by `ignore`; None stands for a binary file. A removed line is
+    counted at the new-side position it was removed from.
+    """
+    changes: dict[str, list[int] | None] = {}
+    created: set[str] = set()
+    path, line, from_nothing = None, 0, False
+    # A hunk says how many lines it removes and adds, and that count is what
+    # tells its rows from a header: a removed "-- flag" reads "--- flag" and
+    # an added "++ x" reads "+++ x", as the two lines that name a file do.
+    removed_left = added_left = 0
+    for row in diff.split("\n"):
+        sign = row[:1]
+        if (sign == "-" and removed_left) or (sign == "+" and added_left):
+            if sign == "-":
+                removed_left -= 1
+            else:
+                added_left -= 1
+            body = row[1:]
+            if (path is not None and body.strip()
+                    and not any(pattern.search(body) for pattern in ignore)):
+                existing = changes.setdefault(path, [])
+                if existing is not None:
+                    existing.append(line)
+            if sign == "+":
+                line += 1
+            continue
+        if sign == "\\":
+            continue                       # "\ No newline at end of file"
+        removed_left = added_left = 0
+        if row.startswith(("+++ ", "--- ")):
+            # git ends a name that holds a space with a tab.
+            row = row.rstrip("\t")
+            if row[4:5] == '"' and row.endswith('"') and len(row) > 5:
+                # ...and writes in C quotes a name that holds a quote, a
+                # backslash or a control character.
+                row = row[:4] + re.sub(
+                    r"\\(.)", lambda m: {"t": "\t", "n": "\n", "r": "\r"}.get(m.group(1), m.group(1)),
+                    row[5:-1])
+        if row.startswith("diff --git "):
+            path, from_nothing = None, False
+        elif row.startswith("+++ "):
+            if row[4:] != "/dev/null":
+                path = row[6:] if row[4:6] == "b/" else row[4:]
+                if from_nothing:
+                    created.add(path)
+        elif row.startswith("--- "):
+            from_nothing = row[4:] == "/dev/null"
+            # A deleted file has no new side: remember its old name.
+            if path is None and not from_nothing:
+                path = row[6:] if row[4:6] == "a/" else row[4:]
+        elif row.startswith("Binary files ") and row.endswith(" differ"):
+            m = re.match(r"^Binary files (?:a/)?(.*?) and (?:b/)?(.*?) differ$", row)
+            if m:
+                changes[m.group(2) if m.group(2) != "/dev/null" else m.group(1)] = None
+        elif row.startswith("@@ "):
+            m = re.match(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", row)
+            if m:
+                removed_left = int(m.group(1) or 1)
+                line = int(m.group(2)) or 1
+                added_left = int(m.group(3) or 1)
+    return changes, created & set(changes)
+
+
+def _trailer_values(messages: str, key: str) -> list[str]:
+    """The values of the lines `key: value` of commit messages.
+
+    git takes the last paragraph of a message for its trailers. A forge that
+    squashes, or a tool that signs, appends its own after a blank line, and
+    the ones written before are then no longer trailers for git: the wording
+    of an amendment would be dropped without a word. So a line that starts
+    with the key is read wherever it stands. The key is matched whatever its
+    case, and a value runs over the indented lines that follow it, both as
+    git does.
+    """
+    opening = re.compile(rf"^{re.escape(key)}[ \t]*:[ \t]*(.*)$", re.IGNORECASE)
+    values: list[str] = []
+    current: list[str] | None = None
+    for line in messages.replace("\x00", "\n\n").split("\n"):
+        m = opening.match(line)
+        if m:
+            current = [m.group(1).strip()]
+            values.append("")
+        elif current is not None and line[:1] in (" ", "\t") and line.strip():
+            current.append(line.strip())
+        else:
+            current = None
+            continue
+        values[-1] = " ".join(part for part in current if part)
+    return values
+
+
+def _amendment_identity(message: str, short: str, merge: bool) -> tuple[str, str]:
+    """(reference, title) of an amendment, from the message of the commit that
+    put it on the main line: the request's number and title where a forge wrote
+    them, else the abbreviated commit and its subject."""
+    lines = message.strip().split("\n")
+    subject = lines[0].strip() if lines else ""
+    body = [line.strip() for line in lines[1:] if line.strip()]
+    gitlab = re.search(r"^See merge request \S*!(\d+)\s*$", message, re.MULTILINE)
+    if gitlab:
+        described = [line for line in body if not line.startswith("See merge request ")]
+        if merge and re.match(r"^Merge branch ", subject) and described:
+            return f"!{gitlab.group(1)}", described[0]
+        return f"!{gitlab.group(1)}", subject
+    github = re.match(r"^Merge pull request #(\d+) from \S+", subject)
+    if github:
+        return f"#{github.group(1)}", body[0] if body else subject
+    squashed = re.match(r"^(.*\S)\s+\(#(\d+)\)$", subject)
+    if squashed:
+        return f"#{squashed.group(2)}", squashed.group(1)
+    return short, subject
+
+
+def collect_history(
+    paths: list[str],
+    *,
+    cwd: str = ".",
+    unit: str = "merge",
+    tags: str | None = None,
+    trailer: str = HISTORY_DEFAULT_TRAILER,
+    doc_id: str | None = None,
+    ignore_lines: list[str] | tuple[str, ...] = (),
+    extra: dict[str, list[str]] | None = None,
+) -> dict:
+    """The history of the document made of `paths` (files or directories,
+    relative to `cwd`), newest first. See the comment above for the model."""
+    if unit not in HISTORY_UNITS:
+        raise HistoryError(f"unknown unit '{unit}'")
+    try:
+        ignore = [re.compile(pattern) for pattern in ignore_lines]
+    except re.error as exc:
+        raise HistoryError(f"invalid --history-ignore-line pattern: {exc}") from None
+    cwd = os.path.abspath(cwd)
+    top = _git(cwd, "rev-parse", "--show-toplevel", check=False).strip()
+    if not top:
+        raise HistoryError(f"'{cwd}' is not in a git repository")
+    if _git(top, "rev-parse", "--is-shallow-repository").strip() == "true":
+        raise ShallowHistoryError(
+            "the repository is a shallow clone: its history is truncated and "
+            "would be printed as if it were complete (fetch with --unshallow, "
+            "or clone with full depth)")
+
+    relative = []
+    for path in paths:
+        rel = os.path.relpath(os.path.abspath(os.path.join(cwd, path)), top)
+        if rel.startswith(".."):
+            raise HistoryError(f"'{path}' is outside the repository '{top}'")
+        relative.append(rel.replace(os.sep, "/"))
+    history = {
+        "document": doc_id or (relative[0] if relative else ""),
+        "paths": relative,
+        "unit": unit,
+        "head": _git(top, "rev-parse", "-q", "--verify", "HEAD", check=False).strip(),
+        "versions": [],
+    }
+    if not history["head"] or not relative:
+        return history
+
+    # Every name the files ever had, so that a rename does not cut the history.
+    names = set(relative)
+    for rel in relative:
+        if not os.path.isdir(os.path.join(top, rel)):
+            names.update(name for name in _git(
+                top, "log", "--follow", "--name-only", "--format=", "HEAD", "--", rel,
+                check=False).split("\n") if name)
+    pathspec = sorted(names)
+    touching = set(_git(top, "log", "--full-history", "--no-merges", "--format=%H",
+                        "HEAD", "--", *pathspec).split())
+    if not touching:
+        return history
+
+    main_line = []
+    for row in _git(top, "log", "--first-parent",
+                    "--format=%H%x1f%h%x1f%cs%x1f%P", "HEAD").split("\n"):
+        if row:
+            sha, short, day, parents = row.split("\x1f")
+            main_line.append((sha, short, day, parents.split()))
+
+    candidates = []      # (sha, short, day, first parent, merge?, touching members)
+    if unit == "commit":
+        on_main = {entry[0]: entry for entry in main_line}
+        for row in _git(top, "log", "--full-history", "--no-merges", "--topo-order",
+                        "--format=%H%x1f%h%x1f%cs%x1f%P", "HEAD", "--", *pathspec).split("\n"):
+            if row:
+                sha, short, day, parents = row.split("\x1f")
+                first = parents.split()[0] if parents else None
+                candidates.append((sha, short, on_main.get(sha, (0, 0, day))[2], first, False, [sha]))
+    else:
+        for sha, short, day, parents in main_line:
+            if len(parents) > 1:
+                brought = _git(top, "rev-list", sha, "--not", parents[0]).split()
+                members = [commit for commit in brought if commit in touching]
+            else:
+                members = [sha] if sha in touching else []
+            if members:
+                candidates.append((sha, short, day, parents[0] if parents else None,
+                                   len(parents) > 1, members))
+
+    version_of: dict[str, tuple[str, str | None, str | None]] = {}
+
+    def version(sha: str) -> tuple[str | None, str | None, str | None]:
+        if not tags:
+            return None, None, None
+        released = _git(top, "tag", "--list", tags, "--contains", sha, "--merged", "HEAD",
+                        "--sort=version:refname").split("\n")[0].strip()
+        if not released:
+            return HISTORY_UNRELEASED, None, None
+        if released not in version_of:
+            # The tagger's date for an annotated tag, the commit's for a
+            # lightweight one: the day the release was made.
+            version_of[released] = (
+                re.sub(r"^[^0-9]*", "", released) or released, released,
+                _git(top, "for-each-ref", "--format=%(creatordate:short)",
+                     f"refs/tags/{released}").strip())
+        return version_of[released]
+
+    headings_at: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    source_at: dict[tuple[str, str], str] = {}
+    groups: dict[str | None, dict] = {}
+    for sha, short, day, first_parent, merge, members in candidates:
+        diff = _git(top, "diff", "--no-color", "--no-ext-diff", "-w", "-M", "-U0",
+                    "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/",
+                    first_parent or _GIT_EMPTY_TREE, sha, "--", *pathspec)
+        changed, new_files = _significant_changes(diff, ignore)
+        if not changed:
+            continue                       # a stamp, a rename, white space
+        # The amendment that brings the document says so, rather than naming
+        # every heading of a new file as touched.
+        created = bool(new_files) and not (first_parent and _git(
+            top, "ls-tree", "--name-only", first_parent, "--", *pathspec,
+            check=False).strip())
+
+        sections: list[str] = []
+        for path in sorted(changed):
+            lines = changed[path]
+            if (created or lines is None
+                    or not path.lower().endswith((".md", ".markdown"))):
+                continue
+            if (sha, path) not in headings_at:
+                source_at[(sha, path)] = _git(top, "show", f"{sha}:{path}", check=False)
+                headings_at[(sha, path)] = _markdown_headings(source_at[(sha, path)])
+            headings = headings_at[(sha, path)]
+            if path in new_files:
+                # A file the amendment adds is named by its title: every one
+                # of its headings is new, and listing them says nothing more.
+                # The title is its shallowest heading, or headings.
+                rows = source_at[(sha, path)].split("\n")
+                depth = {at: len(rows[at - 1]) - len(rows[at - 1].lstrip("#"))
+                         for at, _text in headings}
+                for at, text in headings:
+                    if depth[at] == min(depth.values()) and text not in sections:
+                        sections.append(text)
+                continue
+            for number in sorted(set(lines)):
+                above = [text for at, text in headings if at <= number]
+                if above and above[-1] not in sections:
+                    sections.append(above[-1])
+        # In document order when a single file is concerned, which is the
+        # common case; several files keep the order of their names.
+        if len([p for p in changed if changed[p] is not None]) == 1:
+            path = next(p for p in changed if changed[p] is not None)
+            order = {text: at for at, text in reversed(headings_at.get((sha, path), []))}
+            sections.sort(key=lambda text: order.get(text, 0))
+
+        message = _git(top, "show", "-s", "--format=%B", sha)
+        reference, title = _amendment_identity(message, short, merge)
+        text = title
+        if trailer:
+            # Any commit of the amendment may carry the trailer, the merge
+            # commit included, not only those that touched the document.
+            carriers = ([sha] + _git(top, "rev-list", sha, "--not", first_parent).split()
+                        if merge and first_parent else [sha])
+            messages = _git(top, "show", "-s", "--format=%B%x00",
+                            *dict.fromkeys(carriers)).split("\x00")
+            prefix = history["document"] + ":"
+            # Oldest commit first, the merge last; the lines of one commit in
+            # the order they were written.
+            said = [value[len(prefix):].strip()
+                    for message in reversed(messages)
+                    for value in _trailer_values(message, trailer)
+                    if value.startswith(prefix) and value[len(prefix):].strip()]
+            if said:
+                text = "; ".join(dict.fromkeys(said))
+        authors = sorted({name for name in _git(
+            top, "show", "-s", "--format=%aN", *members).split("\n") if name})
+
+        label, tag, tagged = version(sha)
+        group = groups.setdefault(label, {
+            "version": label, "tag": tag, "date": tagged, "amendments": [], "extra": []})
+        group["amendments"].append({
+            "id": reference, "kind": "merge" if merge else "commit", "sha": sha,
+            "date": day, "title": title, "text": text, "authors": authors,
+            "commits": len(members), "sections": sections, "created": created,
+        })
+
+    for label, lines in (extra or {}).items():
+        if label in groups:
+            groups[label]["extra"] = [str(line) for line in lines]
+    history["versions"] = list(groups.values())
+    return history
+
+
+@dataclass(frozen=True)
+class HistoryOptions:
+    """What --history and its companions ask for."""
+    paths: tuple[str, ...] = ()
+    unit: str = "merge"
+    tags: str | None = None
+    trailer: str = HISTORY_DEFAULT_TRAILER
+    doc_id: str | None = None
+    ignore_lines: tuple[str, ...] = ()
+    extra: dict | None = None
+    title: str = HISTORY_DEFAULT_TITLE
+
+    def collect(self, input_path: str | None) -> dict:
+        """The history of `input_path`, or of the paths named with
+        --history-path when there are some."""
+        if self.paths:
+            return collect_history(
+                list(self.paths), cwd=".", unit=self.unit, tags=self.tags,
+                trailer=self.trailer, doc_id=self.doc_id,
+                ignore_lines=self.ignore_lines, extra=self.extra)
+        if not input_path:
+            raise HistoryError("no document: give an input file or --history-path")
+        folder, name = os.path.split(os.path.abspath(input_path))
+        return collect_history(
+            [name], cwd=folder, unit=self.unit, tags=self.tags, trailer=self.trailer,
+            doc_id=self.doc_id, ignore_lines=self.ignore_lines, extra=self.extra)
+
+
+# What pandoc would read as Markdown in a table cell: a wording such as
+# "--fast" became an en dash and "<id>" an HTML tag. A cell says its text.
+_HISTORY_MARKDOWN = re.compile(r"([\\`*_\[\]<>~^$|@&\"'#!+=-])")
+
+
+def _history_cell(text: str) -> str:
+    return _HISTORY_MARKDOWN.sub(r"\\\1", " ".join(str(text).split()))
+
+
+# A table cell is not the place for twenty headings: the JSON keeps them all.
+HISTORY_SECTIONS_SHOWN = 5
+
+
+def _history_sections(amendment: dict) -> str:
+    if amendment.get("created"):
+        return "new document"
+    sections = amendment["sections"]
+    if len(sections) <= HISTORY_SECTIONS_SHOWN + 1:
+        return "; ".join(sections)
+    return ("; ".join(sections[:HISTORY_SECTIONS_SHOWN])
+            + f"; … ({len(sections) - HISTORY_SECTIONS_SHOWN} more)")
+
+
+def history_markdown(history: dict, title: str = HISTORY_DEFAULT_TITLE, level: int = 2) -> str:
+    """The history as a Markdown section, or '' when there is nothing to say."""
+    if not any(version["amendments"] for version in history["versions"]):
+        return ""
+    out = [f"{'#' * level} {title}", ""]
+    for version in history["versions"]:
+        if not version["amendments"]:
+            continue
+        if version["version"] is not None:
+            name = ("Unreleased" if version["version"] == HISTORY_UNRELEASED
+                    else version["version"])
+            out += [f"{'#' * (level + 1)} {name}"
+                    + (f" — {version['date']}" if version["date"] else ""), ""]
+        if version["extra"]:
+            out += [f"- {_history_cell(line)}" for line in version["extra"]] + [""]
+        out += ["| Date | Change | Ref. | Sections | Author |",
+                "|---|---|---|---|---|"]
+        for a in version["amendments"]:
+            reference = a["id"] if a["id"][:1] in "!#" else f"`{a['id']}`"
+            out.append("| " + " | ".join([
+                a["date"], _history_cell(a["text"]), reference,
+                _history_cell(_history_sections(a)),
+                _history_cell(", ".join(a["authors"]))]) + " |")
+        out.append("")
+    return "\n".join(out)
+
+
 def convert(
     input_path: str,
     output_path: str,
@@ -4350,9 +5135,34 @@ def convert(
     number_sections: bool = False,
     toc_leaders: bool = False,
     toc_page: bool = False,
+    bookmarks_depth: int = BOOKMARK_MAX_DEPTH,
+    check_bookmarks: bool = False,
+    history: HistoryOptions | None = None,
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
+
+    if history:
+        # Appended to the text that is converted, never to the file: every
+        # later step (title, headings, bookmarks) sees one document.
+        try:
+            collected = history.collect(input_path)
+            title_heading = title_is_a_heading(source, extract_title(source, fallback=""))
+            section = history_markdown(collected, history.title,
+                                       level=2 if title_heading else 1)
+            if section:
+                source = source.rstrip("\n") + "\n\n" + section
+            else:
+                print(f"Warning: no history: git records no change of "
+                      f"{', '.join(collected['paths'])}; the section is left out.",
+                      file=sys.stderr)
+        except ShallowHistoryError as exc:
+            # Converting without the section would give a document that looks
+            # complete; the history was asked for, and a full clone gives it.
+            print(f"Error: --history: {exc}", file=sys.stderr)
+            return False
+        except HistoryError as exc:
+            print(f"Warning: no history: {exc}; the section is left out.", file=sys.stderr)
 
     started = time.monotonic()
     cache_stats_reset()
@@ -4419,6 +5229,8 @@ def convert(
 
     title = extract_title(source, fallback=os.path.splitext(os.path.basename(input_path))[0])
     _verbose(f"Title: '{title}'")
+    # One bookmark for the title, not two: see BOOKMARK_NO_TITLE_BLOCK_CSS.
+    skip_title_bookmark = title_is_a_heading(source, title)
 
     engine_name = os.path.basename(pdf_engine)
     if page_numbers and engine_name == "wkhtmltopdf":
@@ -4464,6 +5276,7 @@ def convert(
         css_tmp.write(bundle_font_css() + CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
                       + (TOC_LEADERS_CSS if toc_leaders else "")
                       + (TOC_PAGE_CSS if toc_page else "")
+                      + bookmark_css(bookmarks_depth, skip_title_bookmark)
                       + highlight_rules)
         css_tmp_path = css_tmp.name
 
@@ -4508,10 +5321,9 @@ def convert(
         # Formulas need pandoc's AST: rendered there, then converted from it.
         if "$" in preprocessed:
             ast_path = math_ast_path(md_tmp_path, md_dir, math_engine)
-        cmd = [
+        common = [
             bundle_tool("pandoc"), ast_path or md_tmp_path,
             *(["-f", "json"] if ast_path else []),
-            "-o", output_path,
             "--standalone",
             f"--template={template_tmp_path}",
             # A depth of 0 (--no-toc, --toc-depth 0) means no table of contents.
@@ -4521,7 +5333,6 @@ def convert(
             f"--css={pathlib.Path(css_tmp_path).as_uri() if WINDOWS else css_tmp_path}",
             *[f"--css={path}" for path in extra_css],
             *(["--number-sections"] if number_sections else []),
-            f"--pdf-engine={pdf_engine}",
             # The title stays in the PDF metadata; --no-title only drops the
             # title block printed at the top of the first page.
             "--metadata", f"title={title}",
@@ -4532,6 +5343,7 @@ def convert(
             *([f"--syntax-definition={os.path.abspath(path)}"
                for path in syntax_definitions] if use_highlight else []),
         ]
+        cmd = [*common, "-o", output_path, f"--pdf-engine={pdf_engine}"]
         _verbose(f"Running, in {md_dir}: {shlex.join(cmd)}")
         pandoc_started = time.monotonic()
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=md_dir)
@@ -4547,6 +5359,25 @@ def convert(
         if result.stderr.strip():
             # pandoc prints non-fatal warnings (e.g. missing title) to stderr
             print(result.stderr.strip(), file=sys.stderr)
+        if check_bookmarks:
+            # The same conversion, stopped at the HTML the PDF engine was
+            # given: its headings are what the outline has to say, numbers
+            # included, which the Markdown alone does not tell.
+            page = subprocess.run([*common, "-t", "html", "-o", "-"],
+                                  capture_output=True, text=True, encoding="utf-8", cwd=md_dir)
+            if page.returncode != 0:
+                print(f"Error: --check-bookmarks: pandoc failed:\n{page.stderr}",
+                      file=sys.stderr)
+                return False
+            mismatch = outline_mismatch(
+                expected_outline(page.stdout, bookmarks_depth,
+                                 skip_title_bookmark or bookmarks_depth == 0),
+                pdf_outline(output_path))
+            if mismatch:
+                print(f"Error: the bookmarks of '{output_path}' do not match the "
+                      f"headings of '{input_path}':\n{mismatch}", file=sys.stderr)
+                return False
+            _verbose("Bookmarks: the outline of the PDF matches the headings")
         return True
     finally:
         os.unlink(md_tmp_path)
@@ -4669,6 +5500,42 @@ def syntax_dir_definitions() -> list[str]:
     return [path for path in paths if os.path.isfile(path)]
 
 
+def history_options_from_args(parser: argparse.ArgumentParser,
+                              args: argparse.Namespace) -> HistoryOptions:
+    extra = None
+    if args.history_extra:
+        try:
+            with open(args.history_extra, encoding="utf-8") as f:
+                extra = json.load(f)
+        except (OSError, ValueError) as exc:
+            parser.error(f"--history-extra: cannot read '{args.history_extra}': {exc}")
+        if not isinstance(extra, dict) or not all(
+                isinstance(lines, list) for lines in extra.values()):
+            parser.error("--history-extra: expected a JSON object of "
+                         "version -> list of lines")
+    for pattern in args.history_ignore_line:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            parser.error(f"--history-ignore-line: invalid pattern '{pattern}': {exc}")
+    return HistoryOptions(
+        paths=tuple(args.history_path), unit=args.history_unit, tags=args.history_tags,
+        trailer=args.history_trailer, doc_id=args.history_id,
+        ignore_lines=tuple(args.history_ignore_line), extra=extra,
+        title=args.history_title)
+
+
+def _bookmarks_depth(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: '{text}'") from None
+    if not 0 <= value <= BOOKMARK_MAX_DEPTH:
+        raise argparse.ArgumentTypeError(
+            f"must be between 0 and {BOOKMARK_MAX_DEPTH}, not {value}")
+    return value
+
+
 def _toc_depth(text: str) -> int:
     """argparse type of --toc-depth: a heading level, 0 for no table of contents."""
     try:
@@ -4716,7 +5583,8 @@ _COMPLETION_PROG = "md2pdf"
 # --css is listed for the same reason: the reader is reaching for the one
 # stylesheet the document documents, not browsing the tree.
 COMPLETION_PATH_OPTIONS = frozenset({"--pdf-engine", "--ascii-art-font", "--plantuml-jar",
-                                     "--syntax-definition", "--css"})
+                                     "--syntax-definition", "--css", "--history-path",
+                                     "--history-extra", "--history-json"})
 
 
 @dataclass(frozen=True)
@@ -4932,6 +5800,83 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Deepest heading level included in the table of contents "
              "(default: 3); 0 leaves the table of contents out",
+    )
+    parser.add_argument(
+        "--bookmarks-depth",
+        type=_bookmarks_depth,
+        default=BOOKMARK_MAX_DEPTH,
+        metavar="N",
+        help="Deepest heading level that gets a bookmark in the PDF outline "
+             "(default: 6, every heading, whatever --toc-depth is); 0 writes "
+             "no outline",
+    )
+    parser.add_argument(
+        "--check-bookmarks", action="store_true",
+        help="After the conversion, read the outline of the PDF back and fail "
+             "if it is not the headings of the document: same order, same "
+             "levels, same text, down to --bookmarks-depth",
+    )
+    parser.add_argument(
+        "--history", action="store_true",
+        help="Append a section listing the amendments of the document, read "
+             "from git: what changed its source, when, in which sections and "
+             "by whom, grouped by version with --history-tags. The Markdown "
+             "file is not modified",
+    )
+    parser.add_argument(
+        "--history-path", action="append", default=[], metavar="PATH",
+        help="A file or directory that makes the document, relative to the "
+             "current directory (repeatable; default: the input file, followed "
+             "through its renames). Name here what the document is built from "
+             "when that is more than its Markdown file",
+    )
+    parser.add_argument(
+        "--history-unit", choices=HISTORY_UNITS, default="merge",
+        help="What one amendment is: merge (default), whatever reached the "
+             "main line in one step, i.e. a merge or pull request with its "
+             "commits, or a commit made on the main line; or commit, every "
+             "commit",
+    )
+    parser.add_argument(
+        "--history-tags", metavar="PATTERN",
+        help="Group the amendments by the release that first contained them: "
+             "the tags matching this git pattern, e.g. 'v*'. Later amendments "
+             "are listed as unreleased. Without it there is one list",
+    )
+    parser.add_argument(
+        "--history-trailer", default=HISTORY_DEFAULT_TRAILER, metavar="KEY",
+        help="Commit trailer that words an amendment for a document, written "
+             "'KEY: <document id>: <text>' (default: %(default)s). Without "
+             "one the title of the merge request, or the commit subject, is "
+             "used",
+    )
+    parser.add_argument(
+        "--history-id", metavar="ID",
+        help="The document id that trailers name (default: the path of the "
+             "first source, relative to the repository)",
+    )
+    parser.add_argument(
+        "--history-ignore-line", action="append", default=[], metavar="REGEX",
+        help="A changed line matching this pattern does not make an amendment "
+             "(repeatable): a version stamp, a generation date. An amendment "
+             "that changes nothing else is left out",
+    )
+    parser.add_argument(
+        "--history-title", default=HISTORY_DEFAULT_TITLE, metavar="TEXT",
+        help="Heading of the section (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--history-extra", metavar="FILE.json",
+        help="Lines to print under a version, computed by another tool: a "
+             "JSON object of version -> list of lines ('unreleased' for the "
+             "amendments not released yet)",
+    )
+    parser.add_argument(
+        "--history-json", metavar="FILE",
+        help="Write the history as JSON to FILE ('-' for standard output) and "
+             "stop: no PDF is written and the input file is optional when "
+             "--history-path is given. For a tool that lays the history out "
+             "itself",
     )
     parser.add_argument(
         "--css", action="append", default=[], metavar="FILE", dest="css_files",
@@ -5169,8 +6114,30 @@ def main():
             sys.exit(f"Error: {exc}")
         return
 
+    history_options = history_options_from_args(parser, args)
+    if args.history_json:
+        # Data, not a document: nothing is converted, pandoc is not needed.
+        if len(args.paths) > 1:
+            parser.error("--history-json takes at most one input file")
+        if not args.paths and not args.history_path:
+            parser.error("--history-json needs an input file or --history-path")
+        try:
+            data = history_options.collect(args.paths[0] if args.paths else None)
+        except HistoryError as exc:
+            sys.exit(f"Error: {exc}")
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        if args.history_json == "-":
+            sys.stdout.write(text)
+        else:
+            with open(args.history_json, "w", encoding="utf-8") as f:
+                f.write(text)
+        return
+
     if not args.paths:
         parser.error("the following arguments are required: input.md [... output]")
+    if args.history and args.history_path and len(args.paths) > 2:
+        parser.error("--history-path says what one document is made of: "
+                     "convert one input at a time with it")
 
     if args.ascii_art_font and args.ascii_art != "svg":
         print("Warning: --ascii-art-font only applies to --ascii-art svg.",
@@ -5262,6 +6229,9 @@ def main():
                 number_sections=args.number_sections,
                 toc_leaders=args.toc_leaders,
                 toc_page=args.toc_page,
+                bookmarks_depth=args.bookmarks_depth,
+                check_bookmarks=args.check_bookmarks,
+                history=history_options if args.history else None,
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)

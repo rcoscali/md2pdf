@@ -15,9 +15,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      # Every commit and every tag: the last chapter of the manual is its
+      # history, read from git, and the tags are what files an amendment
+      # under the release that first contained it.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"

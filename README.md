@@ -23,6 +23,12 @@ standard library.
   table of contents with dotted leaders and page numbers (`--toc-leaders`) on
   pages of its own (`--toc-page`), and a project stylesheet overriding the page
   setup, header and footer (`--css`, repeatable). All off by default.
+- A bookmark panel that follows the headings: one entry per heading, the
+  title once, the table of contents too (`--bookmarks-depth`), and a check
+  that the PDF says what the document says (`--check-bookmarks`).
+- The history of a document, read from git (`--history`): the merge requests
+  or commits that changed its source, by release (`--history-tags`), with the
+  sections they touched; as JSON for another tool (`--history-json`).
 - Tables stay inside the page: a path, URL or identifier too long for its
   column is cut after its separators.
 - WeasyPrint pinned to 67.0 in a dedicated venv, built on first use
@@ -638,6 +644,18 @@ anything.
 | `--toc-page` | off | Give the table of contents pages of its own (see [Report documents](#report-documents)) |
 | `--number-sections` | off | Number the headings, `1`, `1.1`, … (see [Report documents](#report-documents)) |
 | `--css FILE` | | Stylesheet applied after the built-in one; repeatable (see [Report documents](#report-documents)) |
+| `--bookmarks-depth N` | 6 | Deepest heading level bookmarked in the PDF outline; 0 writes none (see [Bookmarks and history](#bookmarks-and-history)) |
+| `--check-bookmarks` | off | Fail if the outline of the PDF is not the headings of the document |
+| `--history` | off | Append the amendments of the document, read from git (see [Bookmarks and history](#bookmarks-and-history)) |
+| `--history-path PATH` | the input file | A file or directory that makes the document; repeatable |
+| `--history-unit UNIT` | `merge` | `merge`: a merge or pull request, or a commit made on the main line; `commit`: every commit |
+| `--history-tags PATTERN` | | Group the amendments by the tags matching this git pattern, e.g. `'v*'` |
+| `--history-trailer KEY` | `Doc-Change` | Commit trailer `KEY: <document id>: <text>` that words an amendment |
+| `--history-id ID` | path of the first source | The document id that trailers name |
+| `--history-ignore-line REGEX` | | A changed line that does not make an amendment (a version stamp); repeatable |
+| `--history-title TEXT` | `History` | Heading of the section |
+| `--history-extra FILE.json` | | Lines computed by another tool, printed under a version |
+| `--history-json FILE` | | Write the history as JSON (`-`: standard output) and stop, without converting |
 | `--no-title` | off | Do not print the title block at the top of the document; the PDF properties keep the title declared in the YAML frontmatter (falling back to the first `# ` heading, then the file name) |
 | `-v`, `--verbose` | off | List on stderr what was tried for each block, and each step |
 | `--version` | | Print the version and exit |
@@ -1288,6 +1306,31 @@ md2pdf example/example-customlayout.md example/example-customlayout.pdf \
 
 All four options are off by default: an existing document converts exactly as
 it did before.
+
+## Bookmarks and history
+
+The outline of the PDF has one entry per heading, at the heading's level and
+with its text: the title once, the table of contents too, every level whatever
+`--toc-depth` is (`--bookmarks-depth N` limits it, `0` writes none).
+`--check-bookmarks` reads the outline back from the PDF and fails, with a
+diff, when it is not the headings of the document, which is how a stylesheet
+that drops or renames a bookmark gets noticed.
+
+`--history` appends the amendments of the document, read from git at the time
+of the conversion; the Markdown file is not modified.
+
+```sh
+md2pdf --history --history-tags 'v*' --history-ignore-line '^\*\*Version ' guide.md
+```
+
+An amendment is what reached the main line in one step: a merge or pull
+request with its commits, or a commit made on the main line. Each one shows
+its date, the title of the request (or a `Doc-Change: <document id>: <text>`
+commit trailer when the title is about something else), the headings above
+the lines it changed, and its authors. `--history-tags` groups them by
+release; `--history-json` gives the same data to a tool that lays out its own
+revision table. A shallow clone is refused, since its history is truncated.
+The manual's *Bookmarks and history* page has the details.
 
 ## Horizontal rules
 

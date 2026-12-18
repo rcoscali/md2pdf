@@ -168,6 +168,24 @@ leaves the title out of the page and keeps it in the PDF properties. A lone
 *---* line elsewhere is a horizontal rule: md2pdf rewrites it so that pandoc
 does not read it as the start of a metadata block.
 
+# BOOKMARKS
+
+The PDF has an outline that mirrors the headings of the document, with a
+bookmark for the table of contents at the top. A document whose first
+heading says its title carries that title once. **\--bookmarks-depth** limits
+the levels, and **\--check-bookmarks** reads the outline back and fails if it
+differs from the headings.
+
+# HISTORY
+
+**\--history** adds a section that lists the amendments of the document, read
+from git. Each amendment has its date, its wording, the sections it touched
+and its authors. The wording is the title of the merge or pull request, or a
+commit trailer of the form *Doc-Change: <document id>: <text>*. With
+**\--history-tags** the amendments are grouped by the release that first
+contained them, the unreleased ones first. The Markdown file is never
+modified.
+
 # REPORTS
 
 A specification or a test report wants a cover, numbered headings and a table

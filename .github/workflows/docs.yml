@@ -9,8 +9,12 @@ on:
       - docs/manual/**
       - .github/workflows/docs.yml
   pull_request:
+    # The manual is rendered by the md2pdf of the tree, and its build checks
+    # the bookmarks and the history chapter: a change of the CLI is checked
+    # against it before it reaches main.
     paths:
       - docs/manual/**
+      - src/md2pdf/**
       - .github/workflows/docs.yml
   workflow_dispatch:
 
@@ -21,7 +25,13 @@ jobs:
   manual:
     runs-on: ubuntu-latest
     steps:
+      # The last chapter of the manual is its own history, which md2pdf reads
+      # from git: every commit, and the tags that name the releases. The
+      # default is the last commit alone, and md2pdf refuses to print a
+      # truncated history as if it were whole.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"

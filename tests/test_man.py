@@ -17,6 +17,8 @@ needs_bash = pytest.mark.skipif(sys.platform == "win32", reason="build-man.sh ne
 
 
 def _options(text: str) -> set[str]:
+    # The help wraps a line after the hyphen of --toc-depth: join it back.
+    text = re.sub(r"-\n\s+(?=[a-z])", "-", text)
     return set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]*", text))
 
 
