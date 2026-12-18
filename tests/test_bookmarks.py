@@ -198,6 +198,9 @@ def test_check_bookmarks_fails_when_a_stylesheet_renames_one(tmp_path):
 def test_the_check_reads_pandoc_in_utf_8_whatever_the_locale(tmp_path, monkeypatch):
     """pandoc writes UTF-8. Read in the locale's encoding, cp1252 on Windows,
     an em dash in a heading became "â€”" and the check failed."""
+    if not cli.pdf_engine_available("weasyprint"):
+        # In process, the engine is the one on PATH; the CLI finds its own.
+        pytest.skip("weasyprint is not on PATH")
     seen = []
     real = cli.subprocess.run
 
