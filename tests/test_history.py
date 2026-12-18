@@ -10,8 +10,10 @@ merged with a merge commit whose message carries the request's title and
 number, tags on the main line, a rename, and a commit that only moves a
 version stamp.
 """
+import html as _html
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -424,6 +426,83 @@ def test_a_file_name_with_a_space_is_followed(tmp_path):
     assert newest["sections"] == ["One"]
 
 
+def test_deleting_a_file_of_the_document_is_an_amendment(tmp_path):
+    r = Repo(tmp_path / "delete")
+    r.write("man/a.md", "# A\n\ntext\n")
+    r.write("man/b.md", "# B\n\ntext\n")
+    r.commit("Start")
+    (r.root / "man/b.md").unlink()
+    r.commit("Remove page B")
+    titles = [a["title"] for a in _amendments(cli.collect_history(["man"], cwd=str(r.root)))]
+    assert titles == ["Remove page B", "Start"]
+
+
+def test_a_carriage_return_inside_a_changed_line_is_content(tmp_path):
+    """Read as text, git's output would break the line in two, and the hunk
+    would hold one row more than it says."""
+    r = Repo(tmp_path / "cr")
+    r.write("a.md", "# A\n\n## One\n\nold\n\n## Two\n\ntext\n")
+    r.commit("Start")
+    (r.root / "a.md").write_bytes(
+        b"# A\n\n## One\n\nold\n\rnew\n## Inserted\nmore\n\n## Two\n\ntext\n")
+    r.commit("Insert a section")
+    newest = _amendments(cli.collect_history(["a.md"], cwd=str(r.root)))[0]
+    assert (newest["title"], newest["sections"]) == ("Insert a section", ["One", "Inserted"])
+
+
+def test_the_git_configuration_of_the_user_changes_nothing(tmp_path, monkeypatch):
+    """Prefixes, quoted names and merged hunks are settings of the person
+    who runs md2pdf, not of the document."""
+    r = Repo(tmp_path / "config")
+    body = "# A\n\n## One\n\na\n\n## Two\n\nb\n\n## Three\n\nc\n"
+    r.write("my \"doc\".md", body)
+    r.commit("Start")
+    r.write("my \"doc\".md", body.replace("\na\n", "\nA\n").replace("\nc\n", "\nC\n"))
+    r.commit("Edit One and Three")
+    config = tmp_path / "gitconfig"
+    config.write_text("[diff]\n\tinterHunkContext = 20\n\tsrcPrefix = x/\n"
+                      "\tdstPrefix = y/\n\tmnemonicPrefix = true\n\tnoprefix = true\n"
+                      "\trelative = true\n[core]\n\tquotePath = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    newest = _amendments(cli.collect_history(['my "doc".md'], cwd=str(r.root)))[0]
+    assert (newest["title"], newest["sections"]) == ("Edit One and Three", ["One", "Three"])
+
+
+def test_a_new_file_is_named_by_its_top_level_headings(tmp_path):
+    """A page with two appendices and no title above them names both."""
+    r = Repo(tmp_path / "top")
+    r.write("man/a.md", "# A\n\ntext\n")
+    r.commit("Start")
+    r.write("man/b.md", "## Appendix A\n\n### Detail\n\nx\n\n## Appendix B\n\ny\n")
+    r.commit("Add the appendices")
+    newest = _amendments(cli.collect_history(["man"], cwd=str(r.root)))[0]
+    assert newest["sections"] == ["Appendix A", "Appendix B"]
+
+
+def test_two_wordings_of_one_commit_keep_their_order(tmp_path):
+    r = Repo(tmp_path / "order")
+    r.write("a.md", "# A\n\none\n")
+    r.commit("Start")
+    r.write("a.md", "# A\n\ntwo\n")
+    r.commit("Edit\n\nDoc-Change: a.md: First point\nDoc-Change: a.md: Second point")
+    newest = _amendments(cli.collect_history(["a.md"], cwd=str(r.root)))[0]
+    assert newest["text"] == "First point; Second point"
+
+
+def test_a_release_is_dated_by_its_tag(tmp_path):
+    """An annotated tag made days after its commit dates the release."""
+    r = Repo(tmp_path / "tagdate")
+    r.write("a.md", "# A\n\none\n")
+    r.commit("Start")
+    r.git("tag", "-a", "v1.0.0", "-m", "v1.0.0")     # one day later on the fixture's clock
+    history = cli.collect_history(["a.md"], cwd=str(r.root), tags="v*")
+    released = next(v for v in history["versions"] if v["version"] == "1.0.0")
+    commit_day = r.git("log", "-1", "--format=%cs")
+    assert released["date"] != commit_day
+    assert released["date"] == r.git("for-each-ref", "--format=%(creatordate:short)",
+                                      "refs/tags/v1.0.0")
+
+
 # --- refusals --------------------------------------------------------------
 
 def test_history_path_with_several_inputs_is_refused(repo):
@@ -445,8 +524,22 @@ def test_a_shallow_clone_is_refused(repo, tmp_path):
     shallow = tmp_path / "shallow"
     subprocess.run(["git", "clone", "-q", "--depth", "1", repo.root.as_uri(), str(shallow)],
                    check=True, capture_output=True)
-    with pytest.raises(cli.HistoryError, match="shallow"):
+    with pytest.raises(cli.ShallowHistoryError, match="shallow"):
         cli.collect_history(["docs/guide.md"], cwd=str(shallow))
+
+
+@needs_pandoc
+def test_history_in_a_shallow_clone_fails_and_writes_nothing(repo, tmp_path):
+    """Without the section the PDF would look complete: the history was asked
+    for, and a full clone gives it. Outside any repository there is no
+    history to fetch, and the document is converted with a warning."""
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", repo.root.as_uri(), str(shallow)],
+                   check=True, capture_output=True)
+    res = _md2pdf(shallow, "--history", "docs/guide.md")
+    assert res.returncode != 0
+    assert "shallow" in res.stderr
+    assert not (shallow / "docs" / "guide.pdf").exists()
 
 
 # --- extra lines -----------------------------------------------------------
@@ -468,7 +561,7 @@ def test_the_section_has_one_heading_per_version_and_one_row_per_amendment(repo)
     assert any(line.startswith("### Unreleased") for line in lines)
     assert any(line.startswith("### 1.0.0") for line in lines)
     row = next(line for line in lines if "!2" in line)
-    assert "Section 2 documents the --fast option" in row
+    assert r"Section 2 documents the \-\-fast option" in row     # printed as written
     assert "Ada Author, Bob Builder" in row
     assert "2. Use; 3. Remove" in row
 
@@ -481,6 +574,39 @@ def test_a_pipe_in_a_title_does_not_break_the_table(tmp_path):
                                 title="History", level=2)
     row = next(line for line in text.splitlines() if "Use a" in line)
     assert r"a \| b" in row
+
+
+def _rendered_cells(markdown: str) -> list[list[str]]:
+    """The cells of the table rows as pandoc reads them, as plain text."""
+    html = subprocess.run(["pandoc", "-f", "markdown", "-t", "html"], input=markdown,
+                          capture_output=True, text=True, encoding="utf-8",
+                          check=True).stdout
+    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S)
+    cells = [re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, re.S) for row in rows]
+    return [[_html.unescape(re.sub(r"<[^>]+>", "", cell)).strip() for cell in row]
+            for row in cells]
+
+
+@needs_pandoc
+@pytest.mark.parametrize("subject", [
+    "Document --fast and --slow",
+    "Name the file <id>.md",
+    "Match grep 'a\\|b' and *stars* and _under_",
+    "Quote `code`, #1 and !2 and [link](x)",
+])
+def test_a_wording_is_printed_as_written(tmp_path, subject):
+    """A cell says its text: "--fast" is not an en dash, "<id>" not a tag,
+    and a backslash before a pipe does not split the row."""
+    r = Repo(tmp_path / "markdown")
+    r.write("a.md", "# A\n\none\n")
+    r.commit(subject)
+    text = cli.history_markdown(cli.collect_history(["a.md"], cwd=str(r.root)),
+                                title="History", level=2)
+    body = [row for row in _rendered_cells(text) if row and row[0] != "Date"]
+    assert len(body) == 1
+    assert len(body[0]) == 5
+    assert body[0][1] == subject
+    assert body[0][4] == "Ada Author"
 
 
 def test_no_amendment_no_section(repo):

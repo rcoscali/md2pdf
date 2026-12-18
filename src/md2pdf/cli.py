@@ -4684,18 +4684,29 @@ class HistoryError(Exception):
     """The history of a document cannot be established."""
 
 
+class ShallowHistoryError(HistoryError):
+    """The history exists but this clone holds only its end: fetch the rest.
+
+    Unlike a file outside any repository, this one is not converted without
+    the section: the history was asked for, and a full clone would give it.
+    """
+
+
 def _git(cwd: str, *args: str, check: bool = True) -> str:
     try:
         result = subprocess.run(
             ["git", "-c", "core.quotepath=off", *args], cwd=cwd,
-            capture_output=True, text=True, encoding="utf-8", errors="replace")
+            capture_output=True)
     except OSError as exc:
         raise HistoryError(f"git cannot be run: {exc}") from None
     if result.returncode != 0:
         if check:
-            raise HistoryError(f"git {' '.join(args[:2])} failed: {result.stderr.strip()}")
+            raise HistoryError(f"git {' '.join(args[:2])} failed: "
+                               f"{result.stderr.decode('utf-8', 'replace').strip()}")
         return ""
-    return result.stdout
+    # Decoded here, not by subprocess: text mode turns a lone CR into a line
+    # break, and a changed line that holds one would be read as two rows.
+    return result.stdout.decode("utf-8", "replace")
 
 
 def _markdown_headings(text: str) -> list[tuple[int, str]]:
@@ -4749,12 +4760,19 @@ def _significant_changes(diff: str, ignore: list[re.Pattern]
         if row.startswith(("+++ ", "--- ")):
             # git ends a name that holds a space with a tab.
             row = row.rstrip("\t")
+            if row[4:5] == '"' and row.endswith('"') and len(row) > 5:
+                # ...and writes in C quotes a name that holds a quote, a
+                # backslash or a control character.
+                row = row[:4] + re.sub(
+                    r"\\(.)", lambda m: {"t": "\t", "n": "\n", "r": "\r"}.get(m.group(1), m.group(1)),
+                    row[5:-1])
         if row.startswith("diff --git "):
             path, from_nothing = None, False
         elif row.startswith("+++ "):
-            path = None if row[4:] == "/dev/null" else row[6:] if row[4:6] == "b/" else row[4:]
-            if path is not None and from_nothing:
-                created.add(path)
+            if row[4:] != "/dev/null":
+                path = row[6:] if row[4:6] == "b/" else row[4:]
+                if from_nothing:
+                    created.add(path)
         elif row.startswith("--- "):
             from_nothing = row[4:] == "/dev/null"
             # A deleted file has no new side: remember its old name.
@@ -4847,7 +4865,7 @@ def collect_history(
     if not top:
         raise HistoryError(f"'{cwd}' is not in a git repository")
     if _git(top, "rev-parse", "--is-shallow-repository").strip() == "true":
-        raise HistoryError(
+        raise ShallowHistoryError(
             "the repository is a shallow clone: its history is truncated and "
             "would be printed as if it were complete (fetch with --unshallow, "
             "or clone with full depth)")
@@ -4918,15 +4936,20 @@ def collect_history(
         if not released:
             return HISTORY_UNRELEASED, None, None
         if released not in version_of:
+            # The tagger's date for an annotated tag, the commit's for a
+            # lightweight one: the day the release was made.
             version_of[released] = (
                 re.sub(r"^[^0-9]*", "", released) or released, released,
-                _git(top, "log", "-1", "--format=%cs", f"{released}^{{commit}}").strip())
+                _git(top, "for-each-ref", "--format=%(creatordate:short)",
+                     f"refs/tags/{released}").strip())
         return version_of[released]
 
     headings_at: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    source_at: dict[tuple[str, str], str] = {}
     groups: dict[str | None, dict] = {}
     for sha, short, day, first_parent, merge, members in candidates:
         diff = _git(top, "diff", "--no-color", "--no-ext-diff", "-w", "-M", "-U0",
+                    "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/",
                     first_parent or _GIT_EMPTY_TREE, sha, "--", *pathspec)
         changed, new_files = _significant_changes(diff, ignore)
         if not changed:
@@ -4944,14 +4967,19 @@ def collect_history(
                     or not path.lower().endswith((".md", ".markdown"))):
                 continue
             if (sha, path) not in headings_at:
-                headings_at[(sha, path)] = _markdown_headings(
-                    _git(top, "show", f"{sha}:{path}", check=False))
+                source_at[(sha, path)] = _git(top, "show", f"{sha}:{path}", check=False)
+                headings_at[(sha, path)] = _markdown_headings(source_at[(sha, path)])
             headings = headings_at[(sha, path)]
             if path in new_files:
                 # A file the amendment adds is named by its title: every one
                 # of its headings is new, and listing them says nothing more.
-                if headings and headings[0][1] not in sections:
-                    sections.append(headings[0][1])
+                # The title is its shallowest heading, or headings.
+                rows = source_at[(sha, path)].split("\n")
+                depth = {at: len(rows[at - 1]) - len(rows[at - 1].lstrip("#"))
+                         for at, _text in headings}
+                for at, text in headings:
+                    if depth[at] == min(depth.values()) and text not in sections:
+                        sections.append(text)
                 continue
             for number in sorted(set(lines)):
                 above = [text for at, text in headings if at <= number]
@@ -4972,13 +5000,17 @@ def collect_history(
             # commit included, not only those that touched the document.
             carriers = ([sha] + _git(top, "rev-list", sha, "--not", first_parent).split()
                         if merge and first_parent else [sha])
-            values = _trailer_values(_git(
-                top, "show", "-s", "--format=%B%x00", *dict.fromkeys(carriers)), trailer)
+            messages = _git(top, "show", "-s", "--format=%B%x00",
+                            *dict.fromkeys(carriers)).split("\x00")
             prefix = history["document"] + ":"
-            said = [value[len(prefix):].strip() for value in values
+            # Oldest commit first, the merge last; the lines of one commit in
+            # the order they were written.
+            said = [value[len(prefix):].strip()
+                    for message in reversed(messages)
+                    for value in _trailer_values(message, trailer)
                     if value.startswith(prefix) and value[len(prefix):].strip()]
             if said:
-                text = "; ".join(dict.fromkeys(reversed(said)))
+                text = "; ".join(dict.fromkeys(said))
         authors = sorted({name for name in _git(
             top, "show", "-s", "--format=%aN", *members).split("\n") if name})
 
@@ -5026,8 +5058,13 @@ class HistoryOptions:
             doc_id=self.doc_id, ignore_lines=self.ignore_lines, extra=self.extra)
 
 
+# What pandoc would read as Markdown in a table cell: a wording such as
+# "--fast" became an en dash and "<id>" an HTML tag. A cell says its text.
+_HISTORY_MARKDOWN = re.compile(r"([\\`*_\[\]<>~^$|@&\"'#!+=-])")
+
+
 def _history_cell(text: str) -> str:
-    return " ".join(str(text).split()).replace("|", r"\|")
+    return _HISTORY_MARKDOWN.sub(r"\\\1", " ".join(str(text).split()))
 
 
 # A table cell is not the place for twenty headings: the JSON keeps them all.
@@ -5119,6 +5156,11 @@ def convert(
                 print(f"Warning: no history: git records no change of "
                       f"{', '.join(collected['paths'])}; the section is left out.",
                       file=sys.stderr)
+        except ShallowHistoryError as exc:
+            # Converting without the section would give a document that looks
+            # complete; the history was asked for, and a full clone gives it.
+            print(f"Error: --history: {exc}", file=sys.stderr)
+            return False
         except HistoryError as exc:
             print(f"Warning: no history: {exc}; the section is left out.", file=sys.stderr)
 
