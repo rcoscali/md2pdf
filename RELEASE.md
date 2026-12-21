@@ -12,7 +12,9 @@ The release workflow checks that the tag matches `__version__`, runs the
 tests, publishes the single file, the wheel, the sdist, the deb and rpm
 packages, the Windows zip and MSI (`md2pdf-X.Y.Z-windows-x64.zip` and
 `.msi`), `md2pdf-codesign.cer` when the repository has it and SignPath does
-not sign the MSI, and `SHA256SUMS`
+not sign the MSI, the CycloneDX SBOM `md2pdf-X.Y.Z-sbom.cdx.json`
+(`packaging/sbom.py`, derived from `packaging/windows/components.json`), and
+`SHA256SUMS`
 (which lists every asset except `md2pdf-codesign.cer`), then starts the `repo` workflow, which rebuilds
 the apt and dnf repositories from all releases, signs them with the
 repository key (secret `MD2PDF_REPO_SIGNING_KEY`) and deploys them to GitHub

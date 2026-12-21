@@ -272,10 +272,17 @@ jobs:
         with:
           name: windows-packages
           path: dist
+      # The inventory of what the release ships, derived from the pins of
+      # components.json. It is listed in SHA256SUMS like every other asset:
+      # an inventory nobody can check is worth little.
+      - name: SBOM
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/md2pdf/cli.py)
+          python3 packaging/sbom.py "dist/md2pdf-$v-sbom.cdx.json"
       - name: Single file and checksums
         run: |
           install -m 0755 src/md2pdf/cli.py dist/md2pdf
-          cd dist && sha256sum md2pdf *.whl *.tar.gz *.deb *.rpm *.zip *.msi > SHA256SUMS && cat SHA256SUMS
+          cd dist && sha256sum md2pdf *.whl *.tar.gz *.deb *.rpm *.zip *.msi *-sbom.cdx.json > SHA256SUMS && cat SHA256SUMS
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="${GITHUB_REF_NAME#v}" '/^## \[/{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md

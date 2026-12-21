@@ -99,6 +99,14 @@ with the repository key in
 
 Release tags are signed with the maintainer's own key: `git tag -v vX.Y.Z`.
 
+Each release also carries `md2pdf-X.Y.Z-sbom.cdx.json`, a CycloneDX 1.6
+inventory of everything the Windows package contains, with the version, the
+SHA-256 and the licence of each component, and the project identified as
+`pkg:github/rcoscali/md2pdf@vX.Y.Z`. It is derived from the build's own pins,
+so it says what was actually shipped. If an advisory names one of those
+components, the SBOM is where you check whether this release carries the
+affected version.
+
 A package or a repository that fails one of these checks is itself worth
 reporting through the form above.
 

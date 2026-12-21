@@ -391,7 +391,7 @@ PowerShell is not concerned.
 
 Each release publishes `SHA256SUMS`, which lists the SHA-256 checksum of the
 single-file `md2pdf`, the wheel, the source archive, the deb and rpm packages,
-the zip and the MSI (not of `md2pdf-codesign.cer`, see below). In PowerShell, in the folder of the
+the zip, the MSI and the SBOM (not of `md2pdf-codesign.cer`, see below). In PowerShell, in the folder of the
 download, print the checksum of your file and the line of `SHA256SUMS` for it:
 
 ```powershell
@@ -402,6 +402,21 @@ Select-String md2pdf-X.Y.Z-windows-x64.msi .\SHA256SUMS
 The `Hash` of the first command and the hexadecimal string of the second
 must be the same; `Get-FileHash` prints capitals, `SHA256SUMS` lowercase
 letters, which makes no difference.
+
+### The SBOM
+
+Each release also publishes `md2pdf-X.Y.Z-sbom.cdx.json`, a
+[CycloneDX](https://cyclonedx.org/) 1.6 inventory of what the Windows package
+contains: Python, WeasyPrint, pandoc, graphviz, the DejaVu fonts, and every
+wheel and MSYS2 package behind them, each with its version, its SHA-256 and
+its licence. The project itself is identified as
+`pkg:github/rcoscali/md2pdf@vX.Y.Z` — not `pkg:pypi/md2pdf`, which is a
+different project.
+
+It is generated from `packaging/windows/components.json`, the same pins the
+package is built from, so the inventory cannot drift from the contents. The
+single file, the deb and the rpm embed nothing: their dependencies are the
+system's, and the package manager declares them.
 
 The checksum shows that the file is the one published. The signature of the
 MSI shows who published it:
