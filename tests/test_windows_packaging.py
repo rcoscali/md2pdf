@@ -62,7 +62,10 @@ def test_weasyprint_build_is_fully_pinned():
         # <name>-<version>-any.pkg.tar.zst. The names are fully qualified
         # (mingw-w64-x86_64-pango), and the arch is `any` for these.
         assert p["file"] == f"{p['name']}-{p['version']}-any.pkg.tar.zst", p["name"]
-        assert re.fullmatch(r"\d[^-]*(\.\d+[^-]*)*-\d+", p["version"]), p["name"]
+        # The parts are dot-separated and the release follows the only hyphen;
+        # no part may hold a dot, so the pattern never backtracks (CodeQL
+        # flagged the ambiguous `\d[^-]*(\.\d+[^-]*)*` as exponential).
+        assert re.fullmatch(r"\d[^.-]*(\.[^.-]*)*-\d+", p["version"]), p["name"]
     names = {p["name"] for p in packages}
     assert {"mingw-w64-x86_64-pango", "mingw-w64-x86_64-harfbuzz",
             "mingw-w64-x86_64-glib2", "mingw-w64-x86_64-fontconfig"} <= names
