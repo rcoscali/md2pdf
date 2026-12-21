@@ -135,6 +135,37 @@ def test_a_wheel_is_a_pypi_purl_and_an_msys2_package_a_generic_one(document):
     assert "?download_url=https://repo.msys2.org/" in pango["purl"]
 
 
+def test_pypi_is_recognised_by_host_and_not_by_substring(sbom_module):
+    """A host name inside a URL is not the URL's host.
+
+    CodeQL flagged the first version of this, rightly: `"pythonhosted.org" in
+    url` accepts a look-alike domain and a query string that merely mentions
+    it. The pins are trusted input, so nothing was exploitable here, but the
+    test pins the shape of the check rather than its result.
+    """
+    assert sbom_module.from_pypi("https://pypi.org/project/WeasyPrint/67.0/")
+    assert sbom_module.from_pypi(
+        "https://files.pythonhosted.org/packages/a9/ba/x-0.1-py3-none-any.whl")
+
+    # The name is there, the host is not.
+    assert not sbom_module.from_pypi("https://pythonhosted.org.example.net/x")
+    assert not sbom_module.from_pypi("https://example.net/?r=pypi.org")
+    assert not sbom_module.from_pypi("https://example.net/pypi.org/x")
+    assert not sbom_module.from_pypi("https://notpythonhosted.org/x")
+    assert not sbom_module.from_pypi("https://repo.msys2.org/mingw/mingw64/x")
+    assert not sbom_module.from_pypi("", None)
+    assert not sbom_module.from_pypi()
+
+
+def test_a_look_alike_host_does_not_become_a_pypi_purl(sbom_module):
+    """The check governs the kind of identifier, so get it wrong and the
+    component is named as something it is not."""
+    assert sbom_module.purl_of("x", "1.0", "https://files.pythonhosted.org/x.whl") \
+        == "pkg:pypi/x@1.0"
+    assert sbom_module.purl_of("x", "1.0", "https://pythonhosted.org.example.net/x.whl") \
+        == "pkg:generic/x@1.0?download_url=https://pythonhosted.org.example.net/x.whl"
+
+
 def test_an_underscore_in_a_wheel_name_becomes_a_dash_in_its_purl(document):
     """PyPI normalises the name; the file keeps the underscore."""
     hooks, = [c for c in document["components"]

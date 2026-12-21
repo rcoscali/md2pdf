@@ -22,6 +22,7 @@ import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPONENTS = ROOT / "packaging/windows/components.json"
@@ -38,6 +39,9 @@ PURL = "pkg:github/rcoscali/md2pdf"
 # type on every component and the distinction is the only one that matters
 # to a reader here.
 APPLICATIONS = {"python", "pandoc", "graphviz"}
+
+# The hosts that make a component a PyPI component, matched as hosts.
+PYPI_HOSTS = ("pypi.org", "pythonhosted.org")
 
 
 def version():
@@ -65,9 +69,28 @@ def licenses(expression):
     return [{"license": {"id": expression}}]
 
 
+def from_pypi(*locations):
+    """Whether a component comes from PyPI, decided by host.
+
+    `"pythonhosted.org" in url` would be wrong: the name can sit anywhere in
+    the string, so https://pythonhosted.org.example.net/x and
+    https://example.net/?r=pypi.org would both pass. Only the host decides,
+    and a subdomain counts only with the dot in front of it --
+    files.pythonhosted.org is PyPI, notpythonhosted.org is not.
+    """
+    for location in locations:
+        if not location:
+            continue
+        host = (urlparse(location).hostname or "").lower()
+        if any(host == known or host.endswith("." + known)
+               for known in PYPI_HOSTS):
+            return True
+    return False
+
+
 def purl_of(name, release, url, source=""):
     """Where the file comes from says which kind of identifier applies."""
-    if "pythonhosted.org" in (url or "") or "pypi.org" in (source or ""):
+    if from_pypi(url, source):
         return f"pkg:pypi/{name.lower().replace('_', '-')}@{release}"
     purl = f"pkg:generic/{name}@{release}"
     if url:
