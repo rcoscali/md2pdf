@@ -71,6 +71,27 @@ def test_weasyprint_build_is_fully_pinned():
             "mingw-w64-x86_64-glib2", "mingw-w64-x86_64-fontconfig"} <= names
 
 
+def test_a_component_pinned_in_both_places_has_one_version():
+    """A name can be pinned at the top level and among the wheels.
+
+    The top-level pin is a file the package downloads, with the licence texts
+    it ships; the wheels are what PyInstaller bundles into the WeasyPrint
+    program. For weasyprint and pillow the two name the same release of the
+    same project. For fonttools they name two *different* files -- the
+    pure-Python wheel and the cp312 one -- so nothing in the file names makes
+    the two pins agree, and a bump to one of them would leave the other
+    behind: the package would ship one version, credit the licence of
+    another, and its SBOM would list both as shipped.
+    """
+    wheels = {w["name"]: w["version"]
+              for w in COMPONENTS["weasyprint"]["build"]["wheels"]}
+    both = sorted(set(COMPONENTS) & set(wheels))
+    # Named here so that pinning a new component in both places is noticed.
+    assert both == ["fonttools", "pillow", "weasyprint"]
+    for name in both:
+        assert COMPONENTS[name]["version"] == wheels[name], name
+
+
 def test_the_build_interpreter_is_the_embedded_one():
     """A wheel built for one Python cannot run on another."""
     assert COMPONENTS["weasyprint"]["build"]["python"] == COMPONENTS["python"]["version"]
