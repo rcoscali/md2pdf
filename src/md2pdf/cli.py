@@ -133,6 +133,10 @@ For a deliverable, --toc-leaders draws the table of contents with dotted leaders
 and a page number per entry, --toc-page gives it pages of its own, and
 --number-sections numbers the headings; --css FILE adds a project stylesheet
 after the built-in one (repeatable). All four are off by default.
+--link-base [REPO=]URL rewrites a relative link to an existing file of REPO
+(by default the input's git repository) to URL/<its path in REPO>, a .md file
+becoming its .pdf and its anchor a #nameddest=, for repositories that publish
+their PDFs with the tree of their sources.
 wkhtmltopdf, by contrast, turns those same links into external file:// URIs
 pointing at a temporary HTML file that no longer exists once conversion is done
 -- broken as soon as the PDF is opened. Pass --pdf-engine=wkhtmltopdf to opt into
@@ -1011,6 +1015,135 @@ function Table(tbl)
   return tbl
 end
 """ % {"width": TABLE_WIDTH_EM, "column": TABLE_COLUMN_EM, "min_piece": TABLE_MIN_PIECE_EM}
+
+# --link-base: a relative link to an existing file of a declared repository
+# becomes the URL the file is published at, the repository's tree kept. A
+# Markdown file is published as its PDF, so `spec.md#bus` becomes
+# `URL/spec.pdf#nameddest=bus` (the open parameter Acrobat, pdf.js and Chrome
+# read; WeasyPrint makes a named destination of every id). Any other link --
+# a URL, an absolute path, an anchor, a missing file, a file of no declared
+# repository -- is left as written. Working on pandoc's AST keeps code blocks
+# out of reach. The rules are filled in by link_filter_lua(); paths are
+# '/'-separated, a Windows drive letter in lower case.
+LINK_FILTER_LUA = r"""
+local DOC_DIR = @DOC_DIR@
+local RULES = @RULES@
+local VERBOSE = @VERBOSE@
+local WINDOWS = @WINDOWS@
+
+local function decode(s)
+  return (s:gsub('%%(%x%x)', function(h) return string.char(tonumber(h, 16)) end))
+end
+
+-- Everything but RFC 3986's pchar is escaped in a path segment.
+local function encode_segment(s)
+  return (s:gsub("[^%w%-%._~!%$&'%(%)%*%+,;=:@]", function(c)
+    return string.format('%%%02X', c:byte())
+  end))
+end
+
+-- An absolute path with '.' and '..' resolved.
+local function normalize(path)
+  if WINDOWS then path = path:gsub('\\', '/') end
+  local lead = path:sub(1, 1) == '/' and '/' or ''
+  local parts = {}
+  for seg in path:gmatch('[^/]+') do
+    if seg == '..' then
+      if #parts > 0 and not (#parts == 1 and parts[1]:match('^%a:$')) then
+        table.remove(parts)
+      end
+    elseif seg ~= '.' then
+      table.insert(parts, seg)
+    end
+  end
+  if parts[1] and parts[1]:match('^%a:$') then parts[1] = parts[1]:lower() end
+  return lead .. table.concat(parts, '/')
+end
+
+-- Whether *path* names an entry of its directory: a file or a directory.
+local listed = {}
+local function exists(path)
+  local parent, name = path:match('^(.*)/([^/]+)$')
+  if not parent then return false end
+  if parent == '' or parent:match('^%a:$') then parent = parent .. '/' end
+  if listed[parent] == nil then
+    local ok, entries = pcall(pandoc.system.list_directory, parent)
+    listed[parent] = {}
+    if ok then
+      for _, entry in ipairs(entries) do listed[parent][entry] = true end
+    end
+  end
+  return listed[parent][name] == true
+end
+
+function Link(el)
+  local target = el.target
+  if target == '' or target:match('^[#/\\]') or target:match('^%a[%w+.-]*:') then
+    return nil
+  end
+  local path, rest = target:match('^([^?#]*)(.*)$')
+  local query, fragment = rest:match('^(%?[^#]*)(.*)$')
+  if not query then query, fragment = '', rest end
+  local file = normalize(DOC_DIR .. '/' .. decode(path))
+  if not exists(file) then return nil end
+  local rule
+  for _, candidate in ipairs(RULES) do
+    local root = candidate.root
+    if file:sub(1, #root + 1) == root .. '/' and (not rule or #root > #rule.root) then
+      rule = candidate
+    end
+  end
+  if not rule then return nil end
+  local relative = file:sub(#rule.root + 2)
+  local markdown = false
+  for _, ext in ipairs({'.md', '.markdown'}) do
+    if relative:lower():sub(-#ext) == ext then
+      relative = relative:sub(1, -#ext - 1) .. '.pdf'
+      markdown = true
+      break
+    end
+  end
+  local segments = {}
+  for seg in relative:gmatch('[^/]+') do table.insert(segments, encode_segment(seg)) end
+  local url = rule.url .. '/' .. table.concat(segments, '/') .. query
+  if fragment ~= '' then
+    url = url .. (markdown and '#nameddest=' .. fragment:sub(2) or fragment)
+  end
+  if el.title == '' then el.title = file:match('[^/]*$') end
+  if VERBOSE then io.stderr:write('Link: ' .. target .. ' -> ' .. url .. '\n') end
+  el.target = url
+  return el
+end
+"""
+
+
+def _lua_string(text: str) -> str:
+    """*text* as a Lua string literal; any byte but a plain one is escaped."""
+    plain = set(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-:~ ")
+    return '"' + "".join(chr(b) if b in plain else f"\\{b:03d}"
+                         for b in text.encode("utf-8")) + '"'
+
+
+def _filter_path(path: str) -> str:
+    """*path* as the link filter compares it: '/'-separated, drive in lower case."""
+    if WINDOWS:
+        path = path.replace("\\", "/")
+        if re.match(r"[A-Za-z]:", path):
+            path = path[0].lower() + path[1:]
+    return path if path == "/" else path.rstrip("/")
+
+
+def link_filter_lua(doc_dir: str, rules) -> str:
+    """The link filter for a document of *doc_dir*, given (root, url) *rules*."""
+    table = "{" + ", ".join(
+        f"{{root = {_lua_string(_filter_path(root))}, url = {_lua_string(url)}}}"
+        for root, url in rules) + "}"
+    return (LINK_FILTER_LUA
+            .replace("@DOC_DIR@", _lua_string(_filter_path(os.path.realpath(doc_dir))))
+            .replace("@RULES@", table)
+            .replace("@VERBOSE@", "true" if VERBOSE else "false")
+            .replace("@WINDOWS@", "true" if WINDOWS else "false"))
+
 
 # Pandoc's built-in HTML template unconditionally embeds its own default
 # stylesheet (via $styles.html()$) alongside our --css. That default
@@ -5138,6 +5271,7 @@ def convert(
     bookmarks_depth: int = BOOKMARK_MAX_DEPTH,
     check_bookmarks: bool = False,
     history: HistoryOptions | None = None,
+    link_rules: list[tuple[str, str]] | tuple[tuple[str, str], ...] = (),
 ) -> bool:
     with open(input_path, encoding="utf-8") as f:
         source = f.read()
@@ -5292,6 +5426,16 @@ def convert(
         filter_tmp.write(TABLE_FILTER_LUA)
         filter_tmp_path = filter_tmp.name
 
+    link_filter_path = None
+    if link_rules:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".lua", delete=False, encoding="utf-8"
+        ) as link_tmp:
+            link_tmp.write(link_filter_lua(md_dir, link_rules))
+            link_filter_path = link_tmp.name
+        _verbose("Links rewritten for: " + ", ".join(
+            f"{root} → {url}" for root, url in link_rules))
+
     # A stylesheet named on the command line overrides the built-in one: pandoc
     # emits the --css links in order, and ours comes first, so an author's rule
     # of equal specificity wins. The paths are made absolute because pandoc runs
@@ -5329,6 +5473,7 @@ def convert(
             # A depth of 0 (--no-toc, --toc-depth 0) means no table of contents.
             *(["--toc", f"--toc-depth={toc_depth}"] if toc_depth > 0 else []),
             f"--lua-filter={filter_tmp_path}",
+            *([f"--lua-filter={link_filter_path}"] if link_filter_path else []),
             # An absolute Windows path in a link is read as a URL of scheme "c:".
             f"--css={pathlib.Path(css_tmp_path).as_uri() if WINDOWS else css_tmp_path}",
             *[f"--css={path}" for path in extra_css],
@@ -5384,6 +5529,8 @@ def convert(
         os.unlink(css_tmp_path)
         os.unlink(template_tmp_path)
         os.unlink(filter_tmp_path)
+        if link_filter_path:
+            os.unlink(link_filter_path)
         if ast_path:
             os.unlink(ast_path)
 
@@ -5461,6 +5608,51 @@ def _plantuml_server(text: str) -> str:
         raise argparse.ArgumentTypeError(
             f"not the http(s) address of a PlantUML server: '{text}'")
     return text.rstrip("/")
+
+
+def _link_base(text: str) -> tuple[str | None, str]:
+    """argparse type of --link-base [REPO=]URL: (absolute REPO or None, URL).
+
+    The text is REPO=URL when what precedes its first '=' is not itself a URL
+    (an '=' may sit in a URL's query); a one-letter scheme is a drive letter.
+    """
+    repo, url = None, text
+    if "=" in text:
+        left, right = text.split("=", 1)
+        if len(urllib.parse.urlsplit(left).scheme) <= 1:
+            repo, url = left, right
+    if len(urllib.parse.urlsplit(url).scheme) <= 1:
+        raise argparse.ArgumentTypeError(
+            f"not [REPO=]URL, the URL with its scheme (https://...): '{text}'")
+    if repo is not None:
+        if not os.path.isdir(repo):
+            raise argparse.ArgumentTypeError(f"no such directory: '{repo}'")
+        repo = os.path.realpath(repo)
+    return repo, url.rstrip("/")
+
+
+def link_rules(input_path: str, specs) -> list[tuple[str, str]]:
+    """The (root, url) rules of --link-base for *input_path*.
+
+    A rule without a repository stands for the git repository of the input;
+    for an input outside git it is skipped, with a warning.
+    """
+    rules = []
+    for repo, url in specs:
+        if repo is None:
+            where = os.path.dirname(os.path.abspath(input_path))
+            try:
+                top = _git(where, "rev-parse", "--show-toplevel", check=False).strip()
+            except HistoryError:
+                top = ""
+            if not top:
+                print(f"Warning: --link-base {url}: '{input_path}' is not in a git "
+                      f"repository; links are not rewritten by this rule.",
+                      file=sys.stderr)
+                continue
+            repo = os.path.realpath(top)
+        rules.append((repo, url))
+    return rules
 
 
 def _syntax_definition(text: str) -> str:
@@ -5879,6 +6071,15 @@ def build_parser() -> argparse.ArgumentParser:
              "itself",
     )
     parser.add_argument(
+        "--link-base", action="append", default=[], metavar="[REPO=]URL",
+        type=_link_base,
+        help="Rewrite a relative link to an existing file of the repository REPO "
+             "(by default, the git repository of the input) to URL followed by "
+             "the file's path in REPO: a .md file becomes its .pdf, its anchor a "
+             "#nameddest=; any other file keeps its name. For repositories that "
+             "publish their PDFs with the tree of their sources (repeatable)",
+    )
+    parser.add_argument(
         "--css", action="append", default=[], metavar="FILE", dest="css_files",
         help="Stylesheet applied after the built-in one, so its rules win at "
              "equal specificity (repeatable). Use it to give a project its own "
@@ -6232,6 +6433,7 @@ def main():
                 bookmarks_depth=args.bookmarks_depth,
                 check_bookmarks=args.check_bookmarks,
                 history=history_options if args.history else None,
+                link_rules=link_rules(input_path, args.link_base),
             )
         except (OSError, UnicodeDecodeError) as exc:
             print(f"Error: '{input_path}': {exc}", file=sys.stderr)
