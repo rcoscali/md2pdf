@@ -12,7 +12,9 @@ uses [Semantic Versioning](https://semver.org/).
   existing file of a repository (by default the git repository of the
   document) to the URL it is published at, the repository's tree kept: a
   `.md` file becomes its `.pdf`, its anchor `#nameddest=`, and any other file
-  keeps its name. The original file name is the link's title.
+  keeps its name. In a git repository only tracked files count: a `.md`
+  whose `.pdf` is not tracked links to the `.md` itself, and an untracked
+  file keeps its link. The original file name is the link's title.
 
 ## [1.11.0] - 2026-12-18
 

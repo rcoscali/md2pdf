@@ -28,6 +28,16 @@ feature; this one is shaped so that it slots in at the step that builds the URL.
   starting with a digit); the fragment is passed on as written.
 - The rewritten link gets `title="<original file name>"` (e.g. `spec.md`).
 
+- In a git repository (`REPO` inside a git work tree), only tracked files
+  count — what `git ls-files` lists, staged files included:
+  - `spec.md` with `spec.pdf` tracked → `URL/…/spec.pdf#nameddest=frag`;
+  - `spec.md` tracked, `spec.pdf` not → `URL/…/spec.md#frag` (title `spec.md`);
+  - neither tracked → the link is left as written;
+  - any other file → rewritten only if tracked; a directory, if it holds a
+    tracked file.
+  A `REPO` outside git keeps the plain rule: present on disk, `.md` → `.pdf`.
+  (Added after the first version: the user's repositories commit their PDFs.)
+
 ## Non-goals
 
 - Rewrite rules (patterns, captures, per-file targets): a later feature.

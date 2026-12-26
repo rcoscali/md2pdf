@@ -100,8 +100,10 @@ conversion does not stop the others.
   *URL* followed by the file's path in *REPO*. Without *REPO*, the git
   repository of the input; an input outside git gets a warning and keeps its
   links. A **.md** file becomes its **.pdf**, and its anchor a
-  **#nameddest=** open parameter; any other file keeps its name. The original
-  file name is the link's title. A URL, an absolute path, an anchor, a
+  **#nameddest=** open parameter; any other file keeps its name. When *REPO*
+  is in git, only tracked files count: a **.md** file whose **.pdf** is not
+  tracked links to the **.md** itself, and an untracked file keeps its link.
+  The original file name is the link's title. A URL, an absolute path, an anchor, a
   missing file or a file of no declared repository is left as written.
   Repeatable; when repositories are nested, the innermost wins.
 

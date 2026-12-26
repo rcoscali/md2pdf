@@ -260,3 +260,85 @@ def test_the_pdf_links_to_the_published_file(repo, tmp_path):
 def cli_command():
     import sys
     return [sys.executable, "-m", "md2pdf"]
+
+
+# --- in a git repository, only what git tracks is published ------------------
+
+def _tracked_repo(tmp_path, *tracked):
+    """The `repo` tree in a git repository where only *tracked* are added."""
+    root = _git_init(tmp_path / "git")
+    (root / "design").mkdir()
+    (root / "docs").mkdir()
+    for name in ("design/spec.md", "design/spec.pdf", "design/bus.png",
+                 "design/draft.md", "docs/doc.md"):
+        (root / name).write_text("x\n")
+    if tracked:
+        subprocess.run(["git", "-C", str(root), "add", *tracked], check=True)
+    return root
+
+
+def _tracked_one(root, target):
+    doc = root / "docs" / "doc.md"
+    doc.write_text(f"[x]({target})\n", encoding="utf-8")
+    links = _links(doc, [(os.path.realpath(root), URL)])
+    assert len(links) == 1
+    return links[0]
+
+
+@needs_git
+@needs_pandoc
+def test_a_tracked_pdf_is_the_target(tmp_path):
+    root = _tracked_repo(tmp_path, "design/spec.md", "design/spec.pdf")
+    assert _tracked_one(root, "../design/spec.md#bus")["href"] == \
+        URL + "/design/spec.pdf#nameddest=bus"
+
+
+@needs_git
+@needs_pandoc
+def test_without_a_tracked_pdf_the_markdown_file_is_the_target(tmp_path):
+    root = _tracked_repo(tmp_path, "design/spec.md")
+    link = _tracked_one(root, "../design/spec.md#bus")
+    assert link["href"] == URL + "/design/spec.md#bus"
+    assert link["title"] == "spec.md"
+
+
+@needs_git
+@needs_pandoc
+def test_an_untracked_markdown_file_is_untouched(tmp_path):
+    root = _tracked_repo(tmp_path, "design/spec.md")
+    link = _tracked_one(root, "../design/draft.md")
+    assert link["href"] == "../design/draft.md"
+    assert "title" not in link
+
+
+@needs_git
+@needs_pandoc
+def test_an_untracked_file_is_untouched(tmp_path):
+    root = _tracked_repo(tmp_path, "design/spec.md")
+    assert _tracked_one(root, "../design/bus.png")["href"] == "../design/bus.png"
+
+
+@needs_git
+@needs_pandoc
+def test_a_tracked_file_is_rewritten(tmp_path):
+    root = _tracked_repo(tmp_path, "design/bus.png")
+    assert _tracked_one(root, "../design/bus.png")["href"] == URL + "/design/bus.png"
+
+
+@needs_git
+@needs_pandoc
+def test_a_directory_holding_tracked_files_is_rewritten(tmp_path):
+    root = _tracked_repo(tmp_path, "design/bus.png")
+    assert _tracked_one(root, "../design")["href"] == URL + "/design"
+    (root / "empty").mkdir()
+    assert _tracked_one(root, "../empty")["href"] == "../empty"
+
+
+@needs_git
+@needs_pandoc
+def test_a_repository_given_as_a_sub_directory_of_git(tmp_path):
+    root = _tracked_repo(tmp_path, "design/spec.md")
+    doc = root / "docs" / "doc.md"
+    doc.write_text("[x](../design/spec.md)\n", encoding="utf-8")
+    links = _links(doc, [(os.path.realpath(root / "design"), URL)])
+    assert links[0]["href"] == URL + "/spec.md"

@@ -1023,8 +1023,12 @@ end
 # read; WeasyPrint makes a named destination of every id). Any other link --
 # a URL, an absolute path, an anchor, a missing file, a file of no declared
 # repository -- is left as written. Working on pandoc's AST keeps code blocks
-# out of reach. The rules are filled in by link_filter_lua(); paths are
-# '/'-separated, a Windows drive letter in lower case.
+# out of reach. In a git repository, only what git tracks is published: a
+# Markdown file links to its PDF when the PDF is tracked, to itself when only
+# the Markdown file is, and keeps its link when neither is; any other file is
+# rewritten only if tracked. Outside git, a file present on disk is enough.
+# The rules are filled in by link_filter_lua(); paths are '/'-separated, a
+# Windows drive letter in lower case.
 LINK_FILTER_LUA = r"""
 local DOC_DIR = @DOC_DIR@
 local RULES = @RULES@
@@ -1095,14 +1099,18 @@ function Link(el)
   end
   if not rule then return nil end
   local relative = file:sub(#rule.root + 2)
+  local tracked = rule.tracked
   local markdown = false
   for _, ext in ipairs({'.md', '.markdown'}) do
     if relative:lower():sub(-#ext) == ext then
-      relative = relative:sub(1, -#ext - 1) .. '.pdf'
-      markdown = true
+      local pdf = relative:sub(1, -#ext - 1) .. '.pdf'
+      if not tracked or tracked[pdf] then
+        relative, markdown = pdf, true
+      end
       break
     end
   end
+  if tracked and not markdown and not tracked[relative] then return nil end
   local segments = {}
   for seg in relative:gmatch('[^/]+') do table.insert(segments, encode_segment(seg)) end
   local url = rule.url .. '/' .. table.concat(segments, '/') .. query
@@ -1133,11 +1141,38 @@ def _filter_path(path: str) -> str:
     return path if path == "/" else path.rstrip("/")
 
 
+def tracked_files(root: str) -> set[str] | None:
+    """The paths, relative to *root*, that git tracks under it, with every
+    directory holding one; None when *root* is not in a git work tree.
+
+    Tracked means in the index: a file added but not yet committed counts.
+    """
+    try:
+        if _git(root, "rev-parse", "--is-inside-work-tree",
+                check=False).strip() != "true":
+            return None
+        listing = _git(root, "ls-files", "-z", check=False)
+    except HistoryError:
+        return None
+    paths = set()
+    for path in filter(None, listing.split("\0")):
+        paths.add(path)
+        while "/" in path:
+            path = path.rsplit("/", 1)[0]
+            paths.add(path)
+    return paths
+
+
+def _lua_rule(root: str, url: str) -> str:
+    tracked = tracked_files(root)
+    entries = "" if tracked is None else ", tracked = {" + ", ".join(
+        f"[{_lua_string(path)}] = true" for path in sorted(tracked)) + "}"
+    return f"{{root = {_lua_string(_filter_path(root))}, url = {_lua_string(url)}{entries}}}"
+
+
 def link_filter_lua(doc_dir: str, rules) -> str:
     """The link filter for a document of *doc_dir*, given (root, url) *rules*."""
-    table = "{" + ", ".join(
-        f"{{root = {_lua_string(_filter_path(root))}, url = {_lua_string(url)}}}"
-        for root, url in rules) + "}"
+    table = "{" + ", ".join(_lua_rule(root, url) for root, url in rules) + "}"
     return (LINK_FILTER_LUA
             .replace("@DOC_DIR@", _lua_string(_filter_path(os.path.realpath(doc_dir))))
             .replace("@RULES@", table)
@@ -6076,8 +6111,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Rewrite a relative link to an existing file of the repository REPO "
              "(by default, the git repository of the input) to URL followed by "
              "the file's path in REPO: a .md file becomes its .pdf, its anchor a "
-             "#nameddest=; any other file keeps its name. For repositories that "
-             "publish their PDFs with the tree of their sources (repeatable)",
+             "#nameddest=; any other file keeps its name. In git, only tracked "
+             "files count: a .md whose .pdf is not tracked links to the .md, an "
+             "untracked file keeps its link (repeatable)",
     )
     parser.add_argument(
         "--css", action="append", default=[], metavar="FILE", dest="css_files",
