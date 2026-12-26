@@ -31,7 +31,7 @@ before going public.
 
 ## Supported versions
 
-Only the latest release is supported: **1.11.0** at the time of writing, and
+Only the latest release is supported: **1.12.0** at the time of writing, and
 whatever `md2pdf --version` reports for the newest tag otherwise. Releases are
 frequent and the whole tool is a single Python file, so a fix ships as a new
 release rather than as a patch to an older one. There is no long-term support

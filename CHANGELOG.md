@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.12.0] - 2026-12-26
 
 ### Added
 
@@ -15,6 +15,11 @@ uses [Semantic Versioning](https://semver.org/).
   keeps its name. In a git repository only tracked files count: a `.md`
   whose `.pdf` is not tracked links to the `.md` itself, and an untracked
   file keeps its link. The original file name is the link's title.
+- Each release publishes `md2pdf-X.Y.Z-sbom.cdx.json`, a CycloneDX 1.6
+  inventory of what md2pdf ships, derived from the pinned components, with
+  the project identified as `pkg:github/rcoscali/md2pdf@vX.Y.Z`.
+- `SECURITY.md`, a security policy with GitHub's private vulnerability
+  reporting as its channel, and `CONTRIBUTING.md`.
 
 ## [1.11.0] - 2026-12-18
 
