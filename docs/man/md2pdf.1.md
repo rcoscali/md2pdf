@@ -93,6 +93,18 @@ conversion does not stop the others.
   specificity. Repeatable; the last one named wins. The path is resolved from
   the directory md2pdf runs in. A missing file is a warning, not an error.
 
+## Links
+
+**\--link-base** [*REPO*=]*URL*
+: Rewrite a relative link to an existing file of the repository *REPO* to
+  *URL* followed by the file's path in *REPO*. Without *REPO*, the git
+  repository of the input; an input outside git gets a warning and keeps its
+  links. A **.md** file becomes its **.pdf**, and its anchor a
+  **#nameddest=** open parameter; any other file keeps its name. The original
+  file name is the link's title. A URL, an absolute path, an anchor, a
+  missing file or a file of no declared repository is left as written.
+  Repeatable; when repositories are nested, the innermost wins.
+
 ## Bookmarks
 
 **\--bookmarks-depth** *N*

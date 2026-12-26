@@ -37,6 +37,31 @@ document's directory, because pandoc runs in the latter. A missing file
 prints `Warning: stylesheet not found: …, ignored.` and the conversion
 continues.
 
+## Links
+
+| Option | Default | Effect |
+|:---------------------|:----------------|:---------------------------------------------------------|
+| `--link-base [REPO=]URL` | | Rewrite relative links to files of REPO as URLs under URL; repeatable |
+
+A repository that publishes its PDFs with the tree of its sources can have the
+links between its documents point at the published files:
+
+```sh
+md2pdf --link-base https://docs.example.org/proj docs/guide.md
+```
+
+turns `[the spec](../design/spec.md#bus)` into a link to
+`https://docs.example.org/proj/design/spec.pdf#nameddest=bus`, and
+`[the bus](../design/bus.png)` into one to
+`https://docs.example.org/proj/design/bus.png`. Without `REPO=`, the
+repository is the git repository of the document. Only a link to a file that
+exists in the repository is rewritten; a URL, an absolute path, an anchor of
+the same document, a missing file or a file of another repository stays as
+written. The link's title is the original file name (WeasyPrint does not show
+it as a tooltip yet). `#nameddest=` is the form Acrobat, Firefox and Chrome
+read to open a PDF on a heading; md2pdf gives every heading a named
+destination, under pandoc's id for it.
+
 ## Bookmarks
 
 | Option | Default | Effect |

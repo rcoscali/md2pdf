@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `--link-base [REPO=]URL`, repeatable, rewrites a relative link to an
+  existing file of a repository (by default the git repository of the
+  document) to the URL it is published at, the repository's tree kept: a
+  `.md` file becomes its `.pdf`, its anchor `#nameddest=`, and any other file
+  keeps its name. The original file name is the link's title.
+
 ## [1.11.0] - 2026-12-18
 
 ### Added
