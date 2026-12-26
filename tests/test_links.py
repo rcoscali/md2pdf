@@ -232,7 +232,10 @@ def test_code_is_not_touched(repo):
 
 @needs_pandoc
 def test_a_quote_in_a_path_does_not_break_the_filter(tmp_path):
-    root = tmp_path / 'it\'s "here"\\'
+    # Windows refuses '"' and '\\' in a file name; what it allows still has to
+    # be escaped in the filter's Lua strings.
+    name = "it's [été] $x" if os.name == "nt" else 'it\'s "here"\\ [été]'
+    root = tmp_path / name
     root.mkdir()
     (root / "a.md").write_text("# A\n")
     doc = root / "doc.md"
