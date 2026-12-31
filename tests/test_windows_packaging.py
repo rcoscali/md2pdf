@@ -15,7 +15,7 @@ COMPONENTS = json.loads((ROOT / "packaging/windows/components.json").read_text(e
 
 def test_components_are_fully_pinned():
     assert set(COMPONENTS) == {"python", "weasyprint", "pandoc", "graphviz",
-                               "dejavu-fonts", "fonttools", "pillow"}
+                               "dejavu-fonts", "noto-emoji", "fonttools", "pillow"}
     for name, c in COMPONENTS.items():
         assert c["version"] and c["license"], name
         if name == "weasyprint":
@@ -388,6 +388,7 @@ def test_readme_component_table_matches_the_pins():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     labels = {"python": "Python (embeddable distribution)", "weasyprint": "WeasyPrint",
               "pandoc": "pandoc", "graphviz": "Graphviz", "dejavu-fonts": "DejaVu fonts",
+              "noto-emoji": "Noto Color Emoji",
               "fonttools": "fontTools", "pillow": "Pillow"}
     assert set(labels) == set(COMPONENTS)
     rows = {}

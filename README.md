@@ -519,6 +519,7 @@ archive they come from.
 | pandoc | 3.14 | Markdown to HTML | GPL-2.0-or-later |
 | Graphviz | 16.1.2 | `dot` blocks, trees, diagrams | EPL-2.0 |
 | DejaVu fonts | 2.37 | the typeface of the PDF (Sans and Sans Mono, regular, bold, oblique, bold oblique) | Bitstream Vera and Arev Fonts licences |
+| Noto Color Emoji | 2.051 | colour emoji, so that a document renders the same here as on Linux (optional at installation) | OFL-1.1 |
 | fontTools | 4.69.1 | `--ascii-art-font` | MIT |
 | Pillow | 13.0.0 | warning about images wider than the page | MIT-CMU |
 

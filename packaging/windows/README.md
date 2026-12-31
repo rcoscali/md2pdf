@@ -158,13 +158,15 @@ from the `msiexec` command line: `EXPLORERMENU` (`1` or `0`) and
 ## components.json and the bump of a component
 
 `components.json` pins each embedded component: `python`, `weasyprint`,
-`pandoc`, `graphviz`, `dejavu-fonts`, `fonttools` and `pillow`. Each entry has
+`pandoc`, `graphviz`, `dejavu-fonts`, `noto-emoji`, `fonttools` and `pillow`. Each
+entry has
 `version`, `url` (exact, never "latest"; it must contain the version),
 `sha256` of the file at that URL, `license` (SPDX expression) and
 `license_files`, the paths of its licence files inside the downloaded archive.
 Graphviz's archive holds no licence, so its entry has `license_url` and
 `license_sha256` instead, pointing at the `LICENSE` file at the tag of the
-release.
+release. `noto-emoji` is pinned the same way: it is a bare `.ttf`, not an
+archive, so there is no file beside it to name.
 
 `build.ps1` downloads each file into the cache directory
 (`<OutDir>\downloads`, or `-CacheDir`) and refuses it unless its SHA-256
