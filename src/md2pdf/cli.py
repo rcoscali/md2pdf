@@ -271,6 +271,38 @@ def bundled_weasyprint() -> str | None:
     return os.path.join(bundle, "weasyprint", _bundle_exe("weasyprint"))
 
 
+# The colour emoji font md2pdf carries. Asking the machine for one gives a
+# different document on each platform: Debian ships Noto Color Emoji as CBDT
+# bitmaps, which weasyprint writes into the PDF as images, while Fedora ships
+# Noto-COLRv1.ttf and Windows has Segoe UI Emoji -- COLR fonts, whose layers
+# weasyprint does not compose, so it draws only their monochrome base. Pinning
+# one font and shipping it is what makes the PDF the same everywhere.
+EMOJI_FONT_FAMILY = "md2pdf Emoji"
+EMOJI_FONT_FILE = "NotoColorEmoji.ttf"
+# Where the deb and the rpm put it. Not the system font path: md2pdf's copy
+# must not compete with the distribution's own.
+SYSTEM_EMOJI_FONT = "/usr/share/md2pdf/fonts/" + EMOJI_FONT_FILE
+
+
+def emoji_font_path() -> str | None:
+    """The emoji font to render with, or None when there is none.
+
+    None is a supported state, not an error: the Windows installer lets the
+    user decline the font, the file can be deleted from the zip, and a pip
+    install or a source checkout never had it. Without it no @font-face is
+    emitted, the family does not resolve, and the stack falls through to
+    whatever the machine provides -- which is what md2pdf did before.
+    """
+    bundle = bundle_dir()
+    if bundle:
+        path = os.path.join(bundle, "fonts", EMOJI_FONT_FILE)
+        if os.path.isfile(path):
+            return path
+    if os.path.isfile(SYSTEM_EMOJI_FONT):
+        return SYSTEM_EMOJI_FONT
+    return None
+
+
 def bundle_font_css() -> str:
     """@font-face rules for the fonts of the bundle ("" without bundle or fonts)."""
     bundle = bundle_dir()

@@ -270,3 +270,36 @@ def test_font_face_urls_are_file_uris(tmp_path, monkeypatch):
     assert (root / "fonts" / "DejaVuSans-Bold.ttf").as_uri() in css   # percent-encoded
     assert 'font-family: "DejaVu Sans"' in css and 'font-family: "DejaVu Sans Mono"' in css
     assert "font-weight: bold" in css
+
+
+# The emoji font: md2pdf carries its own, because asking the machine gives a
+# different answer on each platform (Debian CBDT, Fedora COLRv1, Windows
+# Segoe UI Emoji), and weasyprint only colours the bitmap one.
+
+def test_emoji_font_comes_from_the_bundle(bundle):
+    write_fonts(bundle, "NotoColorEmoji.ttf")
+    assert cli.emoji_font_path() == str(bundle / "fonts" / "NotoColorEmoji.ttf")
+
+
+def test_emoji_font_falls_back_to_the_installed_copy(tmp_path, monkeypatch):
+    monkeypatch.delenv("MD2PDF_BUNDLE", raising=False)
+    installed = tmp_path / "NotoColorEmoji.ttf"
+    installed.write_bytes(b"")
+    monkeypatch.setattr(cli, "SYSTEM_EMOJI_FONT", str(installed))
+    assert cli.emoji_font_path() == str(installed)
+
+
+def test_no_emoji_font_anywhere_is_not_an_error(tmp_path, monkeypatch):
+    """Absence is a supported state: the MSI feature declined, the file
+    deleted from the zip, a pip install, a source checkout."""
+    monkeypatch.delenv("MD2PDF_BUNDLE", raising=False)
+    monkeypatch.setattr(cli, "SYSTEM_EMOJI_FONT", str(tmp_path / "absent.ttf"))
+    assert cli.emoji_font_path() is None
+
+
+def test_the_bundle_wins_over_the_installed_copy(bundle, tmp_path, monkeypatch):
+    write_fonts(bundle, "NotoColorEmoji.ttf")
+    other = tmp_path / "elsewhere.ttf"
+    other.write_bytes(b"")
+    monkeypatch.setattr(cli, "SYSTEM_EMOJI_FONT", str(other))
+    assert cli.emoji_font_path() == str(bundle / "fonts" / "NotoColorEmoji.ttf")
