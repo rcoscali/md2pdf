@@ -23,6 +23,33 @@ mkdir -p packaging/build/doc
 for doc in README.md CHANGELOG.md; do
   gzip -9n < "$doc" > "packaging/build/doc/$doc.gz"
 done
+# The colour emoji font. md2pdf carries its own because the distributions do
+# not agree on the format: Debian ships Noto Color Emoji as CBDT bitmaps,
+# which weasyprint writes into the PDF as images, while Fedora ships
+# Noto-COLRv1.ttf, whose layers weasyprint does not compose -- so asking the
+# machine for an emoji font gives a different document per distribution.
+# Pinned in components.json, which is also what the Windows build and the
+# SBOM read. 11 MB of binary stays out of git, so it is fetched here, and
+# unverified bytes never reach a package.
+mkdir -p packaging/build/fonts
+font="packaging/build/fonts/NotoColorEmoji.ttf"
+read -r font_url font_sha font_lic_url font_lic_sha <<EOF
+$(python3 -c 'import json
+c = json.load(open("packaging/windows/components.json"))["noto-emoji"]
+print(c["url"], c["sha256"], c["license_url"], c["license_sha256"])')
+EOF
+fetch_pinned() {
+  # $1 url, $2 sha256, $3 destination
+  if [ -f "$3" ] && printf '%s  %s\n' "$2" "$3" | sha256sum -c - >/dev/null 2>&1; then
+    return 0
+  fi
+  curl -sSL --fail -o "$3" "$1"
+  printf '%s  %s\n' "$2" "$3" | sha256sum -c - >/dev/null \
+    || { echo "build-packages.sh: $3 does not match its pin" >&2; exit 1; }
+}
+fetch_pinned "$font_url" "$font_sha" "$font"
+fetch_pinned "$font_lic_url" "$font_lic_sha" packaging/build/fonts/LICENSE-noto-emoji
+
 for packager in deb rpm; do
   nfpm package --config packaging/nfpm.yaml --packager "$packager" --target "$outdir"
 done

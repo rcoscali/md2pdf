@@ -1,11 +1,14 @@
 """Emoji: the pandoc shortcodes, and the width an emoji takes."""
 
+import pathlib
 import shutil
 import subprocess
 
 import pytest
 
 from md2pdf import cli
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 needs_pandoc = pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc not installed")
 
@@ -109,3 +112,29 @@ def test_one_column_rule_for_the_whole_monospace_layout():
     columns than it draws, so the rule has to be one rule.
     """
     assert cli.widest_line("\U0001F680bcd") == cli.box_art_columns("\U0001F680bcd") == 5
+def test_the_packages_carry_the_emoji_font():
+    """Debian ships the emoji font as CBDT bitmaps and Fedora as COLRv1, which
+    weasyprint renders in black and white. Recommending the distribution's
+    font would therefore give a different PDF per distribution; md2pdf carries
+    its own, at the path emoji_font_path looks for."""
+    nfpm = (ROOT / "packaging/nfpm.yaml").read_text(encoding="utf-8")
+    assert "/usr/share/md2pdf/fonts/NotoColorEmoji.ttf" in nfpm
+    assert "LICENSE-noto-emoji" in nfpm
+    # Not a dependency on the distribution's font: that is the divergence.
+    assert "noto-color-emoji" not in nfpm
+
+
+def test_the_font_is_fetched_and_verified_at_build_time():
+    """11 MB of binary does not go into git, and unverified bytes do not go
+    into a package."""
+    script = (ROOT / "packaging/build-packages.sh").read_text(encoding="utf-8")
+    assert "components.json" in script
+    assert "sha256sum" in script or "shasum" in script
+    assert "NotoColorEmoji.ttf" in script
+
+
+def test_the_pinned_font_path_matches_what_the_cli_looks_for():
+    """One path, written in two places: the package puts the file where the
+    program looks, or the font is shipped and never found."""
+    nfpm = (ROOT / "packaging/nfpm.yaml").read_text(encoding="utf-8")
+    assert cli.SYSTEM_EMOJI_FONT in nfpm
