@@ -426,3 +426,33 @@ def test_package_doc_matches_the_sources():
     assert upgrade in doc and wix in doc
     for name, c in COMPONENTS.items():
         assert f"`{name}`" in doc, name
+
+
+def test_every_component_without_a_licence_file_pins_its_licence():
+    """A component is either an archive holding its licence, or a bare file
+    whose licence is pinned by URL. Neither is optional: the bundle ships one
+    licence file per component, and build.ps1 stops rather than guess."""
+    for name, c in COMPONENTS.items():
+        if name == "weasyprint":
+            continue
+        has_files = bool(c.get("license_files"))
+        has_url = bool(c.get("license_url")) and bool(c.get("license_sha256"))
+        assert has_files != has_url, name
+        if has_url:
+            assert re.fullmatch(r"[0-9a-f]{64}", c["license_sha256"]), name
+            assert c["version"] in c["license_url"], name
+
+
+def test_the_build_stages_the_emoji_font():
+    """The font is what makes the PDF the same on Windows as on Linux; it has
+    to reach the bundle's fonts directory, where emoji_font_path looks."""
+    build = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+    assert "NotoColorEmoji.ttf" in build
+    assert "$Files['noto-emoji']" in build
+
+
+def test_the_licence_loop_is_driven_by_the_pin_not_by_a_name():
+    """Two components now carry a pinned licence URL. A loop that names
+    graphviz would ship the emoji font with no licence at all."""
+    build = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+    assert "$name -eq 'graphviz'" not in build
