@@ -475,7 +475,12 @@ def test_declining_the_font_is_driven_by_a_public_property():
     install, and the feature level reads it rather than a custom action."""
     wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
     assert re.search(r'<Property Id="EMOJIFONT"[^>]*Secure="yes"', wxs)
-    assert re.search(r'<Level Value="0" Condition="EMOJIFONT = &quot;0&quot;"\s*/>', wxs)
+    # An MSI tick box sets its property to NULL when unticked, never to "0"
+    # -- this file says so itself about EXPLORERMENU. A condition testing
+    # = "0" is therefore never true from the dialog, and the box would be
+    # decorative. Every other condition here is written the same way.
+    assert re.search(r'<Level Value="0" Condition="NOT \(EMOJIFONT = &quot;1&quot;\)"\s*/>', wxs)
+    assert 'EMOJIFONT = &quot;0&quot;' not in wxs
     assert 'Property="EMOJIFONT"' in wxs           # the tick box
     assert 'CheckBoxValue="1"' in wxs
 

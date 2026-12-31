@@ -135,6 +135,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pandoc rpm apt-utils createrepo-c
       - run: uv run --extra test pytest -v tests/test_packages.py tests/test_repo.py
       - run: packaging/build-packages.sh dist
+      - name: The emoji font renders in colour
+        # build-packages.sh has just fetched the pinned font, so the test that
+        # proves the colour comes from md2pdf's own font -- and not from
+        # whatever the system happens to carry -- can finally run.
+        run: |
+          sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0
+          uv run --extra test pytest -v -m integration tests/test_emoji.py
       - name: Install and convert on Debian and Fedora
         run: |
           v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/md2pdf/cli.py)

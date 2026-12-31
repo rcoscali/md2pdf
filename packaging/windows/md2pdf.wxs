@@ -378,7 +378,11 @@
          once more. -->
     <Feature Id="EmojiFont" Title="Colour emoji font" Level="1" AllowAbsent="yes"
              Description="Renders emoji in colour. Without it they are black and white.">
-      <Level Value="0" Condition="EMOJIFONT = &quot;0&quot;" />
+      <!-- NOT (= "1") and not (= "0"): an MSI tick box sets its property to
+           null when unticked, never to "0", so a condition testing "0" would
+           make the box decorative. EMOJIFONT=0 on the command line satisfies
+           this just the same. -->
+      <Level Value="0" Condition="NOT (EMOJIFONT = &quot;1&quot;)" />
       <Files Directory="InstallDir" Include="!(bindpath.Stage)\fonts\NotoColorEmoji.ttf" />
     </Feature>
 
@@ -566,7 +570,7 @@
                  Property="EMOJIFONT" CheckBoxValue="1"
                  Text="&amp;Install the colour emoji font (adds about 11 MB)" />
         <Control Id="FontNote" Type="Text" X="32" Y="80" Width="318" Height="60" NoPrefix="yes"
-                 Text="md2pdf carries its own emoji font so that a document renders the same here as on Linux. Without it, md2pdf falls back to the font Windows provides, which it can only draw in black and white. You can change your mind by running this installer again." />
+                 Text="md2pdf carries its own emoji font so that a document renders the same here as on Linux. Without it, md2pdf falls back to the font Windows provides, which it can only draw in black and white. The next upgrade asks again." />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" />

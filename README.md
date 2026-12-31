@@ -1259,11 +1259,16 @@ colour, nothing else -- md2pdf falls back to the font Windows provides and
 keeps converting. The same is true anywhere the file is missing: a pip
 install, the single-file asset, or a copy you deleted from the zip.
 
-Two details follow from a font nobody measured before. An emoji is about
-twice as wide as a letter, so md2pdf counts it that way when it decides
-whether a table fits the page and when it lays out an ASCII drawing on a
-fixed advance; counted as one, a row of emoji ran off the right margin with
-nothing in the document to show for it.
+Two details follow from a font nobody measured before. An emoji is wider
+than a letter -- Noto Color Emoji advances 1.25 em where DejaVu Sans gives a
+lowercase letter 0.61 -- so md2pdf measures it that way when it decides
+whether a table fits the page; measured as a letter, a row of emoji ran off
+the right margin with nothing in the document to show for it. On the fixed
+advance of an ASCII drawing it covers two cells. The pieces of one emoji are
+counted once, so a flag, a skin tone and a family each measure as the single
+glyph they draw, and md2pdf never cuts a word between an emoji and its
+modifier. A drawing holding an emoji is set as text rather than as a vector
+image, which is the one rendering that cannot carry the font.
 
 ## Tables
 

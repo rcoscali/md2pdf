@@ -152,8 +152,11 @@ Emoji render in colour, from a font md2pdf ships, so that a document looks
 the same wherever it is converted. pandoc's shortcodes work as well as the
 characters themselves: *:rocket:* comes out as the rocket.
 
-An emoji is counted as two columns when md2pdf measures a table or lays out
-an ASCII drawing, which is what it occupies.
+An emoji is measured as the width it draws: about twice a letter in a table,
+and two cells of the fixed advance of an ASCII drawing. The pieces of one
+emoji count once, so a flag, a skin tone and a family measure as the single
+glyph each draws. A drawing holding an emoji is set as text, not as a vector
+image, which cannot carry the font.
 
 On Windows the font is optional and may be declined at installation; emoji
 are then drawn in black and white, and nothing else changes.

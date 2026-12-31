@@ -98,6 +98,34 @@ def test_accented_latin_keeps_the_narrow_width(tmp_path):
     assert "md2pdf-long" not in html
 
 
+DINGBATS = "\u2713\u2717\u2605\u2794\u2b05"      # the check, cross, star, arrows
+
+
+def test_a_dingbat_still_takes_one_column():
+    """DejaVu Sans Mono draws the check, the cross and the star at exactly one
+    advance -- measured, 0.602 em, the width of its space. They are ordinary
+    text in a checklist drawing, and counting them as two shrank every such
+    drawing that had never held an emoji at all."""
+    for ch in DINGBATS:
+        assert cli.box_art_columns(ch) == 1, hex(ord(ch))
+
+
+def test_a_flag_takes_two_columns():
+    """A flag is a pair of regional indicators, which sit below the emoji
+    plane proper; each is one column so the pair occupies two."""
+    assert cli.box_art_columns("\U0001F1EB\U0001F1F7") == 2
+
+
+def test_a_modified_emoji_takes_two_columns():
+    """A variation selector, a zero-width joiner and a skin-tone modifier are
+    code points of their own that occupy no cell. Charged a column each, a
+    cell of thumbs-up was declared too wide and its words were cut -- between
+    the hand and its swatch."""
+    assert cli.box_art_columns("\U0001F44D\U0001F3FD") == 2        # skin tone
+    assert cli.box_art_columns("\u270C\uFE0F") == 2                # variation selector
+    assert cli.box_art_columns("\U0001F468\u200D\U0001F469\u200D\U0001F467") == 2   # ZWJ
+
+
 def test_an_emoji_takes_two_columns_in_a_drawing():
     """box_art_svg_text lays a drawing out on a fixed monospace advance. An
     emoji counted as one column shifts everything to its right."""
@@ -206,3 +234,83 @@ def test_a_shortcode_comes_out_as_a_colour_emoji(tmp_path, monkeypatch):
     # which is the very thing md2pdf stopped relying on.
     assert b"md2pdf-Emoji" in _inflated(data), \
         "the emoji did not come from md2pdf's own font"
+
+
+def test_the_drawing_metrics_and_the_svg_agree_on_the_width():
+    """box_art_metrics computes the advance, box_art_svg_text multiplies it by
+    the columns. Two different counts put the drawing in a viewBox wider than
+    its own content, so every glyph came out smaller than intended with a
+    blank column of padding."""
+    drawing = "+---+\n| \U0001F680 |\n+---+"
+    size, advance, _ = cli.box_art_metrics(drawing)
+    _, width, _ = cli.box_art_svg_text(drawing, size, advance)
+    # What box_art_metrics exists for: the widest line spans the content box.
+    assert width == pytest.approx(cli._PAGE_TEXT_WIDTH_PT, rel=1e-6)
+
+
+@needs_pandoc
+def test_an_emoji_in_inline_code_is_measured_too(tmp_path):
+    """The code branch ran first, so a pictograph inside backticks kept the
+    0.5 em of a 9 pt letter -- in the one cell type that renders widest,
+    since `pre, code` carries the emoji family at full size."""
+    html = _table_html(tmp_path, _one_cell("`" + "\U0001F680" * 45 + "`"))
+    assert "md2pdf-long" in html
+
+
+@needs_pandoc
+def test_flags_are_measured_as_one_emoji_each(tmp_path):
+    """The two regional indicators of a flag form a single glyph -- measured,
+    Noto Color Emoji advances 1.245 em for one indicator and draws the pair
+    as one flag -- so a flag is one emoji wide, not two. Forty of them are
+    49.8 em against a 42.6 em page."""
+    assert "md2pdf-long" in _table_html(tmp_path, _one_cell("\U0001F1EB\U0001F1F7" * 40))
+    assert "md2pdf-long" not in _table_html(tmp_path, _one_cell("\U0001F1EB\U0001F1F7" * 20))
+
+
+@needs_pandoc
+def test_a_modified_emoji_is_not_over_measured(tmp_path):
+    """Charging a column to the skin-tone modifier declared a cell too wide
+    and cut its words -- between the hand and its swatch, which renders them
+    as two glyphs. Twenty-five of them fit: they are 25 em of a 42.6 em page."""
+    html = _table_html(tmp_path, _one_cell("\U0001F44D\U0001F3FD" * 25))
+    assert "md2pdf-long" not in html
+
+
+BOX_WITH_EMOJI = "+------+\n| ship \U0001F680 |\n+------+\n"
+
+
+def test_a_drawing_holding_an_emoji_is_not_drawn_as_an_image():
+    """weasyprint cannot render an SVG that holds an emoji: measured, it
+    reports "Failed to render SVG image" and drops the picture entirely, so
+    the drawing would vanish from the document. An SVG embedded as a data URI
+    is its own document, which neither the stylesheet's stack nor its
+    @font-face reaches, and an inline @font-face makes the render fail too.
+
+    The text rendering has no such problem -- it is laid out by the host
+    stylesheet, which does reach the emoji font -- so a drawing holding one
+    takes that path.
+    """
+    out = cli.preprocess_box_art(f"```text\n{BOX_WITH_EMOJI}```\n", mode="svg",
+                                 pdf_engine="weasyprint")
+    assert "<img" not in out
+    assert 'class="box-art"' in out
+
+
+def test_the_colour_proof_runs_somewhere_in_ci():
+    """The integration test skips unless the pinned font has been fetched, so
+    for a while nothing ran it: the `test` job has no font and `packages` ran
+    two other files. A proof that never runs proves nothing."""
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "pytest -v -m integration tests/test_emoji.py" in ci
+    job = ci.split("  packages:", 1)[1]
+    assert job.index("build-packages.sh") < job.index("-m integration")
+
+
+def test_a_tree_holding_an_emoji_is_not_drawn_as_an_image():
+    """Trees take the same SVG path as box art, and weasyprint drops an SVG
+    that holds an emoji."""
+    tree = "project\n\u251c\u2500\u2500 src \U0001F680\n\u2514\u2500\u2500 tests\n"
+    out = cli.preprocess_tree_blocks(f"```text\n{tree}```\n", use_dot=False, dpi=96,
+                                     cli_opts=cli.DotOptions(), mode="svg",
+                                     pdf_engine="weasyprint")
+    assert "<img" not in out

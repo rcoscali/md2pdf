@@ -899,20 +899,35 @@ local THIN = "ilj.,:;'|!"
 local NARROW = "tfrIJ/\\()[]{}-"
 
 -- Advance of a character in em, rounded up from the DejaVu Sans metrics.
--- A pictograph advances about one em. The 0.65 below is the width of an
--- accented Latin letter, and using it for an emoji let a row overflow the
--- page with nothing in the markup to show for it.
-local function is_pictograph(ch)
-  if #ch < 3 then return false end
-  local cp = utf8.codepoint(ch)
-  return cp >= 0x1F300
-      or (cp >= 0x2600 and cp <= 0x27BF)
-      or (cp >= 0x2B00 and cp <= 0x2BFF)
+-- A pictograph advances about one em, where the 0.65 below is an accented
+-- Latin letter: using that for an emoji let a row overflow the page with
+-- nothing in the markup to show for it. The pieces of one emoji are charged
+-- once -- a variation selector, a skin-tone modifier and a zero-width joiner
+-- advance nothing, and the base a joiner pulls in belongs to the glyph
+-- already measured. Over-measuring is not harmless either: a cell declared
+-- too wide gets its words cut, and a cut between a hand and its skin tone
+-- draws them as two glyphs.
+-- Measured on the fonts md2pdf ships: Noto Color Emoji advances 1.245 em for
+-- U+1F680 and for a lone regional indicator, and DejaVu Sans 0.838 em for
+-- U+2713 and 0.896 for U+2605. The two indicators of a flag form one glyph,
+-- so a flag is one emoji wide and each indicator is charged half.
+local EMOJI_EM = 1.25
+local DINGBAT_EM = 0.85
+local FLAG_HALF_EM = 0.62
+local CODE_EMOJI = 1.02     -- an emoji in 9pt code, in em of the 11pt body
+
+local function code_point(ch)
+  if #ch < 2 then return nil end
+  return utf8.codepoint(ch)
+end
+
+local function zero_width(cp)
+  return cp == 0xFE0E or cp == 0xFE0F or cp == 0x200D
+      or (cp >= 0x1F3FB and cp <= 0x1F3FF)
 end
 
 local function char_width(ch, code)
   if code then return CODE_CHAR end
-  if is_pictograph(ch) then return 1.0 end
   if #ch > 1 then return 0.65 end
   if THIN:find(ch, 1, true) then return 0.3 end
   if NARROW:find(ch, 1, true) then return 0.42 end
@@ -923,6 +938,34 @@ local function char_width(ch, code)
   return 0.66
 end
 
+-- The em each character of `list` advances, the pieces of one emoji counted
+-- once. Returned as an array so that a caller never has to measure a
+-- character without its neighbours.
+local function char_widths(list, code)
+  local out = {}
+  local joined = false
+  for i, ch in ipairs(list) do
+    local cp = code_point(ch)
+    if cp and cp == 0x200D then
+      out[i], joined = 0, true
+    elseif joined then
+      out[i], joined = 0, false
+    elseif cp and zero_width(cp) then
+      out[i] = 0
+    elseif cp and cp >= 0x1F300 then
+      out[i] = code and CODE_EMOJI or EMOJI_EM
+    elseif cp and cp >= 0x1F1E6 and cp <= 0x1F1FF then
+      out[i] = code and CODE_EMOJI / 2 or FLAG_HALF_EM
+    elseif cp and ((cp >= 0x2600 and cp <= 0x27BF) or (cp >= 0x2B00 and cp <= 0x2BFF)) then
+      out[i] = code and CODE_CHAR or DINGBAT_EM
+    else
+      out[i] = char_width(ch, code)
+    end
+  end
+  return out
+end
+
+
 local function chars(s)
   local out = {}
   for _, cp in utf8.codes(s) do out[#out + 1] = utf8.char(cp) end
@@ -931,7 +974,7 @@ end
 
 local function word_width(s, code)
   local w = code and CODE_EXTRA or 0
-  for _, ch in ipairs(chars(s)) do w = w + char_width(ch, code) end
+  for _, each in ipairs(char_widths(chars(s), code)) do w = w + each end
   return w
 end
 
@@ -939,9 +982,13 @@ end
 local function pieces(s, code, cap)
   local out, cur, cur_w, only_seps = {}, '', 0, true
   local list = chars(s)
+  local widths = char_widths(list, code)
   for i, ch in ipairs(list) do
-    local w = char_width(ch, code)
-    if cur ~= '' and cur_w + w > cap then
+    local w = widths[i]
+    -- Never cut where the next character advances nothing: it belongs to this
+    -- glyph, and a cut between a hand and its skin tone draws two glyphs.
+    local glued = widths[i + 1] == 0
+    if cur ~= '' and cur_w + w > cap and not glued then
       out[#out + 1] = cur
       cur, cur_w, only_seps = '', 0, true
     end
@@ -1906,20 +1953,55 @@ def fitted_font_size(columns: int, page: str | None = None) -> float:
     return int(size * 100) / 100
 
 
-def is_pictograph(ch: str) -> bool:
-    """Whether a character is an emoji-like pictograph, which is twice as wide.
+# Code points that occupy no cell of their own: the two variation selectors,
+# the zero-width joiner and the five skin-tone modifiers. Each belongs to the
+# glyph before it.
+_ZERO_WIDTH = frozenset({0xFE0E, 0xFE0F}) | frozenset(range(0x1F3FB, 0x1F400))
+_ZWJ = 0x200D
+_EMOJI_PRESENTATION = 0x1F300
 
-    The same rule the table filter applies, kept here because a drawing is
-    laid out on a fixed monospace advance: an emoji counted as one column
-    shifts every character to its right.
-    """
-    cp = ord(ch)
-    return cp >= 0x1F300 or 0x2600 <= cp <= 0x27BF or 0x2B00 <= cp <= 0x2BFF
+
+def has_pictograph(text: str) -> bool:
+    """Whether the text holds an emoji, which some renderings cannot take."""
+    return any(ord(ch) >= _EMOJI_PRESENTATION or ord(ch) in _ZERO_WIDTH
+               or 0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in text)
 
 
 def box_art_columns(line: str) -> int:
-    """The columns a line of a drawing occupies."""
-    return sum(2 if is_pictograph(ch) else 1 for ch in line)
+    """The columns a line of a drawing occupies on the monospace grid.
+
+    This models cells, not ink: a drawing is laid out on a fixed advance, so
+    what matters is how many of them each glyph covers. An emoji covers two.
+    A dingbat does NOT -- DejaVu Sans Mono draws U+2713 check, U+2717 cross
+    and U+2605 star at 0.602 em, exactly its space -- and counting those two
+    shrank every checklist drawing that had never held an emoji.
+
+    The pieces of one emoji count once. A variation selector, a skin-tone
+    modifier and a zero-width joiner occupy no cell, and the base a joiner
+    pulls in belongs to the glyph already counted, so a family sequence is
+    two columns and not six. A character that asks for its emoji form with
+    U+FE0F gets the two columns that form occupies.
+    """
+    chars = list(line)
+    cols = 0
+    joined = False
+    for i, ch in enumerate(chars):
+        cp = ord(ch)
+        if cp == _ZWJ:                      # the next base joins this glyph
+            joined = True
+            continue
+        if joined:
+            joined = False
+            continue
+        if cp in _ZERO_WIDTH:
+            continue
+        if cp >= _EMOJI_PRESENTATION:
+            cols += 2
+        elif i + 1 < len(chars) and ord(chars[i + 1]) == 0xFE0F:
+            cols += 2                       # asked for its emoji form
+        else:
+            cols += 1
+    return cols
 
 
 def widest_line(text: str) -> int:
@@ -2092,10 +2174,13 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
     TREE_MIN_GRAPH_FONT_PT, and then keeps the text.
     """
     cli_opts = cli_opts or DotOptions()
-    svg_ok = "weasyprint" in (pdf_engine or "").lower()
+    weasyprint = "weasyprint" in (pdf_engine or "").lower()
 
     def replace(m: re.Match) -> str:
         lang, info, content = m.group(1), m.group(2), m.group(3)
+        # Same as box art: weasyprint drops an SVG that holds an emoji, so a
+        # tree holding one is never offered the vector rendering.
+        svg_ok = weasyprint and not has_pictograph(content)
         # Skip explicit dot blocks (already handled) and non-tree blocks
         if lang.lower() in {"dot", "mermaid", "plantuml", "puml"} or not is_tree_content(content):
             return m.group(0)
@@ -2291,7 +2376,7 @@ def box_art_metrics(text: str) -> tuple[float, float, float]:
     and a narrow one is not blown up beyond legibility.
     """
     lines = text.rstrip("\n").split("\n")
-    cols = max((len(line) for line in lines), default=0) or 1
+    cols = max((box_art_columns(line) for line in lines), default=0) or 1
     # Filling the width, and nothing else: a 60-column drawing is set large and
     # a 200-column one small. Unlike `box_art_font_size` there is no 9 pt cap,
     # because the caller may scale the image down anyway.
@@ -2463,7 +2548,7 @@ def box_art_svg_style(drawn: str, width: float, height: float,
     if height / box[1] > width / box[0]:
         limit = box[1] * width / height
     if scale == "none":
-        cols = max((len(line) for line in drawn.split("\n")), default=0) or 1
+        cols = max((box_art_columns(line) for line in drawn.split("\n")), default=0) or 1
         limit = min(limit, cols * _MONO_ADVANCE * _BOX_ART_MAX_FONT_PT)
     return "width:100%" if limit >= box[0] else f"width:{limit:.1f}pt"
 
@@ -2494,7 +2579,15 @@ def preprocess_box_art(text: str, mode: str = BOX_ART_DEFAULT_MODE,
             return "```" + " ".join([m.group(1)] + rest) + "\n" + content + "\n```"
         drawn = box_art_to_unicode(content)
 
-        if block_mode == "svg" and "weasyprint" in (pdf_engine or "").lower():
+        # A drawing holding an emoji is never drawn as a vector image:
+        # weasyprint fails to render an SVG that holds one and drops the
+        # picture, so the drawing would vanish. The SVG is embedded as a data
+        # URI, which is its own document -- neither the stylesheet's font
+        # stack nor its @font-face reaches it, and an inline @font-face makes
+        # the render fail as well. The text rendering is laid out by the host
+        # stylesheet, which does reach the emoji font.
+        if (block_mode == "svg" and "weasyprint" in (pdf_engine or "").lower()
+                and not has_pictograph(drawn)):
             svg, width, height = box_art_svg(drawn, font_path)
             style = box_art_svg_style(drawn, width, height, scale, page)
             _verbose(f"ASCII art of {max(len(line) for line in drawn.split(chr(10)))} "
