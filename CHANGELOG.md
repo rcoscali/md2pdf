@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [1.13.0] - 2026-12-31
+
+### Added
+
+- Emoji render in colour, and the same way wherever md2pdf runs. md2pdf
+  carries its own pinned copy of Noto Color Emoji and names it in the
+  stylesheet: asking the machine gave a different document per platform,
+  because WeasyPrint writes Debian's CBDT bitmaps into the PDF as images but
+  composes none of the coloured layers of a COLR font, which is what Fedora
+  (`Noto-COLRv1.ttf`) and Windows (Segoe UI Emoji) provide.
+- pandoc's `emoji` extension: `:rocket:` comes out as the character, in
+  documents with maths as well as without.
+- On Windows the font is an optional part of the installation, worth about
+  11 MB. The installer asks, and `EMOJIFONT=0` declines it in a silent
+  installation; without the font md2pdf falls back to the system one and
+  keeps converting, in black and white.
+
+### Fixed
+
+- An emoji is measured at its real width -- about twice a letter -- when
+  md2pdf decides whether a table fits the page and when it lays out an ASCII
+  drawing. Counted as one column, a row of emoji ran past the right margin
+  with nothing in the document to show for it.
+
 ## [1.12.0] - 2026-12-26
 
 ### Added
