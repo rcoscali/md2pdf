@@ -462,10 +462,13 @@ def test_the_emoji_font_is_a_feature_of_its_own():
     """The font is the one file the user may decline, so it is the one file
     the harvesting glob must not swallow."""
     wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
-    main = re.search(r'<Files Directory="InstallDir" Include="!\(bindpath\.Stage\)\\\*\*"'
-                     r'\s+Exclude="([^"]+)"\s*/>', wxs)
+    # Exclude is a CHILD ELEMENT of Files, not an attribute: wix 5 fails the
+    # build with WIX0004 on the attribute form, which is how CI caught it.
+    main = re.search(r'<Files Directory="InstallDir" Include="!\(bindpath\.Stage\)\\\*\*">'
+                     r'\s*<Exclude Files="([^"]+)"\s*/>\s*</Files>', wxs)
     assert main, "the Main feature must exclude the emoji font from its glob"
     assert main.group(1).endswith(r"fonts\NotoColorEmoji.ttf")
+    assert 'Exclude="!(bindpath' not in wxs, "Exclude is an element here, not an attribute"
     assert re.search(r'<Feature Id="EmojiFont"', wxs)
     assert wxs.count("NotoColorEmoji.ttf") == 2      # excluded once, included once
 

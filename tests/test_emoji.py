@@ -1,7 +1,10 @@
 """Emoji: the pandoc shortcodes, and the width an emoji takes."""
 
+import json
+import os
 import pathlib
 import shutil
+import sys
 import subprocess
 import zlib
 
@@ -69,7 +72,8 @@ def _table_html(tmp_path, markdown):
     lua = tmp_path / "tables.lua"
     lua.write_text(cli.TABLE_FILTER_LUA, encoding="utf-8")
     res = subprocess.run(["pandoc", "-f", "markdown", "-t", "html", f"--lua-filter={lua}"],
-                         input=markdown, capture_output=True, text=True, check=False)
+                         input=markdown, capture_output=True, text=True,
+                         encoding="utf-8", check=False)
     assert res.returncode == 0, res.stderr
     return res.stdout
 
@@ -226,7 +230,12 @@ def test_a_shortcode_comes_out_as_a_colour_emoji(tmp_path, monkeypatch):
     md = tmp_path / "emoji.md"
     md.write_text("# Emoji\n\nShipped :rocket:\n", encoding="utf-8")
     pdf = tmp_path / "emoji.pdf"
-    assert cli.convert(str(md), str(pdf), use_dot=False, use_mermaid=False)
+    # The pinned engine, the way the product resolves it, rather than whatever
+    # the PATH holds: the colour proof reads a CBDT glyph written as an image
+    # XObject, which is weasyprint 67's behaviour and not a given elsewhere.
+    engine = cli.pinned_weasyprint()
+    assert cli.convert(str(md), str(pdf), use_dot=False, use_mermaid=False,
+                       pdf_engine=engine)
     data = pdf.read_bytes()
     assert b"/Image" in data, "the emoji was not rendered in colour"
     # The font name sits in a compressed object stream, so the raw bytes do
@@ -314,3 +323,35 @@ def test_a_tree_holding_an_emoji_is_not_drawn_as_an_image():
                                      cli_opts=cli.DotOptions(), mode="svg",
                                      pdf_engine="weasyprint")
     assert "<img" not in out
+
+
+@needs_pandoc
+def test_an_emoji_survives_the_math_prepass_under_a_non_utf8_locale(tmp_path):
+    """A document holding both a formula and an emoji goes through pandoc's
+    JSON AST, which md2pdf reads back and writes out again. subprocess decodes
+    that output with the locale's encoding unless told otherwise: on Windows
+    that is a code page, and the emoji came back as mojibake and was written
+    into the AST that way -- silently. Under an ASCII locale the same call
+    raises UnicodeDecodeError instead, which is how this is reproduced here.
+    """
+    doc = tmp_path / "doc.md"
+    doc.write_text("A formula $x^2$ and a rocket \U0001F680 here.\n", encoding="utf-8")
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import json, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "from md2pdf import cli\n"
+        "path = cli.math_ast_path(sys.argv[2], sys.argv[3], 'none')\n"
+        "print(path or '', end='')\n", encoding="utf-8")
+    env = {"PATH": os.environ["PATH"], "LC_ALL": "C", "PYTHONUTF8": "0",
+           "PYTHONCOERCECLOCALE": "0", "PYTHONIOENCODING": "utf-8"}
+    res = subprocess.run([sys.executable, "-X", "utf8=0", str(script),
+                          str(ROOT / "src"), str(doc), str(tmp_path)],
+                         capture_output=True, text=True, env=env, check=False)
+    assert res.returncode == 0, res.stderr
+    ast_path = res.stdout.strip()
+    assert ast_path, f"no AST written: {res.stderr}"
+    # json.dump escapes it as a surrogate pair, which pandoc reads back; what
+    # matters is that the character itself survived the round trip.
+    ast = json.loads(pathlib.Path(ast_path).read_text(encoding="utf-8"))
+    assert "\U0001F680" in json.dumps(ast, ensure_ascii=False)

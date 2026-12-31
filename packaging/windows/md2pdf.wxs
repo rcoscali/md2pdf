@@ -242,8 +242,13 @@
     <Feature Id="Main" Title="md2pdf" Level="1">
       <!-- The whole package tree assembled by build.ps1, harvested at build
            time (one component per file, its key path). -->
-      <Files Directory="InstallDir" Include="!(bindpath.Stage)\**"
-             Exclude="!(bindpath.Stage)\fonts\NotoColorEmoji.ttf" />
+      <!-- Exclude is a child element here, not an attribute: as an attribute
+           wix 5 fails the build with WIX0004. The emoji font is harvested by
+           the EmojiFont feature instead, so that declining it leaves the file
+           out. -->
+      <Files Directory="InstallDir" Include="!(bindpath.Stage)\**">
+        <Exclude Files="!(bindpath.Stage)\fonts\NotoColorEmoji.ttf" />
+      </Files>
 
       <!-- PATH: the install directory only (it holds md2pdf.cmd and no other
            program), appended to the user's PATH in a per-user installation

@@ -1776,7 +1776,7 @@ def dot_version() -> str:
     if not _dot_version:
         try:
             out = subprocess.run([bundle_tool("dot"), "-V"], capture_output=True,
-                                 text=True, timeout=DOT_VERSION_TIMEOUT)
+                                 text=True, encoding="utf-8", timeout=DOT_VERSION_TIMEOUT)
             found = re.search(r"version\s+(\S+)", (out.stdout or "") + (out.stderr or ""))
             _dot_version.append(found[1] if found else "unknown")
         except (OSError, subprocess.SubprocessError):
@@ -2896,7 +2896,7 @@ def _mmdc_version(exe: str) -> str | None:
     if not os.path.isfile(exe):
         return None
     try:
-        result = subprocess.run([exe, "--version"], capture_output=True, text=True,
+        result = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8",
                                 timeout=MERMAID_RENDER_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -2906,7 +2906,7 @@ def _mmdc_version(exe: str) -> str | None:
 def _check_node(error: type[Exception] = MermaidError) -> None:
     need = "Node.js >= {}.{} and npm are required".format(*MERMAID_NODE_MIN)
     try:
-        result = subprocess.run(["node", "--version"], capture_output=True, text=True,
+        result = subprocess.run(["node", "--version"], capture_output=True, text=True, encoding="utf-8",
                                 timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         raise error(need) from None
@@ -2947,7 +2947,7 @@ def _npm_pinned(root: str, package: str, label: str, version: str, installed,
         cmd = [npm, "install", "--prefix", root, "--no-audit", "--no-fund",
                "--loglevel=error", f"{package}@{version}"]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True,
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                                     env={**os.environ, **env_extra}, timeout=timeout)
         except subprocess.TimeoutExpired:
             shutil.rmtree(root, ignore_errors=True)
@@ -3026,7 +3026,7 @@ def render_mermaid_png(mmdc: str, source: str, dpi: int, theme: str | None) -> b
                     json.dump({"executablePath": browser}, f)
                 cmd += ["-p", config]
             try:
-                result = subprocess.run(cmd, capture_output=True, text=True,
+                result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                                         timeout=MERMAID_RENDER_TIMEOUT)
             except subprocess.TimeoutExpired:
                 raise MermaidError(f"mmdc timed out after {MERMAID_RENDER_TIMEOUT} s") from None
@@ -3663,7 +3663,7 @@ _pandoc_version: list = []  # [version tuple or None], read once per process
 def _read_pandoc_version() -> tuple | None:
     try:
         proc = subprocess.run([bundle_tool("pandoc"), "--version"], capture_output=True,
-                              text=True, timeout=HIGHLIGHT_TIMEOUT)
+                              text=True, encoding="utf-8", timeout=HIGHLIGHT_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
@@ -3723,7 +3723,7 @@ def highlight_css(style: str) -> str:
     try:
         result = subprocess.run(
             [bundle_tool("pandoc"), f"--print-highlight-style={style}"],
-            capture_output=True, text=True, timeout=HIGHLIGHT_TIMEOUT,
+            capture_output=True, text=True, encoding="utf-8", timeout=HIGHLIGHT_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HighlightError(f"pandoc --print-highlight-style failed: {exc}") from None
@@ -4036,7 +4036,7 @@ def render_mathjax(items: list[MathItem]) -> dict[MathItem, str | None]:
     payload = json.dumps([{"tex": tex, "display": display} for tex, display in items])
     try:
         result = subprocess.run(
-            ["node", "-e", MATHJAX_SCRIPT], input=payload, capture_output=True, text=True,
+            ["node", "-e", MATHJAX_SCRIPT], input=payload, capture_output=True, text=True, encoding="utf-8",
             timeout=MATH_TIMEOUT,
             env={**os.environ, "NODE_PATH": os.path.join(root, "node_modules")})
     except subprocess.TimeoutExpired:
@@ -4116,7 +4116,7 @@ def _latex_document(items: list[MathItem], tag: str) -> tuple[str, list[tuple[in
 
 def _run_math_tool(cmd: list[str], cwd: str, env: dict | None = None):
     try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
                               timeout=MATH_TIMEOUT, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise MathError(f"{cmd[0]} timed out after {MATH_TIMEOUT} s") from None
@@ -4286,7 +4286,7 @@ def math_ast_path(md_path: str, md_dir: str, engine: str) -> str | None:
     try:
         result = subprocess.run([bundle_tool("pandoc"), md_path, "-f", PANDOC_READER,
                                  "-t", "json"], capture_output=True,
-                                text=True, cwd=md_dir, timeout=MATH_TIMEOUT)
+                                text=True, encoding="utf-8", cwd=md_dir, timeout=MATH_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return give_up(str(exc))
     if result.returncode != 0:
@@ -4497,7 +4497,7 @@ def weasyprint_version(exe: str) -> str | None:
     if not os.access(exe, os.X_OK):
         return None
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=60)
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"version\s+(\S+)", out.stdout)
@@ -4644,7 +4644,7 @@ def pinned_weasyprint() -> str:
                 [python, "-m", "pip", "install", "--quiet", spec],
             ]
         for step in steps:
-            result = subprocess.run(step, capture_output=True, text=True)
+            result = subprocess.run(step, capture_output=True, text=True, encoding="utf-8")
             if result.returncode != 0:
                 shutil.rmtree(venv, ignore_errors=True)
                 sys.exit(
@@ -5695,7 +5695,7 @@ def convert(
         cmd = [*common, "-o", output_path, f"--pdf-engine={pdf_engine}"]
         _verbose(f"Running, in {md_dir}: {shlex.join(cmd)}")
         pandoc_started = time.monotonic()
-        result = subprocess.run(cmd, capture_output=True, text=True, cwd=md_dir)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", cwd=md_dir)
         if result.returncode != 0:
             print(f"Error: pandoc failed:\n{result.stderr}", file=sys.stderr)
             return False
