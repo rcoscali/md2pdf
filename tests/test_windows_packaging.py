@@ -15,7 +15,7 @@ COMPONENTS = json.loads((ROOT / "packaging/windows/components.json").read_text(e
 
 def test_components_are_fully_pinned():
     assert set(COMPONENTS) == {"python", "weasyprint", "pandoc", "graphviz",
-                               "dejavu-fonts", "fonttools", "pillow"}
+                               "dejavu-fonts", "noto-emoji", "fonttools", "pillow"}
     for name, c in COMPONENTS.items():
         assert c["version"] and c["license"], name
         if name == "weasyprint":
@@ -348,9 +348,9 @@ def test_wix_render_cache():
     assert 'Property="CACHEMENU" CheckBoxValue="1"' in wxs
     assert wxs.count('DisabledCondition') == 0                 # WiX 5 spelling below
     assert wxs.count('DisableCondition="NOT (CACHEMENU = &quot;1&quot;)"') == 5
-    # The dialog sits between the menu and the confirmation, and comes back.
+    # The dialog sits between the menu and the emoji font, and comes back.
     assert 'Control="Next" Event="NewDialog" Value="CacheDlg"' in wxs
-    assert 'Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3"' in wxs
+    assert 'Control="Next" Event="NewDialog" Value="EmojiFontDlg" Order="3"' in wxs
     assert 'Control="Back" Event="NewDialog" Value="CacheDlg"' in wxs
 
 
@@ -388,6 +388,7 @@ def test_readme_component_table_matches_the_pins():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     labels = {"python": "Python (embeddable distribution)", "weasyprint": "WeasyPrint",
               "pandoc": "pandoc", "graphviz": "Graphviz", "dejavu-fonts": "DejaVu fonts",
+              "noto-emoji": "Noto Color Emoji",
               "fonttools": "fontTools", "pillow": "Pillow"}
     assert set(labels) == set(COMPONENTS)
     rows = {}
@@ -425,3 +426,91 @@ def test_package_doc_matches_the_sources():
     assert upgrade in doc and wix in doc
     for name, c in COMPONENTS.items():
         assert f"`{name}`" in doc, name
+
+
+def test_every_component_without_a_licence_file_pins_its_licence():
+    """A component is either an archive holding its licence, or a bare file
+    whose licence is pinned by URL. Neither is optional: the bundle ships one
+    licence file per component, and build.ps1 stops rather than guess."""
+    for name, c in COMPONENTS.items():
+        if name == "weasyprint":
+            continue
+        has_files = bool(c.get("license_files"))
+        has_url = bool(c.get("license_url")) and bool(c.get("license_sha256"))
+        assert has_files != has_url, name
+        if has_url:
+            assert re.fullmatch(r"[0-9a-f]{64}", c["license_sha256"]), name
+            assert c["version"] in c["license_url"], name
+
+
+def test_the_build_stages_the_emoji_font():
+    """The font is what makes the PDF the same on Windows as on Linux; it has
+    to reach the bundle's fonts directory, where emoji_font_path looks."""
+    build = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+    assert "NotoColorEmoji.ttf" in build
+    assert "$Files['noto-emoji']" in build
+
+
+def test_the_licence_loop_is_driven_by_the_pin_not_by_a_name():
+    """Two components now carry a pinned licence URL. A loop that names
+    graphviz would ship the emoji font with no licence at all."""
+    build = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+    assert "$name -eq 'graphviz'" not in build
+
+
+def test_the_emoji_font_is_a_feature_of_its_own():
+    """The font is the one file the user may decline, so it is the one file
+    the harvesting glob must not swallow."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    # Exclude is a CHILD ELEMENT of Files, not an attribute: wix 5 fails the
+    # build with WIX0004 on the attribute form, which is how CI caught it.
+    main = re.search(r'<Files Directory="InstallDir" Include="!\(bindpath\.Stage\)\\\*\*">'
+                     r'\s*<Exclude Files="([^"]+)"\s*/>\s*</Files>', wxs)
+    assert main, "the Main feature must exclude the emoji font from its glob"
+    assert main.group(1).endswith(r"fonts\NotoColorEmoji.ttf")
+    assert 'Exclude="!(bindpath' not in wxs, "Exclude is an element here, not an attribute"
+    assert re.search(r'<Feature Id="EmojiFont"', wxs)
+    assert wxs.count("NotoColorEmoji.ttf") == 2      # excluded once, included once
+
+
+def test_declining_the_font_is_driven_by_a_public_property():
+    """EMOJIFONT, like EXPLORERMENU and CACHEMENU: one idiom for a scripted
+    install, and the feature level reads it rather than a custom action."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    assert re.search(r'<Property Id="EMOJIFONT"[^>]*Secure="yes"', wxs)
+    # An MSI tick box sets its property to NULL when unticked, never to "0"
+    # -- this file says so itself about EXPLORERMENU. A condition testing
+    # = "0" is therefore never true from the dialog, and the box would be
+    # decorative. Every other condition here is written the same way.
+    assert re.search(r'<Level Value="0" Condition="NOT \(EMOJIFONT = &quot;1&quot;\)"\s*/>', wxs)
+    assert 'EMOJIFONT = &quot;0&quot;' not in wxs
+    assert 'Property="EMOJIFONT"' in wxs           # the tick box
+    assert 'CheckBoxValue="1"' in wxs
+
+
+def test_the_emoji_dialog_sits_in_the_sequence():
+    """A dialog nothing routes to is a dialog the user never sees."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    assert '<Dialog Id="EmojiFontDlg"' in wxs
+    assert 'Dialog="CacheDlg" Control="Next" Event="NewDialog" Value="EmojiFontDlg"' in wxs
+    assert 'Dialog="EmojiFontDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg"' in wxs
+    assert 'Dialog="EmojiFontDlg" Control="Back" Event="NewDialog" Value="CacheDlg"' in wxs
+
+
+def test_the_maintenance_flow_is_untouched():
+    """The choice is made at install time. Offering it through Change would
+    rework how every installation presents itself in Add/Remove Programs."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    assert '<Property Id="ARPNOMODIFY" Value="1" />' in wxs
+    assert "ChangeButton" not in wxs
+
+
+def test_the_emoji_font_is_installed_into_the_fonts_directory():
+    """md2pdf looks for the font at <bundle>\\fonts\\NotoColorEmoji.ttf. A
+    literal Include carries no tree for wix to mirror, so without
+    Subdirectory the file landed beside md2pdf.cmd and the colour was lost --
+    which the Windows smoke test caught and nothing here did."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    feature = wxs.split('<Feature Id="EmojiFont"', 1)[1].split("</Feature>", 1)[0]
+    assert 'Subdirectory="fonts"' in feature
+    assert "NotoColorEmoji.ttf" in feature

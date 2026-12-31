@@ -494,8 +494,17 @@ foreach ($prop in $Components.PSObject.Properties) {
     $leaf = [System.IO.Path]::GetFileName(([uri] $c.url).AbsolutePath)
     $Files[$prop.Name] = Get-PinnedFile $c.url $c.sha256 "$($prop.Name)-$($c.version)-$leaf"
 }
-$GraphvizLicense = Get-PinnedFile $Components.graphviz.license_url $Components.graphviz.license_sha256 `
-    "graphviz-$($Components.graphviz.version)-LICENSE"
+# A component that is a bare file, or an archive with no licence inside it,
+# pins its licence by URL instead (graphviz, noto-emoji). Fetch each here so
+# the licence loop below needs to know no component by name.
+$PinnedLicenses = @{}
+foreach ($prop in $Components.PSObject.Properties) {
+    $c = $prop.Value
+    if ($c.PSObject.Properties['license_url']) {
+        $PinnedLicenses[$prop.Name] = Get-PinnedFile $c.license_url $c.license_sha256 `
+            "$($prop.Name)-$($c.version)-LICENSE"
+    }
+}
 
 # --- Package tree ------------------------------------------------------------
 
@@ -580,6 +589,10 @@ $FontsRoot = Expand-Component $Files['dejavu-fonts'] 'dejavu-fonts'
 foreach ($font in $FontFiles) {
     Copy-File (Join-Path $FontsRoot "ttf\$font") (Join-Path $Bundle "fonts\$font")
 }
+# The colour emoji font, a bare .ttf rather than an archive. It is what makes
+# a document render the same here as on Linux; the MSI leaves it optional, and
+# md2pdf falls back to the system font when it is not there.
+Copy-File $Files['noto-emoji'] (Join-Path $Bundle 'fonts\NotoColorEmoji.ttf')
 
 # licenses\: the committed files of packaging\windows\licenses (index,
 # THIRD-PARTY.txt, standard licence texts), then one file per component.
@@ -606,8 +619,8 @@ $LicenseRoots = @{
 foreach ($prop in $Components.PSObject.Properties) {
     $name = $prop.Name
     $dest = Join-Path $LicensesDir "$name.txt"
-    if ($name -eq 'graphviz') {
-        Write-LicenseFile $dest @($GraphvizLicense)
+    if ($PinnedLicenses.ContainsKey($name)) {
+        Write-LicenseFile $dest @($PinnedLicenses[$name])
     } else {
         $sources = @($prop.Value.license_files | ForEach-Object { Join-Path $LicenseRoots[$name] $_ })
         if ($sources.Count -eq 0) {

@@ -312,6 +312,7 @@ msiexec /i md2pdf-X.Y.Z-windows-x64.msi /qn EXPLOREROPTIONS="--highlight-style b
 |---|---|---|
 | `EXPLORERMENU` | `1` (default) or `0` | Add the menu entry, or not |
 | `EXPLOREROPTIONS` | md2pdf options | Options of every conversion started from the menu |
+| `EMOJIFONT` | `1` (default) or `0` | Install the colour emoji font (about 11 MB), or not |
 
 The options are kept in the environment variable `MD2PDF_EXPLORER_OPTIONS`,
 of the user or of the system according to the scope. To change them later,
@@ -519,6 +520,7 @@ archive they come from.
 | pandoc | 3.14 | Markdown to HTML | GPL-2.0-or-later |
 | Graphviz | 16.1.2 | `dot` blocks, trees, diagrams | EPL-2.0 |
 | DejaVu fonts | 2.37 | the typeface of the PDF (Sans and Sans Mono, regular, bold, oblique, bold oblique) | Bitstream Vera and Arev Fonts licences |
+| Noto Color Emoji | 2.051 | colour emoji, so that a document renders the same here as on Linux (optional at installation) | OFL-1.1 |
 | fontTools | 4.69.1 | `--ascii-art-font` | MIT |
 | Pillow | 13.0.0 | warning about images wider than the page | MIT-CMU |
 
@@ -538,7 +540,9 @@ of its own process, and only of that process. If the package's `pandoc.exe`
 or `weasyprint.exe` is missing, md2pdf stops and says the installation is
 damaged; reinstall md2pdf.
 
-The DejaVu fonts set the body text and the code blocks. The text inside
+Emoji come from a font md2pdf carries, Noto Color Emoji, and the installer
+lets you decline it (see *Emoji* below). The DejaVu fonts set the body text
+and the code blocks. The text inside
 Graphviz diagrams and trees is drawn by Graphviz, with whatever font it finds
 on the workstation for the name the diagram asks for (`DejaVu Sans` for
 trees, which Windows does not have); which font that turns out to be has not
@@ -1232,6 +1236,39 @@ entry, and what was reused:
 md2pdf: render cache /home/me/.local/share/md2pdf/cache (8h)
 md2pdf: render cache reused: dot 4 reused/0 rendered, mermaid 1 reused/0 rendered
 ```
+
+## Emoji
+
+Emoji render in colour, and the same way wherever md2pdf runs. They do not
+have to be typed: pandoc's shortcodes work too, so `:rocket:` comes out as
+🚀.
+
+Getting there took carrying a font. Asking the machine for an emoji font
+gives a different document on each platform, because the formats differ and
+WeasyPrint reads only one of them: Debian ships Noto Color Emoji as CBDT
+bitmaps, which WeasyPrint writes into the PDF as images, while Fedora ships
+`Noto-COLRv1.ttf` and Windows has Segoe UI Emoji -- COLR fonts, whose
+coloured layers WeasyPrint does not compose, so it draws only their
+monochrome outline. md2pdf therefore ships its own pinned copy of Noto Color
+Emoji and names it in the stylesheet, under its own directory so that it
+never competes with the font the system installs.
+
+On Windows the font is optional: it adds about 11 MB, the installer asks,
+and `EMOJIFONT=0` declines it in a silent installation. Declining costs the
+colour, nothing else -- md2pdf falls back to the font Windows provides and
+keeps converting. The same is true anywhere the file is missing: a pip
+install, the single-file asset, or a copy you deleted from the zip.
+
+Two details follow from a font nobody measured before. An emoji is wider
+than a letter -- Noto Color Emoji advances 1.25 em where DejaVu Sans gives a
+lowercase letter 0.61 -- so md2pdf measures it that way when it decides
+whether a table fits the page; measured as a letter, a row of emoji ran off
+the right margin with nothing in the document to show for it. On the fixed
+advance of an ASCII drawing it covers two cells. The pieces of one emoji are
+counted once, so a flag, a skin tone and a family each measure as the single
+glyph they draw, and md2pdf never cuts a word between an emoji and its
+modifier. A drawing holding an emoji is set as text rather than as a vector
+image, which is the one rendering that cannot carry the font.
 
 ## Tables
 

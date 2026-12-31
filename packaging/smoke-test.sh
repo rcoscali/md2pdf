@@ -28,4 +28,21 @@ digraph G { A -> B; }
 MD
 md2pdf smoke.md
 test -s smoke.pdf
+
+# Colour emoji. The package carries its own font because the distributions do
+# not agree: Debian ships CBDT bitmaps, Fedora ships COLRv1, and weasyprint
+# colours only the first. weasyprint writes a CBDT glyph as an image XObject,
+# so an image in the PDF is the proof that the emoji came out in colour --
+# readable with grep, where the container has no poppler. The document holds
+# no diagram on purpose: a diagram's PNG would satisfy the marker by itself.
+test -s /usr/share/md2pdf/fonts/NotoColorEmoji.ttf
+cat > emoji.md <<'MD'
+# Emoji
+
+Shipped :rocket: and 🎉
+MD
+md2pdf emoji.md
+test -s emoji.pdf
+grep -q "/Image" emoji.pdf || { echo "emoji rendered without colour" >&2; exit 1; }
+
 echo "smoke test passed: $pkg"

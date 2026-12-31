@@ -154,7 +154,7 @@ where 67.0 fits it. To use another weasyprint anyway, pass its path:
 --pdf-engine=/usr/bin/weasyprint.
 """
 
-__version__ = "1.12.0"
+__version__ = "1.13.0"
 
 import argparse
 import base64
@@ -269,6 +269,53 @@ def bundled_weasyprint() -> str | None:
     if bundle is None:
         return None
     return os.path.join(bundle, "weasyprint", _bundle_exe("weasyprint"))
+
+
+# The colour emoji font md2pdf carries. Asking the machine for one gives a
+# different document on each platform: Debian ships Noto Color Emoji as CBDT
+# bitmaps, which weasyprint writes into the PDF as images, while Fedora ships
+# Noto-COLRv1.ttf and Windows has Segoe UI Emoji -- COLR fonts, whose layers
+# weasyprint does not compose, so it draws only their monochrome base. Pinning
+# one font and shipping it is what makes the PDF the same everywhere.
+# The reader pandoc is asked for. `emoji` turns `:rocket:` into the character;
+# naming the format also pins what had been pandoc's default. The extension
+# has existed since pandoc 2.0, and an older pandoc would exit 23 with "The
+# extension emoji is not supported for markdown" -- a loud failure, not a
+# silent one.
+PANDOC_READER = "markdown+emoji"
+EMOJI_FONT_FAMILY = "md2pdf Emoji"
+EMOJI_FONT_FILE = "NotoColorEmoji.ttf"
+# Where the deb and the rpm put it. Not the system font path: md2pdf's copy
+# must not compete with the distribution's own.
+SYSTEM_EMOJI_FONT = "/usr/share/md2pdf/fonts/" + EMOJI_FONT_FILE
+
+
+def emoji_font_path() -> str | None:
+    """The emoji font to render with, or None when there is none.
+
+    None is a supported state, not an error: the Windows installer lets the
+    user decline the font, the file can be deleted from the zip, and a pip
+    install or a source checkout never had it. Without it no @font-face is
+    emitted, the family does not resolve, and the stack falls through to
+    whatever the machine provides -- which is what md2pdf did before.
+    """
+    bundle = bundle_dir()
+    if bundle:
+        path = os.path.join(bundle, "fonts", EMOJI_FONT_FILE)
+        if os.path.isfile(path):
+            return path
+    if os.path.isfile(SYSTEM_EMOJI_FONT):
+        return SYSTEM_EMOJI_FONT
+    return None
+
+
+def emoji_font_css() -> str:
+    """The @font-face rule for the emoji font, or "" when there is none."""
+    path = emoji_font_path()
+    if not path:
+        return ""
+    return (f'@font-face {{ font-family: "{EMOJI_FONT_FAMILY}"; '
+            f'src: url("{pathlib.Path(path).as_uri()}"); }}\n')
 
 
 def bundle_font_css() -> str:
@@ -654,7 +701,7 @@ _SRC_ATTR_RE = re.compile(r'\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
 
 CSS_TEMPLATE = """\
 body {
-  font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+  font-family: DejaVu Sans, "md2pdf Emoji", Helvetica, Arial, sans-serif;
   font-size: 11pt;
   line-height: 1.5;
   color: #222;
@@ -663,7 +710,7 @@ h1 { font-size: 20pt; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
 h2 { font-size: 16pt; border-bottom: 1px solid #eee; }
 h3 { font-size: 13pt; }
 pre, code {
-  font-family: DejaVu Sans Mono, Courier, monospace;
+  font-family: DejaVu Sans Mono, "md2pdf Emoji", Courier, monospace;
   font-size: 9pt;
   background: #f4f4f4;
   padding: 2px 4px;
@@ -755,7 +802,7 @@ PAGE_NUMBER_CSS = """\
 @page {
   @bottom-right {
     content: "page " counter(page) " / " counter(pages);
-    font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+    font-family: DejaVu Sans, "md2pdf Emoji", Helvetica, Arial, sans-serif;
     font-size: 9pt;
     color: #666;
   }
@@ -765,7 +812,7 @@ h1 { string-set: doctitle content(); }
 @page {
   @top-left {
     content: string(doctitle);
-    font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+    font-family: DejaVu Sans, "md2pdf Emoji", Helvetica, Arial, sans-serif;
     font-size: 8pt;
     color: #999;
   }
@@ -852,6 +899,33 @@ local THIN = "ilj.,:;'|!"
 local NARROW = "tfrIJ/\\()[]{}-"
 
 -- Advance of a character in em, rounded up from the DejaVu Sans metrics.
+-- A pictograph advances about one em, where the 0.65 below is an accented
+-- Latin letter: using that for an emoji let a row overflow the page with
+-- nothing in the markup to show for it. The pieces of one emoji are charged
+-- once -- a variation selector, a skin-tone modifier and a zero-width joiner
+-- advance nothing, and the base a joiner pulls in belongs to the glyph
+-- already measured. Over-measuring is not harmless either: a cell declared
+-- too wide gets its words cut, and a cut between a hand and its skin tone
+-- draws them as two glyphs.
+-- Measured on the fonts md2pdf ships: Noto Color Emoji advances 1.245 em for
+-- U+1F680 and for a lone regional indicator, and DejaVu Sans 0.838 em for
+-- U+2713 and 0.896 for U+2605. The two indicators of a flag form one glyph,
+-- so a flag is one emoji wide and each indicator is charged half.
+local EMOJI_EM = 1.25
+local DINGBAT_EM = 0.85
+local FLAG_HALF_EM = 0.62
+local CODE_EMOJI = 1.02     -- an emoji in 9pt code, in em of the 11pt body
+
+local function code_point(ch)
+  if #ch < 2 then return nil end
+  return utf8.codepoint(ch)
+end
+
+local function zero_width(cp)
+  return cp == 0xFE0E or cp == 0xFE0F or cp == 0x200D
+      or (cp >= 0x1F3FB and cp <= 0x1F3FF)
+end
+
 local function char_width(ch, code)
   if code then return CODE_CHAR end
   if #ch > 1 then return 0.65 end
@@ -864,6 +938,34 @@ local function char_width(ch, code)
   return 0.66
 end
 
+-- The em each character of `list` advances, the pieces of one emoji counted
+-- once. Returned as an array so that a caller never has to measure a
+-- character without its neighbours.
+local function char_widths(list, code)
+  local out = {}
+  local joined = false
+  for i, ch in ipairs(list) do
+    local cp = code_point(ch)
+    if cp and cp == 0x200D then
+      out[i], joined = 0, true
+    elseif joined then
+      out[i], joined = 0, false
+    elseif cp and zero_width(cp) then
+      out[i] = 0
+    elseif cp and cp >= 0x1F300 then
+      out[i] = code and CODE_EMOJI or EMOJI_EM
+    elseif cp and cp >= 0x1F1E6 and cp <= 0x1F1FF then
+      out[i] = code and CODE_EMOJI / 2 or FLAG_HALF_EM
+    elseif cp and ((cp >= 0x2600 and cp <= 0x27BF) or (cp >= 0x2B00 and cp <= 0x2BFF)) then
+      out[i] = code and CODE_CHAR or DINGBAT_EM
+    else
+      out[i] = char_width(ch, code)
+    end
+  end
+  return out
+end
+
+
 local function chars(s)
   local out = {}
   for _, cp in utf8.codes(s) do out[#out + 1] = utf8.char(cp) end
@@ -872,7 +974,7 @@ end
 
 local function word_width(s, code)
   local w = code and CODE_EXTRA or 0
-  for _, ch in ipairs(chars(s)) do w = w + char_width(ch, code) end
+  for _, each in ipairs(char_widths(chars(s), code)) do w = w + each end
   return w
 end
 
@@ -880,9 +982,13 @@ end
 local function pieces(s, code, cap)
   local out, cur, cur_w, only_seps = {}, '', 0, true
   local list = chars(s)
+  local widths = char_widths(list, code)
   for i, ch in ipairs(list) do
-    local w = char_width(ch, code)
-    if cur ~= '' and cur_w + w > cap then
+    local w = widths[i]
+    -- Never cut where the next character advances nothing: it belongs to this
+    -- glyph, and a cut between a hand and its skin tone draws two glyphs.
+    local glued = widths[i + 1] == 0
+    if cur ~= '' and cur_w + w > cap and not glued then
       out[#out + 1] = cur
       cur, cur_w, only_seps = '', 0, true
     end
@@ -1670,7 +1776,7 @@ def dot_version() -> str:
     if not _dot_version:
         try:
             out = subprocess.run([bundle_tool("dot"), "-V"], capture_output=True,
-                                 text=True, timeout=DOT_VERSION_TIMEOUT)
+                                 text=True, encoding="utf-8", timeout=DOT_VERSION_TIMEOUT)
             found = re.search(r"version\s+(\S+)", (out.stdout or "") + (out.stderr or ""))
             _dot_version.append(found[1] if found else "unknown")
         except (OSError, subprocess.SubprocessError):
@@ -1847,8 +1953,59 @@ def fitted_font_size(columns: int, page: str | None = None) -> float:
     return int(size * 100) / 100
 
 
+# Code points that occupy no cell of their own: the two variation selectors,
+# the zero-width joiner and the five skin-tone modifiers. Each belongs to the
+# glyph before it.
+_ZERO_WIDTH = frozenset({0xFE0E, 0xFE0F}) | frozenset(range(0x1F3FB, 0x1F400))
+_ZWJ = 0x200D
+_EMOJI_PRESENTATION = 0x1F300
+
+
+def has_pictograph(text: str) -> bool:
+    """Whether the text holds an emoji, which some renderings cannot take."""
+    return any(ord(ch) >= _EMOJI_PRESENTATION or ord(ch) in _ZERO_WIDTH
+               or 0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in text)
+
+
+def box_art_columns(line: str) -> int:
+    """The columns a line of a drawing occupies on the monospace grid.
+
+    This models cells, not ink: a drawing is laid out on a fixed advance, so
+    what matters is how many of them each glyph covers. An emoji covers two.
+    A dingbat does NOT -- DejaVu Sans Mono draws U+2713 check, U+2717 cross
+    and U+2605 star at 0.602 em, exactly its space -- and counting those two
+    shrank every checklist drawing that had never held an emoji.
+
+    The pieces of one emoji count once. A variation selector, a skin-tone
+    modifier and a zero-width joiner occupy no cell, and the base a joiner
+    pulls in belongs to the glyph already counted, so a family sequence is
+    two columns and not six. A character that asks for its emoji form with
+    U+FE0F gets the two columns that form occupies.
+    """
+    chars = list(line)
+    cols = 0
+    joined = False
+    for i, ch in enumerate(chars):
+        cp = ord(ch)
+        if cp == _ZWJ:                      # the next base joins this glyph
+            joined = True
+            continue
+        if joined:
+            joined = False
+            continue
+        if cp in _ZERO_WIDTH:
+            continue
+        if cp >= _EMOJI_PRESENTATION:
+            cols += 2
+        elif i + 1 < len(chars) and ord(chars[i + 1]) == 0xFE0F:
+            cols += 2                       # asked for its emoji form
+        else:
+            cols += 1
+    return cols
+
+
 def widest_line(text: str) -> int:
-    return max((len(line) for line in text.split("\n")), default=0)
+    return max((box_art_columns(line) for line in text.split("\n")), default=0)
 
 
 def fitted_pre(text: str, size: float, css_class: str, extra_style: str = "") -> str:
@@ -1961,7 +2118,7 @@ def tree_renderings(content: str, dot_src: str | None, cli_opts: DotOptions,
     """
     known = known or {}
     lines = content.rstrip("\n").split("\n")
-    cols = max((len(line) for line in lines), default=0) or 1
+    cols = max((box_art_columns(line) for line in lines), default=0) or 1
     rows = []
     for page in ("portrait", "landscape"):
         box = page_content_pt(page)
@@ -2017,10 +2174,13 @@ def preprocess_tree_blocks(text: str, use_dot: bool, dpi: int,
     TREE_MIN_GRAPH_FONT_PT, and then keeps the text.
     """
     cli_opts = cli_opts or DotOptions()
-    svg_ok = "weasyprint" in (pdf_engine or "").lower()
+    weasyprint = "weasyprint" in (pdf_engine or "").lower()
 
     def replace(m: re.Match) -> str:
         lang, info, content = m.group(1), m.group(2), m.group(3)
+        # Same as box art: weasyprint drops an SVG that holds an emoji, so a
+        # tree holding one is never offered the vector rendering.
+        svg_ok = weasyprint and not has_pictograph(content)
         # Skip explicit dot blocks (already handled) and non-tree blocks
         if lang.lower() in {"dot", "mermaid", "plantuml", "puml"} or not is_tree_content(content):
             return m.group(0)
@@ -2216,7 +2376,7 @@ def box_art_metrics(text: str) -> tuple[float, float, float]:
     and a narrow one is not blown up beyond legibility.
     """
     lines = text.rstrip("\n").split("\n")
-    cols = max((len(line) for line in lines), default=0) or 1
+    cols = max((box_art_columns(line) for line in lines), default=0) or 1
     # Filling the width, and nothing else: a 60-column drawing is set large and
     # a 200-column one small. Unlike `box_art_font_size` there is no 9 pt cap,
     # because the caller may scale the image down anyway.
@@ -2341,7 +2501,7 @@ def box_art_svg_outlines(text: str, font_path: str) -> str:
 def box_art_svg_text(text: str, size: float, advance: float) -> str:
     """An SVG that draws the drawing as one <text> line per row."""
     lines = text.rstrip("\n").split("\n")
-    cols = max((len(line) for line in lines), default=0) or 1
+    cols = max((box_art_columns(line) for line in lines), default=0) or 1
     width = cols * advance
     height = len(lines) * size * _BOX_ART_LINE_HEIGHT
     rows = []
@@ -2388,7 +2548,7 @@ def box_art_svg_style(drawn: str, width: float, height: float,
     if height / box[1] > width / box[0]:
         limit = box[1] * width / height
     if scale == "none":
-        cols = max((len(line) for line in drawn.split("\n")), default=0) or 1
+        cols = max((box_art_columns(line) for line in drawn.split("\n")), default=0) or 1
         limit = min(limit, cols * _MONO_ADVANCE * _BOX_ART_MAX_FONT_PT)
     return "width:100%" if limit >= box[0] else f"width:{limit:.1f}pt"
 
@@ -2419,7 +2579,15 @@ def preprocess_box_art(text: str, mode: str = BOX_ART_DEFAULT_MODE,
             return "```" + " ".join([m.group(1)] + rest) + "\n" + content + "\n```"
         drawn = box_art_to_unicode(content)
 
-        if block_mode == "svg" and "weasyprint" in (pdf_engine or "").lower():
+        # A drawing holding an emoji is never drawn as a vector image:
+        # weasyprint fails to render an SVG that holds one and drops the
+        # picture, so the drawing would vanish. The SVG is embedded as a data
+        # URI, which is its own document -- neither the stylesheet's font
+        # stack nor its @font-face reaches it, and an inline @font-face makes
+        # the render fail as well. The text rendering is laid out by the host
+        # stylesheet, which does reach the emoji font.
+        if (block_mode == "svg" and "weasyprint" in (pdf_engine or "").lower()
+                and not has_pictograph(drawn)):
             svg, width, height = box_art_svg(drawn, font_path)
             style = box_art_svg_style(drawn, width, height, scale, page)
             _verbose(f"ASCII art of {max(len(line) for line in drawn.split(chr(10)))} "
@@ -2728,7 +2896,7 @@ def _mmdc_version(exe: str) -> str | None:
     if not os.path.isfile(exe):
         return None
     try:
-        result = subprocess.run([exe, "--version"], capture_output=True, text=True,
+        result = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8",
                                 timeout=MERMAID_RENDER_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -2738,7 +2906,7 @@ def _mmdc_version(exe: str) -> str | None:
 def _check_node(error: type[Exception] = MermaidError) -> None:
     need = "Node.js >= {}.{} and npm are required".format(*MERMAID_NODE_MIN)
     try:
-        result = subprocess.run(["node", "--version"], capture_output=True, text=True,
+        result = subprocess.run(["node", "--version"], capture_output=True, text=True, encoding="utf-8",
                                 timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         raise error(need) from None
@@ -2779,7 +2947,7 @@ def _npm_pinned(root: str, package: str, label: str, version: str, installed,
         cmd = [npm, "install", "--prefix", root, "--no-audit", "--no-fund",
                "--loglevel=error", f"{package}@{version}"]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True,
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                                     env={**os.environ, **env_extra}, timeout=timeout)
         except subprocess.TimeoutExpired:
             shutil.rmtree(root, ignore_errors=True)
@@ -2858,7 +3026,7 @@ def render_mermaid_png(mmdc: str, source: str, dpi: int, theme: str | None) -> b
                     json.dump({"executablePath": browser}, f)
                 cmd += ["-p", config]
             try:
-                result = subprocess.run(cmd, capture_output=True, text=True,
+                result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                                         timeout=MERMAID_RENDER_TIMEOUT)
             except subprocess.TimeoutExpired:
                 raise MermaidError(f"mmdc timed out after {MERMAID_RENDER_TIMEOUT} s") from None
@@ -3495,7 +3663,7 @@ _pandoc_version: list = []  # [version tuple or None], read once per process
 def _read_pandoc_version() -> tuple | None:
     try:
         proc = subprocess.run([bundle_tool("pandoc"), "--version"], capture_output=True,
-                              text=True, timeout=HIGHLIGHT_TIMEOUT)
+                              text=True, encoding="utf-8", timeout=HIGHLIGHT_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
@@ -3555,7 +3723,7 @@ def highlight_css(style: str) -> str:
     try:
         result = subprocess.run(
             [bundle_tool("pandoc"), f"--print-highlight-style={style}"],
-            capture_output=True, text=True, timeout=HIGHLIGHT_TIMEOUT,
+            capture_output=True, text=True, encoding="utf-8", timeout=HIGHLIGHT_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HighlightError(f"pandoc --print-highlight-style failed: {exc}") from None
@@ -3868,7 +4036,7 @@ def render_mathjax(items: list[MathItem]) -> dict[MathItem, str | None]:
     payload = json.dumps([{"tex": tex, "display": display} for tex, display in items])
     try:
         result = subprocess.run(
-            ["node", "-e", MATHJAX_SCRIPT], input=payload, capture_output=True, text=True,
+            ["node", "-e", MATHJAX_SCRIPT], input=payload, capture_output=True, text=True, encoding="utf-8",
             timeout=MATH_TIMEOUT,
             env={**os.environ, "NODE_PATH": os.path.join(root, "node_modules")})
     except subprocess.TimeoutExpired:
@@ -3948,7 +4116,7 @@ def _latex_document(items: list[MathItem], tag: str) -> tuple[str, list[tuple[in
 
 def _run_math_tool(cmd: list[str], cwd: str, env: dict | None = None):
     try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
                               timeout=MATH_TIMEOUT, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise MathError(f"{cmd[0]} timed out after {MATH_TIMEOUT} s") from None
@@ -4116,8 +4284,9 @@ def math_ast_path(md_path: str, md_dir: str, engine: str) -> str | None:
         print(f"Warning: math formulas not rendered: {reason}", file=sys.stderr)
 
     try:
-        result = subprocess.run([bundle_tool("pandoc"), md_path, "-t", "json"], capture_output=True,
-                                text=True, cwd=md_dir, timeout=MATH_TIMEOUT)
+        result = subprocess.run([bundle_tool("pandoc"), md_path, "-f", PANDOC_READER,
+                                 "-t", "json"], capture_output=True,
+                                text=True, encoding="utf-8", cwd=md_dir, timeout=MATH_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return give_up(str(exc))
     if result.returncode != 0:
@@ -4328,7 +4497,7 @@ def weasyprint_version(exe: str) -> str | None:
     if not os.access(exe, os.X_OK):
         return None
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=60)
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"version\s+(\S+)", out.stdout)
@@ -4475,7 +4644,7 @@ def pinned_weasyprint() -> str:
                 [python, "-m", "pip", "install", "--quiet", spec],
             ]
         for step in steps:
-            result = subprocess.run(step, capture_output=True, text=True)
+            result = subprocess.run(step, capture_output=True, text=True, encoding="utf-8")
             if result.returncode != 0:
                 shutil.rmtree(venv, ignore_errors=True)
                 sys.exit(
@@ -5442,7 +5611,7 @@ def convert(
     with tempfile.NamedTemporaryFile(
         "w", suffix=".css", delete=False, encoding="utf-8"
     ) as css_tmp:
-        css_tmp.write(bundle_font_css() + CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
+        css_tmp.write(emoji_font_css() + bundle_font_css() + CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
                       + (TOC_LEADERS_CSS if toc_leaders else "")
                       + (TOC_PAGE_CSS if toc_page else "")
                       + bookmark_css(bookmarks_depth, skip_title_bookmark)
@@ -5502,7 +5671,7 @@ def convert(
             ast_path = math_ast_path(md_tmp_path, md_dir, math_engine)
         common = [
             bundle_tool("pandoc"), ast_path or md_tmp_path,
-            *(["-f", "json"] if ast_path else []),
+            *(["-f", "json"] if ast_path else ["-f", PANDOC_READER]),
             "--standalone",
             f"--template={template_tmp_path}",
             # A depth of 0 (--no-toc, --toc-depth 0) means no table of contents.
@@ -5526,7 +5695,7 @@ def convert(
         cmd = [*common, "-o", output_path, f"--pdf-engine={pdf_engine}"]
         _verbose(f"Running, in {md_dir}: {shlex.join(cmd)}")
         pandoc_started = time.monotonic()
-        result = subprocess.run(cmd, capture_output=True, text=True, cwd=md_dir)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", cwd=md_dir)
         if result.returncode != 0:
             print(f"Error: pandoc failed:\n{result.stderr}", file=sys.stderr)
             return False

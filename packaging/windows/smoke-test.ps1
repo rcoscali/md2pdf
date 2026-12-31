@@ -304,6 +304,43 @@ function Test-Pdf([string] $Label, [string] $Pdf) {
     Check "${Label}: PDF embeds DejaVu Sans" (Test-PdfMentions $bytes 'DejaVu-?Sans(?!-?Mono)')
 }
 
+function Test-EmojiColour([string] $Label, [string] $InstallDir, [string] $PathEntry, [bool] $Expected) {
+    # Colour emoji, which is the whole point of shipping the font: weasyprint
+    # writes the font's CBDT bitmaps as image XObjects, so an image in the PDF
+    # means the emoji came out in colour. Without the font, Windows falls back
+    # to Segoe UI Emoji, a COLR font whose layers weasyprint does not compose:
+    # the glyphs are drawn, in black and white, and no image appears.
+    #
+    # The document holds no diagram on purpose -- a diagram's PNG would
+    # satisfy the marker by itself -- and the check reads the PDF with
+    # PowerShell, since the runner has no poppler and every input of this
+    # build is pinned.
+    $font = Join-Path $InstallDir 'fonts\NotoColorEmoji.ttf'
+    Check "${Label}: emoji font $(if ($Expected) { 'installed' } else { 'declined' })" `
+        ((Test-Path -LiteralPath $font -PathType Leaf) -eq $Expected) $font
+
+    $work = New-WorkDirectory
+    Set-Content -LiteralPath (Join-Path $work 'emoji.md') -Encoding utf8 `
+        -Value @('# Emoji', '', "Shipped :rocket: and $([char]::ConvertFromUtf32(0x1F389))")
+    $r = Invoke-InCmd '"md2pdf" emoji.md emoji.pdf' $PathEntry $work
+    # Declining the font must not break a conversion: absence is a supported
+    # state, not an error.
+    Check "${Label}: emoji conversion exits with 0" ($r.ExitCode -eq 0) "exit code $($r.ExitCode)"
+    if ($r.ExitCode -ne 0) {
+        Show-Tail $r.Output
+        return
+    }
+    $pdf = Join-Path $work 'emoji.pdf'
+    if (-not (Test-Path -LiteralPath $pdf -PathType Leaf)) {
+        Check "${Label}: emoji PDF written" $false $pdf
+        return
+    }
+    $bytes = [System.IO.File]::ReadAllBytes($pdf)
+    $coloured = Test-PdfMentions $bytes '/Image'
+    Check "${Label}: emoji rendered $(if ($Expected) { 'in colour' } else { 'without colour' })" `
+        ($coloured -eq $Expected) "image XObject present: $coloured"
+}
+
 function Test-Conversion([string] $Label, [string] $PackageDir, [string] $PathEntry) {
     # A good conversion of example.md by the package in $PackageDir, found
     # through the PATH entry $PathEntry (as written by the MSI, or the zip's
@@ -805,6 +842,7 @@ Invoke-Scenario '1. Zip unpacked under a path with spaces and an accent' {
     Check "1: zip unpacked to $dir\md2pdf.cmd" (Test-Path -LiteralPath (Join-Path $dir 'md2pdf.cmd') -PathType Leaf)
 
     Test-Conversion '1' $dir $dir
+    Test-EmojiColour '1' $dir $dir $true
 
     # Spaces and & in the input name reach md2pdf intact.
     $work = New-WorkDirectory
@@ -853,6 +891,7 @@ Invoke-Scenario '2. MSI, per-user (default)' {
     Check '2: install directory not in the system PATH' (@(Get-PathEntriesFor 'Machine' $UserInstallDir).Count -eq 0)
     if ($entries.Count -ge 1) {
         Test-Conversion '2' $UserInstallDir $entries[0]
+        Test-EmojiColour '2' $UserInstallDir $entries[0] $true
         Test-OnlyLauncher 'per-user' $entries[0]
     }
     # The menu is there by default, with no option of its own.
@@ -914,6 +953,30 @@ Invoke-Scenario '3b. MSI, cache declined' {
     $codes = Remove-Md2pdfProducts 'uninstall-cache-declined'
     Check '3b: msiexec /x /qn succeeds' ($codes.Count -eq 1 -and $codes[0] -in 0, 3010) "exit codes $($codes -join ', ')"
     Test-Uninstalled '3b' $UserInstallDir 'User'
+}
+
+# --- 3c. Emoji font declined -------------------------------------------------
+
+# The font is the one part of the package a user may decline, and absence is a
+# supported state: the conversion still has to succeed, with the emoji drawn
+# in black and white by whatever font Windows provides.
+Invoke-Scenario '3c. MSI, emoji font declined' {
+    $code = Invoke-Msiexec "/i `"$Msi`" EMOJIFONT=0" 'install-emoji-declined'
+    Check '3c: msiexec /i /qn EMOJIFONT=0 succeeds' ($code -in 0, 3010) "exit code $code"
+    # @() first: Get-PathEntriesFor yields $null for zero matches and a bare
+    # string for one, and $null.Count threw -- aborting the scenario before
+    # its uninstall, which left the product installed and failed the next
+    # install with 1603.
+    $entries = @(Get-PathEntriesFor 'User' $UserInstallDir)
+    if ($entries.Count -eq 1) {
+        Test-EmojiColour '3c' $UserInstallDir $entries[0] $false
+    } else {
+        Check '3c: one PATH entry for the install directory' $false "$($entries.Count) entries"
+    }
+
+    $codes = Remove-Md2pdfProducts 'uninstall-emoji-declined'
+    Check '3c: msiexec /x /qn succeeds' ($codes.Count -eq 1 -and $codes[0] -in 0, 3010) "exit codes $($codes -join ', ')"
+    Test-Uninstalled '3c' $UserInstallDir 'User'
 }
 
 # --- 4. Upgrade --------------------------------------------------------------
