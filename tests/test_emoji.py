@@ -3,6 +3,7 @@
 import pathlib
 import shutil
 import subprocess
+import zlib
 
 import pytest
 
@@ -138,3 +139,70 @@ def test_the_pinned_font_path_matches_what_the_cli_looks_for():
     program looks, or the font is shipped and never found."""
     nfpm = (ROOT / "packaging/nfpm.yaml").read_text(encoding="utf-8")
     assert cli.SYSTEM_EMOJI_FONT in nfpm
+
+
+EMOJI_PDF_MARKER = "/Image"
+
+
+def test_the_linux_smoke_test_proves_colour():
+    """A PDF holding a colour emoji holds an image: weasyprint writes the
+    font's CBDT bitmaps as image XObjects. The monochrome rendering writes
+    none, so the marker tells the two apart -- and it is readable without
+    poppler, which neither container nor the Windows runner has.
+
+    The assertion needs a document with no diagram in it: the existing smoke
+    document has a DOT block, whose PNG would satisfy the marker on its own.
+    """
+    sh = (ROOT / "packaging/smoke-test.sh").read_text(encoding="utf-8")
+    assert "emoji.md" in sh
+    assert EMOJI_PDF_MARKER in sh
+    assert "dot" not in sh.split("emoji.md", 1)[1].split("MD", 1)[0]
+
+
+def test_the_windows_smoke_test_covers_both_answers():
+    """Installed, the PDF has an image; declined, it has none and the
+    conversion still succeeds. Absence is a supported state, and a supported
+    state that is never tested is one that breaks."""
+    ps1 = (ROOT / "packaging/windows/smoke-test.ps1").read_text(encoding="utf-8")
+    assert "EMOJIFONT=0" in ps1
+    assert "NotoColorEmoji.ttf" in ps1
+    assert EMOJI_PDF_MARKER in ps1
+
+
+def _inflated(data: bytes) -> bytes:
+    """The PDF's bytes plus every stream it can inflate."""
+    out = [data]
+    for piece in data.split(b"stream")[1:]:
+        body = piece.split(b"endstream")[0].lstrip(b"\r\n")
+        try:
+            out.append(zlib.decompress(body))
+        except zlib.error:
+            continue
+    return b"".join(out)
+
+
+@pytest.mark.integration
+@needs_pandoc
+def test_a_shortcode_comes_out_as_a_colour_emoji(tmp_path, monkeypatch):
+    """The whole feature, end to end: pandoc turns the shortcode into the
+    character, and md2pdf's own font renders it in colour.
+
+    Colour is read from the PDF rather than looked at: weasyprint writes a
+    CBDT glyph as an image XObject, so an image is the proof. The document
+    holds no diagram, whose PNG would satisfy that by itself.
+    """
+    font = ROOT / "packaging/build/fonts/NotoColorEmoji.ttf"
+    if not font.is_file():
+        pytest.skip("run packaging/build-packages.sh to fetch the pinned font")
+    monkeypatch.setattr(cli, "SYSTEM_EMOJI_FONT", str(font))
+    md = tmp_path / "emoji.md"
+    md.write_text("# Emoji\n\nShipped :rocket:\n", encoding="utf-8")
+    pdf = tmp_path / "emoji.pdf"
+    assert cli.convert(str(md), str(pdf), use_dot=False, use_mermaid=False)
+    data = pdf.read_bytes()
+    assert b"/Image" in data, "the emoji was not rendered in colour"
+    # The font name sits in a compressed object stream, so the raw bytes do
+    # not hold it. Without this the test would pass on the system font too,
+    # which is the very thing md2pdf stopped relying on.
+    assert b"md2pdf-Emoji" in _inflated(data), \
+        "the emoji did not come from md2pdf's own font"
