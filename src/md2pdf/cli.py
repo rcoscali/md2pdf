@@ -277,6 +277,12 @@ def bundled_weasyprint() -> str | None:
 # Noto-COLRv1.ttf and Windows has Segoe UI Emoji -- COLR fonts, whose layers
 # weasyprint does not compose, so it draws only their monochrome base. Pinning
 # one font and shipping it is what makes the PDF the same everywhere.
+# The reader pandoc is asked for. `emoji` turns `:rocket:` into the character;
+# naming the format also pins what had been pandoc's default. The extension
+# has existed since pandoc 2.0, and an older pandoc would exit 23 with "The
+# extension emoji is not supported for markdown" -- a loud failure, not a
+# silent one.
+PANDOC_READER = "markdown+emoji"
 EMOJI_FONT_FAMILY = "md2pdf Emoji"
 EMOJI_FONT_FILE = "NotoColorEmoji.ttf"
 # Where the deb and the rpm put it. Not the system font path: md2pdf's copy
@@ -4157,7 +4163,8 @@ def math_ast_path(md_path: str, md_dir: str, engine: str) -> str | None:
         print(f"Warning: math formulas not rendered: {reason}", file=sys.stderr)
 
     try:
-        result = subprocess.run([bundle_tool("pandoc"), md_path, "-t", "json"], capture_output=True,
+        result = subprocess.run([bundle_tool("pandoc"), md_path, "-f", PANDOC_READER,
+                                 "-t", "json"], capture_output=True,
                                 text=True, cwd=md_dir, timeout=MATH_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return give_up(str(exc))
@@ -5543,7 +5550,7 @@ def convert(
             ast_path = math_ast_path(md_tmp_path, md_dir, math_engine)
         common = [
             bundle_tool("pandoc"), ast_path or md_tmp_path,
-            *(["-f", "json"] if ast_path else []),
+            *(["-f", "json"] if ast_path else ["-f", PANDOC_READER]),
             "--standalone",
             f"--template={template_tmp_path}",
             # A depth of 0 (--no-toc, --toc-depth 0) means no table of contents.

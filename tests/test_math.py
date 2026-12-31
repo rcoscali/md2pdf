@@ -499,7 +499,7 @@ def capture_math_pandoc(monkeypatch):
             seen["json_cmd"] = cmd
             return real_run(cmd, **kw)
         seen["cmd"] = cmd
-        if "-f" in cmd:
+        if "json" in cmd:
             with open(cmd[1], encoding="utf-8") as f:
                 seen["ast"] = json.load(f)
         return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -548,7 +548,7 @@ def test_convert_without_dollar_keeps_a_single_pandoc_call(monkeypatch, tmp_path
     seen = capture_math_pandoc(monkeypatch)
     assert convert_md(tmp_path, "# T\n\nNo math.\n")[0]
     assert "json_cmd" not in seen and seen["engines"] == []
-    assert seen["cmd"][1].endswith(".md") and "-f" not in seen["cmd"]
+    assert seen["cmd"][1].endswith(".md") and "json" not in seen["cmd"]
 
 
 @needs_pandoc
