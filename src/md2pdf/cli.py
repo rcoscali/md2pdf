@@ -899,8 +899,20 @@ local THIN = "ilj.,:;'|!"
 local NARROW = "tfrIJ/\\()[]{}-"
 
 -- Advance of a character in em, rounded up from the DejaVu Sans metrics.
+-- A pictograph advances about one em. The 0.65 below is the width of an
+-- accented Latin letter, and using it for an emoji let a row overflow the
+-- page with nothing in the markup to show for it.
+local function is_pictograph(ch)
+  if #ch < 3 then return false end
+  local cp = utf8.codepoint(ch)
+  return cp >= 0x1F300
+      or (cp >= 0x2600 and cp <= 0x27BF)
+      or (cp >= 0x2B00 and cp <= 0x2BFF)
+end
+
 local function char_width(ch, code)
   if code then return CODE_CHAR end
+  if is_pictograph(ch) then return 1.0 end
   if #ch > 1 then return 0.65 end
   if THIN:find(ch, 1, true) then return 0.3 end
   if NARROW:find(ch, 1, true) then return 0.42 end
@@ -1894,8 +1906,24 @@ def fitted_font_size(columns: int, page: str | None = None) -> float:
     return int(size * 100) / 100
 
 
+def is_pictograph(ch: str) -> bool:
+    """Whether a character is an emoji-like pictograph, which is twice as wide.
+
+    The same rule the table filter applies, kept here because a drawing is
+    laid out on a fixed monospace advance: an emoji counted as one column
+    shifts every character to its right.
+    """
+    cp = ord(ch)
+    return cp >= 0x1F300 or 0x2600 <= cp <= 0x27BF or 0x2B00 <= cp <= 0x2BFF
+
+
+def box_art_columns(line: str) -> int:
+    """The columns a line of a drawing occupies."""
+    return sum(2 if is_pictograph(ch) else 1 for ch in line)
+
+
 def widest_line(text: str) -> int:
-    return max((len(line) for line in text.split("\n")), default=0)
+    return max((box_art_columns(line) for line in text.split("\n")), default=0)
 
 
 def fitted_pre(text: str, size: float, css_class: str, extra_style: str = "") -> str:
@@ -2008,7 +2036,7 @@ def tree_renderings(content: str, dot_src: str | None, cli_opts: DotOptions,
     """
     known = known or {}
     lines = content.rstrip("\n").split("\n")
-    cols = max((len(line) for line in lines), default=0) or 1
+    cols = max((box_art_columns(line) for line in lines), default=0) or 1
     rows = []
     for page in ("portrait", "landscape"):
         box = page_content_pt(page)
@@ -2388,7 +2416,7 @@ def box_art_svg_outlines(text: str, font_path: str) -> str:
 def box_art_svg_text(text: str, size: float, advance: float) -> str:
     """An SVG that draws the drawing as one <text> line per row."""
     lines = text.rstrip("\n").split("\n")
-    cols = max((len(line) for line in lines), default=0) or 1
+    cols = max((box_art_columns(line) for line in lines), default=0) or 1
     width = cols * advance
     height = len(lines) * size * _BOX_ART_LINE_HEIGHT
     rows = []

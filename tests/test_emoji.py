@@ -59,3 +59,53 @@ def test_the_extension_really_produces_the_emoji():
                          input="Shipped :rocket:\n", capture_output=True,
                          text=True, check=True).stdout
     assert "\U0001F680" in out
+
+
+def _table_html(tmp_path, markdown):
+    lua = tmp_path / "tables.lua"
+    lua.write_text(cli.TABLE_FILTER_LUA, encoding="utf-8")
+    res = subprocess.run(["pandoc", "-f", "markdown", "-t", "html", f"--lua-filter={lua}"],
+                         input=markdown, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+    return res.stdout
+
+
+def _one_cell(content):
+    return f"| Column |\n|---|\n| {content} |\n"
+
+
+@needs_pandoc
+def test_a_row_of_emoji_is_measured_at_full_width(tmp_path):
+    """Fifty emoji overflow an A4 column; the filter has to see that.
+
+    At the 0.65 em every multi-byte character used to get, fifty of them
+    measured 32.5 em and fitted inside the 42.6 em of a one-column table, so
+    the row ran off the page with nothing to show for it.
+    """
+    html = _table_html(tmp_path, _one_cell("\U0001F680" * 50))
+    assert "md2pdf-long" in html
+
+
+@needs_pandoc
+def test_accented_latin_keeps_the_narrow_width(tmp_path):
+    """The same count of ordinary multi-byte characters still fits: the new
+    branch is for pictographs, not for every character above ASCII."""
+    html = _table_html(tmp_path, _one_cell("é" * 50))
+    assert "md2pdf-long" not in html
+
+
+def test_an_emoji_takes_two_columns_in_a_drawing():
+    """box_art_svg_text lays a drawing out on a fixed monospace advance. An
+    emoji counted as one column shifts everything to its right."""
+    _, plain, _ = cli.box_art_svg_text("abcd", 9.0, 1.0)
+    _, with_emoji, _ = cli.box_art_svg_text("\U0001F680bcd", 9.0, 1.0)
+    assert with_emoji == plain + 1.0
+
+
+def test_one_column_rule_for_the_whole_monospace_layout():
+    """box_art_svg_text draws the viewBox and widest_line picks the font size.
+
+    Two different counts for the same line would size a drawing for fewer
+    columns than it draws, so the rule has to be one rule.
+    """
+    assert cli.widest_line("\U0001F680bcd") == cli.box_art_columns("\U0001F680bcd") == 5
