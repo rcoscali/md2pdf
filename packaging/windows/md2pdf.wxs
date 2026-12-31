@@ -28,6 +28,12 @@
   menu passes to md2pdf) on the msiexec command line. Both choices are found
   again by AppSearch at the next installation, so that an upgrade keeps them.
 
+  The colour emoji font is an optional feature, chosen in a dialog or with the
+  public property EMOJIFONT (1, the default, or 0). It is the only part of the
+  package the user may decline, and the only choice that is NOT found again at
+  the next installation: a major upgrade asks once more rather than rework the
+  maintenance flow (ARPNOMODIFY stays set, so there is no "Change" entry).
+
   The package runs no code of its own during an installation. Its only
   actions are three property assignments (SetProperty), which give the two
   properties above their remembered or default value. The others in the MSI
@@ -92,6 +98,8 @@
          search properties are separate from the public ones because AppSearch
          would overwrite a value given on the command line. The per-user
          value is preferred to the system one. -->
+    <!-- The emoji font: 1 (the default) installs it, 0 declines it. -->
+    <Property Id="EMOJIFONT" Secure="yes" Value="1" />
     <Property Id="EXPLORERMENU" Secure="yes" />
     <Property Id="EXPLOREROPTIONS" Secure="yes" />
     <Property Id="EXPLORERMENUDLG" Secure="yes" />
@@ -234,7 +242,8 @@
     <Feature Id="Main" Title="md2pdf" Level="1">
       <!-- The whole package tree assembled by build.ps1, harvested at build
            time (one component per file, its key path). -->
-      <Files Directory="InstallDir" Include="!(bindpath.Stage)\**" />
+      <Files Directory="InstallDir" Include="!(bindpath.Stage)\**"
+             Exclude="!(bindpath.Stage)\fonts\NotoColorEmoji.ttf" />
 
       <!-- PATH: the install directory only (it holds md2pdf.cmd and no other
            program), appended to the user's PATH in a per-user installation
@@ -358,8 +367,23 @@
       </Component>
     </Feature>
 
+    <!-- The colour emoji font, the one part of the package the user may
+         decline: it is 11 MB, and md2pdf renders without it, falling back to
+         whatever emoji font the machine has (black and white on Windows,
+         since Segoe UI Emoji is a COLR font weasyprint does not compose).
+         The choice is made at installation, by the tick box of EmojiFontDlg
+         or with EMOJIFONT=0 on the msiexec command line; the level reads the
+         property, so no custom action is involved. It is not offered again
+         through "Change": ARPNOMODIFY stays set, and a major upgrade asks
+         once more. -->
+    <Feature Id="EmojiFont" Title="Colour emoji font" Level="1" AllowAbsent="yes"
+             Description="Renders emoji in colour. Without it they are black and white.">
+      <Level Value="0" Condition="EMOJIFONT = &quot;0&quot;" />
+      <Files Directory="InstallDir" Include="!(bindpath.Stage)\fonts\NotoColorEmoji.ttf" />
+    </Feature>
+
     <!-- Dialogs: welcome, licence, scope (just for you / all users), Explorer
-         menu, ready. -->
+         menu, emoji font, ready. -->
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <ui:WixUI Id="md2pdf_UI" />
   </Package>
@@ -433,9 +457,12 @@
       <Publish Dialog="CacheDlg" Control="Back" Event="NewDialog" Value="ExplorerMenuDlg" />
       <Publish Dialog="CacheDlg" Control="Next" Property="CACHEDIALOG" Value="1" Order="1" />
       <Publish Dialog="CacheDlg" Control="Next" Property="CACHECONFIRMED" Value="1" Order="2" />
-      <Publish Dialog="CacheDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" />
+      <Publish Dialog="CacheDlg" Control="Next" Event="NewDialog" Value="EmojiFontDlg" Order="3" />
 
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="CacheDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="EmojiFontDlg" Control="Back" Event="NewDialog" Value="CacheDlg" />
+      <Publish Dialog="EmojiFontDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="EmojiFontDlg" Order="1" Condition="NOT Installed" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="Installed AND PATCH" />
 
@@ -514,6 +541,32 @@
         <Control Id="AgeNote" Type="Text" X="108" Y="184" Width="242" Height="30" NoPrefix="yes"
                  Text="8h, 45m, 7d or a number of seconds; 0 keeps the entries for ever."
                  DisableCondition="NOT (CACHEMENU = &quot;1&quot;)" EnableCondition="CACHEMENU = &quot;1&quot;" />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- The colour emoji font: a tick box bound to EMOJIFONT, which drives
+           the install level of the EmojiFont feature. Ticked by default, and
+           the size is stated on the dialog: the user is never charged 11 MB
+           without being asked. Laid out like the two dialogs above. -->
+      <Dialog Id="EmojiFontDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="210" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Colour emoji" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="An optional font, so that emoji look the same everywhere." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+
+        <Control Id="FontCheckBox" Type="CheckBox" X="20" Y="60" Width="330" Height="17"
+                 Property="EMOJIFONT" CheckBoxValue="1"
+                 Text="&amp;Install the colour emoji font (adds about 11 MB)" />
+        <Control Id="FontNote" Type="Text" X="32" Y="80" Width="318" Height="60" NoPrefix="yes"
+                 Text="md2pdf carries its own emoji font so that a document renders the same here as on Linux. Without it, md2pdf falls back to the font Windows provides, which it can only draw in black and white. You can change your mind by running this installer again." />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" />

@@ -348,9 +348,9 @@ def test_wix_render_cache():
     assert 'Property="CACHEMENU" CheckBoxValue="1"' in wxs
     assert wxs.count('DisabledCondition') == 0                 # WiX 5 spelling below
     assert wxs.count('DisableCondition="NOT (CACHEMENU = &quot;1&quot;)"') == 5
-    # The dialog sits between the menu and the confirmation, and comes back.
+    # The dialog sits between the menu and the emoji font, and comes back.
     assert 'Control="Next" Event="NewDialog" Value="CacheDlg"' in wxs
-    assert 'Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3"' in wxs
+    assert 'Control="Next" Event="NewDialog" Value="EmojiFontDlg" Order="3"' in wxs
     assert 'Control="Back" Event="NewDialog" Value="CacheDlg"' in wxs
 
 
@@ -456,3 +456,42 @@ def test_the_licence_loop_is_driven_by_the_pin_not_by_a_name():
     graphviz would ship the emoji font with no licence at all."""
     build = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
     assert "$name -eq 'graphviz'" not in build
+
+
+def test_the_emoji_font_is_a_feature_of_its_own():
+    """The font is the one file the user may decline, so it is the one file
+    the harvesting glob must not swallow."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    main = re.search(r'<Files Directory="InstallDir" Include="!\(bindpath\.Stage\)\\\*\*"'
+                     r'\s+Exclude="([^"]+)"\s*/>', wxs)
+    assert main, "the Main feature must exclude the emoji font from its glob"
+    assert main.group(1).endswith(r"fonts\NotoColorEmoji.ttf")
+    assert re.search(r'<Feature Id="EmojiFont"', wxs)
+    assert wxs.count("NotoColorEmoji.ttf") == 2      # excluded once, included once
+
+
+def test_declining_the_font_is_driven_by_a_public_property():
+    """EMOJIFONT, like EXPLORERMENU and CACHEMENU: one idiom for a scripted
+    install, and the feature level reads it rather than a custom action."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    assert re.search(r'<Property Id="EMOJIFONT"[^>]*Secure="yes"', wxs)
+    assert re.search(r'<Level Value="0" Condition="EMOJIFONT = &quot;0&quot;"\s*/>', wxs)
+    assert 'Property="EMOJIFONT"' in wxs           # the tick box
+    assert 'CheckBoxValue="1"' in wxs
+
+
+def test_the_emoji_dialog_sits_in_the_sequence():
+    """A dialog nothing routes to is a dialog the user never sees."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    assert '<Dialog Id="EmojiFontDlg"' in wxs
+    assert 'Dialog="CacheDlg" Control="Next" Event="NewDialog" Value="EmojiFontDlg"' in wxs
+    assert 'Dialog="EmojiFontDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg"' in wxs
+    assert 'Dialog="EmojiFontDlg" Control="Back" Event="NewDialog" Value="CacheDlg"' in wxs
+
+
+def test_the_maintenance_flow_is_untouched():
+    """The choice is made at install time. Offering it through Change would
+    rework how every installation presents itself in Add/Remove Programs."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    assert '<Property Id="ARPNOMODIFY" Value="1" />' in wxs
+    assert "ChangeButton" not in wxs
