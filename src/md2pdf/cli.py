@@ -303,6 +303,15 @@ def emoji_font_path() -> str | None:
     return None
 
 
+def emoji_font_css() -> str:
+    """The @font-face rule for the emoji font, or "" when there is none."""
+    path = emoji_font_path()
+    if not path:
+        return ""
+    return (f'@font-face {{ font-family: "{EMOJI_FONT_FAMILY}"; '
+            f'src: url("{pathlib.Path(path).as_uri()}"); }}\n')
+
+
 def bundle_font_css() -> str:
     """@font-face rules for the fonts of the bundle ("" without bundle or fonts)."""
     bundle = bundle_dir()
@@ -686,7 +695,7 @@ _SRC_ATTR_RE = re.compile(r'\bsrc=["\']([^"\']+)["\']', re.IGNORECASE)
 
 CSS_TEMPLATE = """\
 body {
-  font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+  font-family: DejaVu Sans, "md2pdf Emoji", Helvetica, Arial, sans-serif;
   font-size: 11pt;
   line-height: 1.5;
   color: #222;
@@ -695,7 +704,7 @@ h1 { font-size: 20pt; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
 h2 { font-size: 16pt; border-bottom: 1px solid #eee; }
 h3 { font-size: 13pt; }
 pre, code {
-  font-family: DejaVu Sans Mono, Courier, monospace;
+  font-family: DejaVu Sans Mono, "md2pdf Emoji", Courier, monospace;
   font-size: 9pt;
   background: #f4f4f4;
   padding: 2px 4px;
@@ -787,7 +796,7 @@ PAGE_NUMBER_CSS = """\
 @page {
   @bottom-right {
     content: "page " counter(page) " / " counter(pages);
-    font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+    font-family: DejaVu Sans, "md2pdf Emoji", Helvetica, Arial, sans-serif;
     font-size: 9pt;
     color: #666;
   }
@@ -797,7 +806,7 @@ h1 { string-set: doctitle content(); }
 @page {
   @top-left {
     content: string(doctitle);
-    font-family: DejaVu Sans, Helvetica, Arial, sans-serif;
+    font-family: DejaVu Sans, "md2pdf Emoji", Helvetica, Arial, sans-serif;
     font-size: 8pt;
     color: #999;
   }
@@ -5474,7 +5483,7 @@ def convert(
     with tempfile.NamedTemporaryFile(
         "w", suffix=".css", delete=False, encoding="utf-8"
     ) as css_tmp:
-        css_tmp.write(bundle_font_css() + CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
+        css_tmp.write(emoji_font_css() + bundle_font_css() + CSS_TEMPLATE + (PAGE_NUMBER_CSS if page_numbers else "")
                       + (TOC_LEADERS_CSS if toc_leaders else "")
                       + (TOC_PAGE_CSS if toc_page else "")
                       + bookmark_css(bookmarks_depth, skip_title_bookmark)

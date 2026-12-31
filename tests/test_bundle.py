@@ -303,3 +303,32 @@ def test_the_bundle_wins_over_the_installed_copy(bundle, tmp_path, monkeypatch):
     other.write_bytes(b"")
     monkeypatch.setattr(cli, "SYSTEM_EMOJI_FONT", str(other))
     assert cli.emoji_font_path() == str(bundle / "fonts" / "NotoColorEmoji.ttf")
+
+
+def test_emoji_font_css_names_the_family(tmp_path, monkeypatch):
+    monkeypatch.delenv("MD2PDF_BUNDLE", raising=False)
+    installed = tmp_path / "NotoColorEmoji.ttf"
+    installed.write_bytes(b"")
+    monkeypatch.setattr(cli, "SYSTEM_EMOJI_FONT", str(installed))
+    css = cli.emoji_font_css()
+    assert '@font-face' in css
+    assert f'font-family: "{cli.EMOJI_FONT_FAMILY}"' in css
+    assert installed.as_uri() in css
+
+
+def test_emoji_font_css_is_empty_without_the_font(tmp_path, monkeypatch):
+    """No font, no rule: the family does not resolve and the stack falls
+    through, which is what md2pdf did before it carried a font."""
+    monkeypatch.delenv("MD2PDF_BUNDLE", raising=False)
+    monkeypatch.setattr(cli, "SYSTEM_EMOJI_FONT", str(tmp_path / "absent.ttf"))
+    assert cli.emoji_font_css() == ""
+
+
+def test_every_font_stack_reaches_the_emoji_family():
+    """Four stacks: body, code, and the two of the footer template. Missing
+    one renders emoji from a different font there than in the body."""
+    stacks = [line for line in (cli.CSS_TEMPLATE + cli.PAGE_NUMBER_CSS).splitlines()
+              if "font-family:" in line and "DejaVu" in line]
+    assert len(stacks) == 4
+    for line in stacks:
+        assert cli.EMOJI_FONT_FAMILY in line, line
