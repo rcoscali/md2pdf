@@ -388,7 +388,11 @@
            make the box decorative. EMOJIFONT=0 on the command line satisfies
            this just the same. -->
       <Level Value="0" Condition="NOT (EMOJIFONT = &quot;1&quot;)" />
-      <Files Directory="InstallDir" Include="!(bindpath.Stage)\fonts\NotoColorEmoji.ttf" />
+      <!-- Subdirectory, because a literal Include carries no tree for wix to
+           mirror: without it the font lands beside md2pdf.cmd instead of in
+           fonts\, where md2pdf looks for it. CI caught exactly that. -->
+      <Files Directory="InstallDir" Subdirectory="fonts"
+             Include="!(bindpath.Stage)\fonts\NotoColorEmoji.ttf" />
     </Feature>
 
     <!-- Dialogs: welcome, licence, scope (just for you / all users), Explorer

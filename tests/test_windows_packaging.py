@@ -503,3 +503,14 @@ def test_the_maintenance_flow_is_untouched():
     wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
     assert '<Property Id="ARPNOMODIFY" Value="1" />' in wxs
     assert "ChangeButton" not in wxs
+
+
+def test_the_emoji_font_is_installed_into_the_fonts_directory():
+    """md2pdf looks for the font at <bundle>\\fonts\\NotoColorEmoji.ttf. A
+    literal Include carries no tree for wix to mirror, so without
+    Subdirectory the file landed beside md2pdf.cmd and the colour was lost --
+    which the Windows smoke test caught and nothing here did."""
+    wxs = (ROOT / "packaging/windows/md2pdf.wxs").read_text(encoding="utf-8")
+    feature = wxs.split('<Feature Id="EmojiFont"', 1)[1].split("</Feature>", 1)[0]
+    assert 'Subdirectory="fonts"' in feature
+    assert "NotoColorEmoji.ttf" in feature

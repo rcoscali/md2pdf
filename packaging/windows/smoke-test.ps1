@@ -963,7 +963,11 @@ Invoke-Scenario '3b. MSI, cache declined' {
 Invoke-Scenario '3c. MSI, emoji font declined' {
     $code = Invoke-Msiexec "/i `"$Msi`" EMOJIFONT=0" 'install-emoji-declined'
     Check '3c: msiexec /i /qn EMOJIFONT=0 succeeds' ($code -in 0, 3010) "exit code $code"
-    $entries = Get-PathEntriesFor 'User' $UserInstallDir
+    # @() first: Get-PathEntriesFor yields $null for zero matches and a bare
+    # string for one, and $null.Count threw -- aborting the scenario before
+    # its uninstall, which left the product installed and failed the next
+    # install with 1603.
+    $entries = @(Get-PathEntriesFor 'User' $UserInstallDir)
     if ($entries.Count -eq 1) {
         Test-EmojiColour '3c' $UserInstallDir $entries[0] $false
     } else {
