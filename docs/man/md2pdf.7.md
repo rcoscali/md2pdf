@@ -146,6 +146,18 @@ as a line of the table is longer than 72 characters. When all the columns
 have the same number of dashes, md2pdf sizes them from their content; give
 them different numbers of dashes to choose the proportions.
 
+# EMOJI
+
+Emoji render in colour, from a font md2pdf ships, so that a document looks
+the same wherever it is converted. pandoc's shortcodes work as well as the
+characters themselves: *:rocket:* comes out as the rocket.
+
+An emoji is counted as two columns when md2pdf measures a table or lays out
+an ASCII drawing, which is what it occupies.
+
+On Windows the font is optional and may be declined at installation; emoji
+are then drawn in black and white, and nothing else changes.
+
 # TASK LISTS
 
 *- [ ]* and *- [x]* are task lists. A checked box carries a visible tick, and

@@ -155,6 +155,28 @@ from the `msiexec` command line: `EXPLORERMENU` (`1` or `0`) and
 - The three properties and the four search properties are secure, so that
   they reach the elevated part of an all-users installation.
 
+## The optional emoji font
+
+`fonts\NotoColorEmoji.ttf` is the one file of the package a user may decline.
+It is 11 MB, and md2pdf renders without it, so `EmojiFontDlg` asks and
+`EMOJIFONT` (1 by default, 0 to decline) carries the answer to the install
+level of the `EmojiFont` feature -- through `Level`, not a custom action. The
+`Main` feature excludes that one path from its harvesting glob, which is why
+the glob has an `Exclude`.
+
+Unlike the Explorer menu and the cache, the answer is NOT searched for again
+at the next installation. A major upgrade is an uninstall and a reinstall, so
+the dialog asks once more with the box ticked; a user who still does not want
+the font unticks it again. Offering it through "Change" in Add/Remove
+Programs instead would mean dropping `ARPNOMODIFY` and reworking the
+maintenance dialog flow for every installation, which is a larger change than
+this font warrants.
+
+Without the file md2pdf falls back to the font Windows provides. Emoji are
+then drawn in black and white: Segoe UI Emoji is a COLR font, and WeasyPrint
+composes none of its coloured layers. Scenario 3c of `smoke-test.ps1` covers
+that path, because an untested supported state is one that breaks.
+
 ## components.json and the bump of a component
 
 `components.json` pins each embedded component: `python`, `weasyprint`,
